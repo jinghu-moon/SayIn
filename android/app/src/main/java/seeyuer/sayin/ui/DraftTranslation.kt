@@ -7,6 +7,7 @@ import seeyuer.sayin.translation.*
 internal data class TranslationTicket(
     val id: String, val draftId: String, val version: Long, val source: String,
     val modelSha256: String, val templateRevision: String,
+    val direction: TranslationDirection = TranslationDirection.Default,
 ) {
     fun matches(draftId: String, version: Long) = this.draftId == draftId && this.version == version
 }

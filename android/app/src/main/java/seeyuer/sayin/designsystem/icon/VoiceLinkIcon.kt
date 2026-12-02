@@ -4,16 +4,23 @@ import androidx.compose.ui.graphics.vector.ImageVector
 
 /** Feature UI references meaning; upstream icon names remain within the design system. */
 enum class VoiceLinkIcon {
-    Input, Computer, Send, Microphone, History, Search, Filter, Download, Settings, Scan, Wifi, Check, Alert, Shield, Close, Stop, Clear, ChevronRight, ChevronDown, Cloud, Phone, More, Undo, Redo, Translate, Photo, Copy, Automatic, Ai, ArrowUp, Retry, Clipboard, Plus, ArrowLeft, GripVertical, Share,
+    Input, Computer, Send, TextSend, Pilcrow, CursorText, Microphone, History, Search, Filter, Download, Settings, Scan, Wifi, Check, Alert, Shield, Close, Stop, Clear, ChevronRight, ChevronDown, Cloud, CloudOff, Phone, More, Undo, Redo, Translate, Photo, Copy, Automatic, Ai, ArrowUp, Retry, Clipboard, ClipboardPlain, Plus, ArrowLeft, GripVertical, Share,
     DeviceDesktopCheck, DeviceDesktopMinus, DeviceDesktopPlus, DeviceDesktopPause,
     DeviceDesktopExclamation, DeviceDesktopX, ArrowsLeftRight, Loader2, Radar, Dots, Hourglass, Eye, EyeOff, ArrowsDiagonal,
-    Database, Folder, File, ExternalLink;
+    Database, Folder, File, ExternalLink, Wallet, Waveform, Upload, InfoCircle, ArrowUpRight, Laptop, Tablet,
+    Move, Tap, DoubleTap, LongPress, Broom, HelpCircle, World, AppIcon, Tag, Scale, Activity,
+    LetterCase, LayoutGrid;
 
     val vector: ImageVector
         get() = when (this) {
             Input -> TablerVectors.Keyboard
             Computer -> TablerVectors.Computer
+            Laptop -> TablerVectors.Laptop
+            Tablet -> TablerVectors.Tablet
             Send -> TablerVectors.Send
+            TextSend -> TablerVectors.TextSend
+            Pilcrow -> TablerVectors.Pilcrow
+            CursorText -> TablerVectors.CursorText
             Microphone -> TablerVectors.Microphone
             History -> TablerVectors.History
             Search -> TablerVectors.Search
@@ -28,9 +35,11 @@ enum class VoiceLinkIcon {
             Close -> TablerVectors.Close
             Stop -> TablerVectors.Stop
             Clear -> TablerVectors.Clear
+            Broom -> TablerVectors.Broom
             ChevronRight -> TablerVectors.ChevronRight
             ChevronDown -> TablerVectors.ChevronDown
             Cloud -> TablerVectors.Cloud
+            CloudOff -> TablerVectors.CloudOff
             Phone -> TablerVectors.Phone
             More -> TablerVectors.More
             Undo -> TablerVectors.Undo
@@ -43,6 +52,7 @@ enum class VoiceLinkIcon {
             ArrowUp -> TablerVectors.ArrowUp
             Retry -> TablerVectors.Retry
             Clipboard -> TablerVectors.Clipboard
+            ClipboardPlain -> TablerVectors.ClipboardPlain
             Plus -> TablerVectors.Plus
             ArrowLeft -> TablerVectors.ArrowLeft
             GripVertical -> TablerVectors.GripVertical
@@ -65,5 +75,22 @@ enum class VoiceLinkIcon {
             Folder -> TablerVectors.Folder
             File -> TablerVectors.File
             ExternalLink -> TablerVectors.ExternalLink
+            Wallet -> TablerVectors.Wallet
+            Waveform -> TablerVectors.Waveform
+            Upload -> TablerVectors.Upload
+            InfoCircle -> TablerVectors.InfoCircle
+            ArrowUpRight -> TablerVectors.ArrowUpRight
+            Move -> TablerVectors.Move
+            Tap -> TablerVectors.Tap
+            DoubleTap -> TablerVectors.DoubleTap
+            LongPress -> TablerVectors.LongPress
+            HelpCircle -> TablerVectors.HelpCircle
+            World -> TablerVectors.World
+            AppIcon -> TablerVectors.AppIcon
+            Tag -> TablerVectors.Tag
+            Scale -> TablerVectors.Scale
+            Activity -> TablerVectors.Activity
+            LetterCase -> TablerVectors.LetterCase
+            LayoutGrid -> TablerVectors.LayoutGrid
         }
 }

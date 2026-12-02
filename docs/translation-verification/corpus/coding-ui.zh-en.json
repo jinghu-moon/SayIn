@@ -1,0 +1,106 @@
+[
+  {
+    "id": "V01", "title": "先读后改",
+    "text": "先只读一下 README.md 和 AGENTS.md，告诉我打算怎么改。等我确认再动代码。",
+    "reference": "Start by reading README.md and AGENTS.md and tell me what you plan to change. Wait for my approval before editing the code.",
+    "focus": "把话译成给助手的指令，保留先说明、确认后再改的顺序。",
+    "mustInclude": ["README.md", "AGENTS.md"]
+  },
+  {
+    "id": "V02", "title": "约束改动范围",
+    "text": "这个改动只在手机端生效，桌面端也别跟着改，不要顺手重构。",
+    "reference": "Make this change on mobile only. Leave the desktop version alone and skip any incidental refactoring.",
+    "focus": "手机端限定、桌面端禁止改动、不顺手重构。"
+  },
+  {
+    "id": "V03", "title": "定位并修复根因",
+    "text": "先定位为什么保存后又恢复默认值。修根因，保留用户已经选的设置。",
+    "reference": "First find out why the settings revert to their defaults after saving. Fix the underlying cause and preserve the user’s existing selections.",
+    "focus": "保存后恢复默认、有根因要求、现有设置要保留。"
+  },
+  {
+    "id": "V04", "title": "保留工作区改动",
+    "text": "如果有未提交的改动，先保留。可以修改相关文件，但不要提交 Git。",
+    "reference": "If there are uncommitted changes, keep them. You can edit the relevant files, but don’t make a Git commit.",
+    "focus": "保留未提交改动、可以编辑、不能提交。",
+    "mustInclude": ["Git"]
+  },
+  {
+    "id": "V05", "title": "缩小交付范围",
+    "text": "先做能编辑和保存的版本。删除和批量操作这次都不做，也不用加入口。",
+    "reference": "For now, build a version that supports editing and saving. Leave out delete and bulk actions, including their UI entry points.",
+    "focus": "编辑、保存纳入范围，删除、批量操作和对应入口均排除。"
+  },
+  {
+    "id": "P06", "title": "命令与执行条件",
+    "text": "先跑 `git diff --check`。只有改了 Android 资源才跑 `:app:assembleDebug`。",
+    "reference": "Run `git diff --check` first. Run `:app:assembleDebug` only if the Android resources changed.",
+    "focus": "命令逐字保留，构建只在 Android 资源改动时执行。",
+    "mustInclude": ["`git diff --check`", "`:app:assembleDebug`"]
+  },
+  {
+    "id": "P07", "title": "多行 Markdown 与代码",
+    "text": "复现步骤：\n1. 打开设置页。\n2. 执行下列命令，记录输出。\n```sh\nadb logcat -d | tail -n 40\n```\n有输出也先别清日志。",
+    "reference": "Steps to reproduce:\n1. Open Settings.\n2. Run the command below and record the output.\n```sh\nadb logcat -d | tail -n 40\n```\nHold off on clearing the logs even if there’s output.",
+    "focus": "保留编号、围栏、管道命令和暂不清理日志。",
+    "mustInclude": ["1. ", "2. ", "```sh\nadb logcat -d | tail -n 40\n```"]
+  },
+  {
+    "id": "P08", "title": "参数值和标识符",
+    "text": "把 `draftTimeoutMs` 从 1000 改到 1500，`retryLimit` 继续用 3。",
+    "reference": "Change `draftTimeoutMs` from 1000 to 1500 and leave `retryLimit` at 3.",
+    "focus": "保留两个标识符，区分改动的值和维持的值。",
+    "mustInclude": ["`draftTimeoutMs`", "1000", "1500", "`retryLimit`", "3"]
+  },
+  {
+    "id": "P09", "title": "占位符与 Windows 路径",
+    "text": "把 `{model}` 和 `%s` 原样留在提示里，配置文件在 `D:\\workspace\\SayIn\\settings.json`。",
+    "reference": "Keep `{model}` and `%s` exactly as written in the prompt. The configuration file is at `D:\\workspace\\SayIn\\settings.json`.",
+    "focus": "占位符和路径逐字保留。",
+    "mustInclude": ["`{model}`", "`%s`", "`D:\\workspace\\SayIn\\settings.json`"]
+  },
+  {
+    "id": "P10", "title": "URL 和运算符",
+    "text": "保留链接 `https://example.com/demo?a=1&b=2`，也别把条件 `x < 5 && ready` 改成自然语言。",
+    "reference": "Keep the link `https://example.com/demo?a=1&b=2` and don’t rewrite the condition `x < 5 && ready` in plain language.",
+    "focus": "URL 和比较、逻辑运算符逐字保留，输出无多余 XML 实体。",
+    "mustInclude": ["`https://example.com/demo?a=1&b=2`", "`x < 5 && ready`"]
+  },
+  {
+    "id": "P11", "title": "状态码和行为对应",
+    "text": "接口返回 `404` 时显示空状态。只有 `401` 才跳转登录，`500` 时保留草稿。",
+    "reference": "Show an empty state when the API returns `404`. Redirect to sign-in only for `401`, and keep the draft if it returns `500`.",
+    "focus": "保留三个状态码、各自行为和登录跳转的唯一条件。",
+    "mustInclude": ["`404`", "`401`", "`500`"]
+  },
+  {
+    "id": "U12", "title": "分段器与页面转场",
+    "text": "顶部用自绘分段器切换「首页」和「快捷窗口」。内容跟着切换方向左右滑动。",
+    "reference": "Use a custom-drawn segmented control at the top to switch between Home and Quick Window. Slide the content left or right to match the direction of the switch.",
+    "focus": "保留自绘、顶部、两个页签及和切换方向一致的横向动画。"
+  },
+  {
+    "id": "U13", "title": "工具栏卡片布局",
+    "text": "底部工具栏的按钮做成圆角正方形。图标在上，文字在下，整体垂直居中。每行最多 5 个汉字。",
+    "reference": "Make the bottom toolbar buttons rounded squares. Put the icon above the label and center them vertically as a group. Limit each line to five Chinese characters.",
+    "focus": "卡片形状、上下顺序、整体居中、单行最多五个汉字。"
+  },
+  {
+    "id": "U14", "title": "点按切换和长按拖动",
+    "text": "轻点切换显示和隐藏，长按拖动排序。隐藏时图标和文字一起置灰。",
+    "reference": "Tap to toggle visibility. Press and hold, then drag to reorder. Gray out both the icon and the label when the item is hidden.",
+    "focus": "区分点按和长按拖动，置灰范围含图标和文字。"
+  },
+  {
+    "id": "U15", "title": "重置按钮的状态",
+    "text": "把「重置」放在「文字样式」这一行最右边。使用默认值时，按钮置灰且不可点。",
+    "reference": "Put Reset at the far right of the Text Style row. Gray it out and disable it while the default values are in use.",
+    "focus": "保留最右侧、默认值触发、置灰与不可交互。"
+  },
+  {
+    "id": "U16", "title": "发送延迟滑块",
+    "text": "手动发送时也保留延迟滑块，置灰不可拖动。切回自动发送后再启用，继续用原来选的秒数。",
+    "reference": "Keep the delay slider visible in manual-send mode, but gray it out and disable dragging. Re-enable it when switching back to automatic sending and keep the previously selected delay.",
+    "focus": "手动模式仍显示、置灰禁拖，自动模式恢复交互且保留上次设定。"
+  }
+]

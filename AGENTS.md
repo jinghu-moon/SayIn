@@ -431,13 +431,13 @@
 - Android Room schema 3 使用 noBackupFilesDir/Keystore 图片文件，冻结载荷与独立图片配额；完整说话页/快捷卡共用明确选图、预览、发送和回执面板，不参与语音自动倒计时。图片草稿是单次输入意图：`injected` 终态后删除草稿并清空 `imageDraft`/`imageRequest`，下次打开直接进入选图；`failed`/`cancelled`/`expired`/`uncertain` 保留草稿供重试或查看，启动时不得把已 `injected` 的旧草稿读回来。删草稿不删除仍被历史引用的原图。电脑历史后台加载有界缩略图，提供 Yue 原图对话框、复制和原生另存为；历史操作不额外粘贴。
 - 阶段和实际验收见 [45 图片实施](docs/45-image-input-implementation.md)。15 次 LAN 临时 RichEdit 粘贴、受控慢速 25 张、取消/暂停、51 项 JVM、44 项常规设备、3 组发现和 137 项桌面回归通过；首版有限验收已完成，用户确认浏览器/Word、聊天草稿、透明 PNG、历史操作和渲染正常；最低系统改为 Android 10/API 29，API 29/33 各 44 项、API 37 系统权限及图片数据补验通过，见 [49](docs/49-android-platform-support-and-validation.md)。精确应用版本、真正差 Wi-Fi/长期负载、真实多网卡/LAN 换 IPv4 及 VRAM 仍有证据边界，见 [46](docs/46-image-input-production-validation.md)。30 张历史/60 次原图开关发现并修复显式 atlas 释放，见 [48](docs/48-desktop-image-render-resource-lifecycle.md)，不能只用工作集或 CPU 引用推断渲染资源已回收。不把有限 fake/合成负载、旧网络测速或构建通过冒充整链路验收。图片及发现设备测试使用独立 `seeyuer.sayin.imagetest`，文字和图片使用不同临时电脑身份，绝不替换日常应用。
 
-## 22. Android 本地中译英
+## 22. Android 本地多语言翻译
 
-- 实施、三模型实测及主线整合记录见 [50 本地翻译](docs/50-android-local-translation-implementation.md)。默认选择仍为 Hy-MT2-1.8B Q4_K_M，另内置 PLaMo 0.8B Q4_K_M；制品长度、摘要、模板与 llama.cpp revision 由 `android/translation-artifacts.json` 固定。执行 `python scripts/prepare_translation.py --source-archive <固定来源ZIP>` 准备被忽略的源码；构建会重新核验完整源码树，不随 worktree 自动复制。
+- 实施和历次实测见 [50 本地翻译](docs/50-android-local-translation-implementation.md)。推荐模型为 Hy-MT3 1.8B Q4_K_M，可选模型为 Index-Translate-2B Q4_K_M。Index 使用官方关闭思考的模板，候选语言取自官方客户端的语言映射。制品长度、摘要、模板与 llama.cpp revision 由 `android/translation-artifacts.json` 固定。执行 `python scripts/prepare_translation.py --source-archive <固定来源ZIP>` 准备被忽略的源码；构建会重新核验完整源码树，不随 worktree 自动复制。
 - 产品使用 Kotlin + NDK/CMake/C++ 最小 JNI，minSdk 29、字节码 17，后台串行所有者负责推理和释放。新请求不复用上一条上下文；取消置标志并等待安全停止后释放，不能在主线程等待析构。CPU 基线之外的加速需另有实测依据。
 - 翻译是统一草稿的后处理；三输入来源保持不变。任务绑定草稿 ID/修订，原文与完整译文分别保存；编辑、取消、清空、新录音使旧任务失效。翻译撤销自动发送票据，partial/取消/截断/错误不可当完整译文发送；手动发送仍走原 Outbox、接收范围与收据恢复，不静默回退云端或记录正文/提示词。
-- 默认 Hy-MT2-1.8B Q4_K_M 与 PLaMo 0.8B Q4_K_M 作为未压缩 asset 内嵌 APK。构建任务按 `android/translation-artifacts.json` 的 `bundled:true` 从被忽略的 `assets/translation-model/` 读取模型，先核验固定长度与 SHA-256，再复制到生成 assets；缺失或不一致必须使构建失败。运行时不再复制第二份，而是通过 `AssetFileDescriptor` 的 fd 和 `llama_model_load_from_file_ptr` 直接读取，且禁用 mmap，避免映射/预取包含 ASR 权重的整个 APK。APK 签名与构建期固定摘要共同认证内嵌权重；`python scripts/check_translation_package.py <apk>` 必须确认 GGUF 位于 `assets/translation/`、ZIP 未压缩、长度/SHA-256 与清单一致，PLaMo Community License 必须随包保留。
-- 其他模型（当前为 PLaMo 2B）仍只在用户明确操作后下载；真实进度、完整长度/SHA-256、私有 pending 和同目录原子替换必需，失败保留原稿和旧模型。Debug 提供同摘要本地导入；正式模型分发的完整 HTTPS 验收由用户接手，不得记为已通过。默认 Debug/Release APK 约 2.4GB；这是内嵌权重的已知成本，不能描述成小体积安装包。
+- 隔离验证包内嵌 Hy-MT3 1.8B Q4_K_M。构建按制品清单的 `bundled:true` 从被忽略的 `assets/translation-model/` 读取模型，核验固定长度和 SHA-256 后生成未压缩 assets。运行时使用 `AssetFileDescriptor` 的 fd 和 `llama_model_load_from_file_ptr` 直接读取，禁用 mmap，避免映射包含 ASR 权重的整个 APK。`python scripts/check_translation_package.py <隔离验证 APK>` 核对 GGUF 及随包许可证。
+- 日常包在「管理本地模型」提供模型发布链接和文件夹导入。校验完整长度和 SHA-256 后才可使用。应用内复制使用同目录原子替换，导入失败保留原稿和旧模型。
 - Debug 真 JNI 使用隔离 `imageTest`；构建统一选择项为 `sayin.instrumentationBuildType`。普通 Debug/JVM 构建与 imageTest 仪器化构建分别执行。Release 页面验证使用显式 `sayinVerification=true` 的独立包及外部 Kotlin 驱动，不扩大产品 R8 keep，不替换日常包；设备脚本共用命名互斥、真实测试串行执行。K40 证据不代表 K90 Pro Max 或真实麦克风→翻译→Wi-Fi 落字验收。
 
 
@@ -465,13 +465,14 @@
 - Room schema 4 加密保存绑定 host/device/request 的快照；historyHidden 只影响记录页。内部状态和 pending 查询继续看见隐藏行，不能借删除取消请求、解除 uncertain、释放 held 或重放。
 - 图片历史按需解密采样；64dp Fit 缩略图，详情有界 1600px。复制通过不可导出、只读、系统 URI grant 的提供者与有界解密管道，不产生明文缓存、不触发电脑输入。隐藏记录不再允许新读取。
 
-## 27. Android 草稿工具栏配置
+## 27. Android 草稿区设置
 
-- 显示、隐藏、顺序与短行位置的选择端实现见 [81 草稿工具栏配置](docs/81-android-draft-toolbar-configuration.md)。设置入口在“使用体验 → 草稿工具栏”，使用 Miuix `Switch`、`TabRowWithContour` 与现有 Reorderable 源码；拖动松手才落盘。
+- 设置入口为「使用体验 → 草稿区」。顶部共用 `SettingsSegmentedControl` 切换「首页 / 快捷窗口」，每处包含文字样式、顶部栏和底部工具栏。底部工具共用一个网格，点按切换显示且保留位置，隐藏工具置灰。所有工具均可长按拖动，预览即时显示暂定顺序，松手才保存。初版设计见 [81 草稿工具栏](docs/81-android-draft-toolbar-configuration.md) 和 [95 草稿文字](docs/95-android-draft-text-size.md)。
 - 成员判定必须只来自 `DraftTools`（`visibleDraftTools`）一处，禁止在工具栏、窄屏兜底、内联兜底或快捷卡分别写例外；用户隐藏=不渲染，运行时不可用=保留禁用态。动作文案、启用条件与执行分支集中在 `SpeakPage` 的 `toolLabel/toolEnabled/runTool`。
-- 持久化只用 `presentation` 的四项：`draft_tools` / `quick_draft_tools`（完整有序 `id=1,id=0` 列表）与 `draft_tool_side` / `quick_draft_tool_side`（`start|end`）。未知 id 丢弃、重复取首、缺失的新工具在完整页追加且默认可见、在快捷卡追加且默认隐藏；纯展示偏好坏值回默认，不阻断会话。快捷卡首次加载从完整页派生（前 5 个可见、其余隐藏、顺序不变、对齐继承），之后两份配置独立。
-- 设置页顶部用 `TabRowWithContour` 切换“完整页 / 快捷卡”，分别编辑顺序、开关与短行对齐；根页摘要为“完整页 N 个 · 快捷卡 M 个”。
+- 底部工具沿用 `presentation` 的 `draft_tools` / `quick_draft_tools`（完整有序 `id=1,id=0` 列表）与 `draft_tool_side` / `quick_draft_tool_side`（`start|end`）。未知 id 丢弃、重复取首、缺失的新工具在首页追加且默认可见、在快捷窗口追加且默认隐藏。快捷窗口初次加载从首页派生（前 5 个可见、其余隐藏、顺序不变、对齐继承），之后各自保存。
+- 顶部栏的目标应用与「撤销与重做」按首页和快捷窗口各自保存，默认显示。发送区继续展示发送受阻原因，顶部栏的设置只影响显示。底部工具和文字样式各自恢复默认。
 - 完整页显示全部开启的按钮；超过一行容量时按可用宽度自动换成均衡多行（360dp 约 6 个/行），每行铺满卡片宽度，末行不足时居中均匀分布；卡片边距固定 20dp、文本内缩 16/12dp。快捷卡使用自己的配置，同样按宽度换行。0 个时整行消失，≤3 个时按 `start|end` 对齐，≥4 个铺满。
 - 扩展动作：发送模式（`SendModeSheet`，复用 `changeSendMode/changeAutoSendSeconds`，当前应用规则优先）、识别引擎（`RecognitionEngineSheet`，复用 `selectSource`）、存为常用语（直接 `phrases.add` 并提示结果）、分享（系统 chooser，不触发电脑发送）。四个动作都不得改动草稿或触发 Outbox。
+- 「发送选中」是手动发送，沿用现有 Outbox，仅把当前选区作为载荷。选区范围随加密草稿快照持久化。收到同一请求的 `injected` 回执后才删去对应选区，保留未选文字。发送译文选区时保留原文。
 - 三个新 sheet 与 `PolishSheet` 一样依赖 miuix 根 `Scaffold` 宿主；直接渲染 `SpeakPage` 的 Compose 测试必须包一层 `Scaffold`，否则 `OverlayBottomSheet` 内容不进入语义树。
 - 修改后运行 `python scripts/check_i18n.py`、`:app:testDebugUnitTest`、`:app:lintDebug`；设备回归用 `scripts/verify_android_transport.ps1 -FullSuite`（当前 153 项文字/UI + 4 项图片），并覆盖安装日常 Debug 包。

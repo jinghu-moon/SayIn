@@ -135,7 +135,13 @@ class TransportInstrumentedTest {
             assertTrue(repository.state.value.history.isEmpty())
             assertNull(repository.state.value.savedDraft)
             val draftId = UUID.randomUUID().toString()
-            repository.send("中文 😀 {ENTER}", draftId, validScope)
+            val selection = "中文 😀 {ENTER}"
+            val prefix = "Unsent prefix "
+            val fullDraft = prefix + selection + " unsent suffix"
+            val range = prefix.length until prefix.length + selection.length
+            repository.send(SavedSpeakingDraft(draftId, fullDraft, range.first, range.last + 1,
+                requestId = draftId, requestText = selection, requestState = "saved",
+                requestHostId = validScope.hostId, requestPairId = validScope.pairId, requestSelection = range), validScope)
             withTimeout(5000) {
                 while (repository.state.value.savedDraft != draftId) {
                     check(repository.state.value.issue in listOf(null, ClientIssue.NOT_READY))
@@ -152,7 +158,9 @@ class TransportInstrumentedTest {
             assertEquals(draftId, persistedDraft.requestId)
             assertEquals(validScope.hostId, persistedDraft.requestHostId)
             assertEquals(validScope.pairId, persistedDraft.requestPairId)
-            assertEquals("中文 😀 {ENTER}", persistedDraft.requestText)
+            assertEquals(selection, persistedDraft.requestText)
+            assertEquals(fullDraft, persistedDraft.text)
+            assertEquals(range, persistedDraft.requestSelection)
             val delivered = waitFor { state -> state.history.any { it.state == "injected" } }
             assertTrue(delivered.paired)
             assertEquals(draftId, delivered.savedDraft)

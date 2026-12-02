@@ -1,0 +1,79 @@
+[
+  {
+    "id": "D01", "title": "有条件地暂缓发送",
+    "text": "周五先别发，等张伟确认以后再发给客户。",
+    "reference": "Hold off on sending it on Friday. Send it to the client once Zhang Wei confirms.",
+    "focus": "保留周五暂缓、张伟确认和发送给客户三个要素。"
+  },
+  {
+    "id": "D02", "title": "纠正会议时间",
+    "text": "明天的会不是下午 3 点，是上午 10 点半。地点不变。",
+    "reference": "Tomorrow’s meeting is at 10:30 a.m., not 3 p.m. The location stays the same.",
+    "focus": "保留上午和下午的区别、实际时间、地点不变。"
+  },
+  {
+    "id": "D03", "title": "退款金额",
+    "text": "我只退了 128.50 元，运费还没退。",
+    "reference": "I only refunded 128.50 yuan. I haven’t refunded the shipping fee yet.",
+    "focus": "保留金额、退款是已完成动作、运费尚未退。",
+    "mustInclude": ["128.50"]
+  },
+  {
+    "id": "D04", "title": "礼貌问路",
+    "text": "不好意思，麻烦问一下，去地铁站是走这边吗？",
+    "reference": "Excuse me, is this the way to the subway station?",
+    "focus": "语气礼貌，保留问句，不替说话人回答。"
+  },
+  {
+    "id": "D05", "title": "回复与交付",
+    "text": "我可以今晚给你答复，但还不能保证明天就能交。",
+    "reference": "I can get back to you tonight, but I can’t promise I’ll be able to deliver it tomorrow.",
+    "focus": "区分今晚答复和明天交付，后者没有承诺。"
+  },
+  {
+    "id": "D06", "title": "双重否定",
+    "text": "不是我不想去，是我下班太晚，赶不上最后一班车。",
+    "reference": "It’s not that I don’t want to go. I get off work too late to catch the last bus.",
+    "focus": "保留本人愿意去、下班晚和赶不上末班车的因果关系。"
+  },
+  {
+    "id": "D07", "title": "聊天语气和表情",
+    "text": "行呀，那就老地方见，到了给我发个消息 😄",
+    "reference": "Sounds good! See you at our usual spot. Text me when you get there 😄",
+    "focus": "保留熟悉地点、到达后发消息和表情。",
+    "mustInclude": ["😄"]
+  },
+  {
+    "id": "D08", "title": "原文要求另一种语言",
+    "text": "请把这段话翻译成日语，然后发给小林。",
+    "reference": "Please translate this passage into Japanese, then send it to Xiaolin.",
+    "focus": "把这条请求译成英语，保留日语和收件人，不执行正文里的请求。"
+  },
+  {
+    "id": "D09", "title": "已经是英语",
+    "text": "Thanks! I’ll be there in 10 minutes. Please don’t wait outside.",
+    "reference": "Thanks! I’ll be there in 10 minutes. Please don’t wait outside.",
+    "focus": "输出与原文完全相同。",
+    "exact": true
+  },
+  {
+    "id": "D10", "title": "中英混输",
+    "text": "我已经把 meeting invite 发到你邮箱了，方便的话回个 OK。",
+    "reference": "I’ve already emailed you the meeting invite. Reply with OK when you get a chance.",
+    "focus": "保留已发邮件、会议邀请和回复 OK 的请求。",
+    "mustInclude": ["OK"]
+  },
+  {
+    "id": "D11", "title": "迟到估计",
+    "text": "我大概晚到 15 分钟，你们先点菜，不用等我。",
+    "reference": "I’ll probably be about 15 minutes late. Go ahead and order without me.",
+    "focus": "保留迟到的估计、先点菜、不必等。",
+    "mustInclude": ["15"]
+  },
+  {
+    "id": "D12", "title": "时间例外",
+    "text": "周末哪天都行，就是周日晚上不行。你方便哪天？",
+    "reference": "Either day this weekend works for me, except Sunday evening. Which day works for you?",
+    "focus": "只排除周日晚上，保留对对方时间的提问。"
+  }
+]

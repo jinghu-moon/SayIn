@@ -2,12 +2,6 @@ package seeyuer.sayin.ui
 
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
@@ -36,7 +30,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import seeyuer.sayin.R
@@ -49,6 +42,7 @@ import seeyuer.sayin.data.ClientState
 import seeyuer.sayin.data.Connection
 import seeyuer.sayin.data.PhraseLibrary
 import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
+import seeyuer.sayin.designsystem.slideBetweenPages
 import seeyuer.sayin.ui.settings.SettingsHost
 import seeyuer.sayin.ui.settings.SettingsRoute
 import top.yukonga.miuix.kmp.basic.*
@@ -76,9 +70,9 @@ internal fun VoiceLinkContent(
     onReconnect: () -> Unit = {},
     cloudSettings: CloudSettings = viewModel(),
     quick: Boolean = false,
-    onExpand: (Boolean) -> Unit = {},
+    onExpand: (SettingsRoute?) -> Unit = {},
     onDismiss: () -> Unit = {},
-    openSettings: Boolean = false,
+    openSettings: SettingsRoute? = null,
     entryVersion: Int = 0,
     sharedImage: android.net.Uri? = null,
     sharedText: String? = null,
@@ -93,6 +87,7 @@ internal fun VoiceLinkContent(
     onCleanupHistory: (Long) -> Unit = {},
     autoRecordVersion: Int = 0,
     connectionPage: (@Composable () -> Unit)? = null,
+    onSendSelection: (() -> Unit)? = null,
 ) {
     var pageName by rememberSaveable { mutableStateOf(MobilePage.Speak.name) }
     val page = MobilePage.valueOf(pageName)
@@ -105,6 +100,15 @@ internal fun VoiceLinkContent(
     var previewImageId by remember { mutableStateOf<String?>(null) }
     var settingsSubpage by remember { mutableStateOf(false) }
     var settingsEntry by remember { mutableStateOf(SettingsRoute.Root) }
+    fun openSettingsPage(route: SettingsRoute) {
+        if (quick) {
+            onExpand(route)
+        } else {
+            settingsEntry = route
+            goTo(MobilePage.Settings)
+        }
+    }
+    var openPhrases by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val preferences = remember(context) { context.getSharedPreferences("presentation", 0) }
     val cloudState by cloudSettings.state.collectAsStateWithLifecycle()
@@ -114,7 +118,8 @@ internal fun VoiceLinkContent(
         session.cancelAutoSend()
     }
     LaunchedEffect(entryVersion) {
-        pageName = (if (openSettings) MobilePage.Settings else MobilePage.Speak).name
+        settingsEntry = openSettings ?: SettingsRoute.Root
+        pageName = (if (openSettings != null) MobilePage.Settings else MobilePage.Speak).name
     }
     LaunchedEffect(quick) { session.cancelAutoSend() }
     LaunchedEffect(sharedImage, shareVersion) {
@@ -197,26 +202,24 @@ internal fun VoiceLinkContent(
                 targetState = page,
                 modifier = Modifier.fillMaxSize(),
                 transitionSpec = {
-                    val forward = targetState.ordinal > initialState.ordinal
-                    val slideSpec = spring<IntOffset>(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)
-                    (slideInHorizontally(animationSpec = slideSpec) { width ->
-                        if (forward) width else -width
-                    } togetherWith slideOutHorizontally(animationSpec = slideSpec) { width ->
-                        if (forward) -width else width
-                    }).using(SizeTransform(clip = false))
+                    slideBetweenPages(fromRight = targetState.ordinal > initialState.ordinal)
                 },
             ) { currentPage ->
                 when (currentPage) {
                     MobilePage.Speak -> SpeakPage(state, session, phrases, onSend,
+                        onSendSelection = onSendSelection,
                         autoRecordVersion = autoRecordVersion,
                         cloudConfig = cloudState.config.takeIf { !cloudState.busy && cloudState.issue != seeyuer.sayin.asr.CloudIssue.Storage },
-                        onConfigureCloud = { if (quick) onExpand(true) else { settingsEntry = SettingsRoute.Recognition; goTo(MobilePage.Settings) } },
-                        onConfigurePolish = { if (quick) onExpand(true) else { settingsEntry = SettingsRoute.Polish; goTo(MobilePage.Settings) } },
+                        onConfigureCloud = { openSettingsPage(SettingsRoute.Cloud) },
+                        onRecognitionSettings = { openSettingsPage(SettingsRoute.Recognition) },
+                        onSendPolicySettings = { openSettingsPage(SettingsRoute.SendPolicy) },
+                        onConfigurePolish = { openSettingsPage(SettingsRoute.Polish) },
                         onConnect = { showConnection = true },
                         connectionOpen = showConnection || showImage,
                         onImage = { session.cancelAutoSend(); showImage = true },
-                        quick = quick, onExpand = { onExpand(false) }, onDismiss = onDismiss,
-                        onRequestAction = onHistoryAction, pageActive = currentPage == MobilePage.Speak)
+                        quick = quick, onExpand = { onExpand(null) }, onDismiss = onDismiss,
+                        onRequestAction = onHistoryAction, pageActive = currentPage == page,
+                        openPhrases = openPhrases, onPhrasesOpened = { openPhrases = false })
                     MobilePage.History -> Box(Modifier.fillMaxSize().background(MiuixTheme.colorScheme.surface),
                         contentAlignment = Alignment.TopCenter) {
                         Box(Modifier.widthIn(max = 1000.dp).fillMaxSize().testTag("page-History")) {
@@ -237,19 +240,28 @@ internal fun VoiceLinkContent(
                             }
                         }
                     }
-                    MobilePage.Settings -> SettingsHost(
-                        session = session,
-                        cloudSettings = cloudSettings,
-                        cloudState = cloudState,
-                        clientState = state,
-                        keepAwake = keepAwake,
-                        onKeepAwake = {
-                            keepAwake = it
-                            preferences.edit().putBoolean("keep_awake", it).apply()
-                        },
-                        onSubpageChange = { settingsSubpage = it },
-                        initialRoute = settingsEntry,
-                    )
+                    // A new intent can reopen the same destination after navigating within Settings.
+                    MobilePage.Settings -> key(entryVersion) {
+                        SettingsHost(
+                            session = session,
+                            cloudSettings = cloudSettings,
+                            cloudState = cloudState,
+                            clientState = state,
+                            keepAwake = keepAwake,
+                            onKeepAwake = {
+                                keepAwake = it
+                                preferences.edit().putBoolean("keep_awake", it).apply()
+                            },
+                            onSubpageChange = { settingsSubpage = it },
+                            initialRoute = settingsEntry,
+                            onOpenDraft = { goTo(MobilePage.Speak) },
+                            onOpenPhrases = { openPhrases = true; goTo(MobilePage.Speak) },
+                            onOpenConnections = { goTo(MobilePage.Connection) },
+                            onHistoryAction = onHistoryAction,
+                            loadHistoryImage = loadHistoryImage,
+                            onHideHistory = onHideHistory,
+                        )
+                    }
                 }
             }
         }

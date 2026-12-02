@@ -62,4 +62,26 @@ class PolishConfigTest {
         assertEquals("2026-10-21", PolishConfig.preset(PolishProvider.Anthropic).apiVersion)
         assertEquals(PolishThinking.DisabledLow, PolishConfig.preset(PolishProvider.Anthropic).thinking)
     }
+
+    @Test fun `all design providers have usable presets and exact catalog binding`() {
+        val entries = PolishProvider.entries - PolishProvider.Custom
+        assertEquals(13, entries.size)
+        assertEquals(entries.toSet(), PolishConfig.presets.map { it.provider }.toSet())
+        entries.forEach { provider ->
+            val preset = config(provider)
+            val configured = if (provider.usesGateway) {
+                assertTrue(preset.baseUrl.isBlank() && preset.model.isBlank())
+                preset.copy(baseUrl = "https://gateway.example/v1", model = "model-from-gateway")
+            } else {
+                assertTrue(preset.officialCatalogProvider != null)
+                preset
+            }
+            assertNull(configured.validate())
+            assertEquals(provider, PolishConfig.fromJson(configured.toJson()).provider)
+            assertNull(configured.copy(baseUrl = "https://gateway.example/v1").officialCatalogProvider)
+        }
+        assertEquals("CNY", config(PolishProvider.Zai).preferredCurrency)
+        assertEquals("USD", config(PolishProvider.Zai).copy(baseUrl = "https://api.z.ai/api/paas/v4").preferredCurrency)
+        assertEquals("USD", config(PolishProvider.Gemini).preferredCurrency)
+    }
 }

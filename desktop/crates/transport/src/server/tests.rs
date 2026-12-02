@@ -81,6 +81,7 @@ async fn profile_monitor_pauses_running_receiver_and_signals_shutdown_on_change_
             receiver: receiver.clone(),
             identity,
             computer_name: Some("SAYIN-TEST".into()),
+            computer_kind: Some("laptop"),
             address,
             pairing: AsyncMutex::new(None),
             snapshot: Mutex::new(NetworkSnapshot {

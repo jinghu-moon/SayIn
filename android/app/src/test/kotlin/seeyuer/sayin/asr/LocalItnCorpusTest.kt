@@ -9,32 +9,13 @@ import org.junit.Test
  * refer/voice/itn.tsv from the voice-corpus review materials.
  */
 class LocalItnCorpusTest {
-    private data class Case(val id: String, val input: String, val expected: List<String>, val kind: String)
-
-    private fun cases(): List<Case> {
-        val stream = checkNotNull(javaClass.getResourceAsStream("/voice/itn.tsv")) { "missing itn.tsv" }
-        return stream.bufferedReader(Charsets.UTF_8).readLines().drop(1).filter { it.isNotBlank() }.map { line ->
-            val parts = line.split('\t')
-            Case(parts[0], parts[1].replace("\\n", "\n"), parts[2].split('|'), parts[3])
-        }
-    }
-
     @Test fun matchesEveryCorpusCase() {
-        val failures = mutableListOf<String>()
-        for (case in cases()) {
-            val out = LocalItn.normalize(case.input)
-            val ok = when (case.kind) {
-                "EITHER" -> out in case.expected
-                else -> out == case.expected[0]
-            }
-            if (!ok) failures += "${case.id} ${case.kind} '${case.input}' -> '$out' want ${case.expected}"
-        }
-        assertTrue("${failures.size} cases failed:\n" + failures.joinToString("\n"), failures.isEmpty())
+        assertCorpus(corpus("itn.tsv"), LocalItn::normalize)
     }
 
     @Test fun isIdempotent() {
         val failures = mutableListOf<String>()
-        for (case in cases()) {
+        for (case in corpus("itn.tsv")) {
             val once = LocalItn.normalize(case.input)
             val twice = LocalItn.normalize(once)
             if (twice != once) failures += "${case.id} '${case.input}' once='$once' twice='$twice'"

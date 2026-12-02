@@ -38,6 +38,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.journeyapps.barcodescanner.ScanContract
 import java.util.UUID
 import seeyuer.sayin.R
+import seeyuer.sayin.ui.settings.SettingsRoute
 import seeyuer.sayin.data.ClientIssue
 import seeyuer.sayin.data.Connection
 import seeyuer.sayin.data.receptionScope
@@ -49,8 +50,8 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 
 @Composable
-fun VoiceLinkApp(quick: Boolean = false, onExpand: (Boolean) -> Unit = {}, onDismiss: () -> Unit = {},
-    openSettings: Boolean = false, entryVersion: Int = 0, autoRecordVersion: Int = 0,
+internal fun VoiceLinkApp(quick: Boolean = false, onExpand: (SettingsRoute?) -> Unit = {}, onDismiss: () -> Unit = {},
+    openSettings: SettingsRoute? = null, entryVersion: Int = 0, autoRecordVersion: Int = 0,
     sharedImage: android.net.Uri? = null, sharedText: String? = null, shareVersion: Int = 0,
 ) {
     val context = LocalContext.current
@@ -138,6 +139,7 @@ fun VoiceLinkApp(quick: Boolean = false, onExpand: (Boolean) -> Unit = {}, onDis
         session = speaking,
         phrases = application.phrases,
         onSend = model::send,
+        onSendSelection = model::sendSelection,
         cloudSettings = application.cloudSettings,
         quick = quick, onExpand = onExpand, onDismiss = onDismiss, openSettings = openSettings, entryVersion = entryVersion,
         autoRecordVersion = autoRecordVersion,

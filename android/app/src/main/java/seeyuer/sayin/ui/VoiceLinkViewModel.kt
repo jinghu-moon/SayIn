@@ -11,7 +11,7 @@ import androidx.compose.runtime.snapshotFlow
 import seeyuer.sayin.data.AutoSendDestination
 import seeyuer.sayin.quick.RecordingService
 import seeyuer.sayin.data.VoiceLinkRepository
-import seeyuer.sayin.data.autoSendDestination
+import seeyuer.sayin.data.ReceptionScope
 import seeyuer.sayin.data.receptionScope
 
 internal class VoiceLinkViewModel(
@@ -22,7 +22,7 @@ internal class VoiceLinkViewModel(
     constructor(application: Application) : this(application, VoiceLinkRepository(application), SpeakSession(application))
     private val foregroundOwners = mutableSetOf<Any>()
     init {
-        speaking.onSendReady = ::send
+        speaking.onSendReady = { scope, destination -> send(scope, destination) }
         speaking.requestMicrophoneService = { generation ->
             try { ContextCompat.startForegroundService(application, RecordingService.intent(application, generation)) }
             catch (_: Exception) { speaking.microphoneServiceFailed(generation) }
@@ -51,10 +51,19 @@ internal class VoiceLinkViewModel(
     private fun refreshConnection() {
         repository.foreground(foregroundOwners.isNotEmpty() || speaking.recognition.state.value.busy)
     }
-    fun send(destination: AutoSendDestination? = null) {
-        if (destination != null && destination != repository.state.value.autoSendDestination) return
-        if (!speaking.markSubmitted()) return
-        repository.send(speaking.savedState, destination?.scope ?: speaking.receiver.receptionScope, destination)
+    fun send() {
+        val scope = speaking.receiver.receptionScope ?: return
+        send(scope, null)
+    }
+
+    fun sendSelection() {
+        val scope = speaking.receiver.receptionScope ?: return
+        send(scope, null, selectionOnly = true)
+    }
+
+    private fun send(scope: ReceptionScope, destination: AutoSendDestination?, selectionOnly: Boolean = false) {
+        if (!speaking.markSubmitted(scope, destination, repository.state.value, selectionOnly)) return
+        repository.send(speaking.savedState, scope, destination)
     }
     override fun onCleared() { speaking.close(); repository.close() }
 }

@@ -1,6 +1,10 @@
 package seeyuer.sayin.ui.settings
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -8,6 +12,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
@@ -21,6 +28,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import seeyuer.sayin.R
+import seeyuer.sayin.designsystem.YuePalette
 import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
 import seeyuer.sayin.polish.*
 import seeyuer.sayin.ui.AppSheetInsideMargin
@@ -33,8 +41,10 @@ import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
 
+private val PolishServiceBlue = Color(0xFF1560C0)
+private val PolishServiceSecondary = Color(0xFFDDE8F6)
+
 internal class PolishEditorState(config: PolishConfig?, creating: Boolean = false) {
-    private val original = config
     private val id = config?.id?.takeUnless { creating } ?: java.util.UUID.randomUUID().toString()
     private val revision = config?.revision?.takeUnless { creating } ?: 1L
     var name by mutableStateOf(config?.name.orEmpty())
@@ -60,13 +70,13 @@ internal class PolishEditorState(config: PolishConfig?, creating: Boolean = fals
     }
 
     fun updateBaseUrl(value: String) {
-        if (original != null && value.trim() != original.baseUrl && key.isNotEmpty()) key = ""
+        if (value.trim().trimEnd('/') != baseUrl.trim().trimEnd('/')) key = ""
         baseUrl = value
         localError = null
     }
 
     fun selectProtocol(value: PolishProtocol) {
-        if (original != null && value != original.protocol && key.isNotEmpty()) key = ""
+        if (value != protocol) key = ""
         protocol = value
         apiVersion = if (value == PolishProtocol.Messages) "2023-06-01" else ""
     }
@@ -102,58 +112,94 @@ internal fun PolishSettingsPage(session: SpeakSession, modifier: Modifier, scrol
     val configs = manager.configurations
     var confirmAuto by remember { mutableStateOf(false) }
     var showPrice by remember { mutableStateOf(false) }
-    var displayCurrency by remember { mutableStateOf("USD") }
     val currentTest = config?.let { manager.testResultFor(it) } ?: PolishTestState.Idle
     val locale = LocalConfiguration.current.locales[0]
     val catalogState by manager.catalogState.collectAsState()
     val catalog = catalogState?.first
     val priceEntry = config?.let { current ->
-        catalog?.modelsFor(current.provider)?.firstOrNull { it.id == current.model }
+        catalog?.modelsByProvider?.get(current.officialCatalogProvider)?.firstOrNull { it.id == current.model }
+    }
+    val preferredCurrency = config?.preferredCurrency ?: "USD"
+    var displayCurrency by remember(config?.id, preferredCurrency) { mutableStateOf(preferredCurrency) }
+    LaunchedEffect(priceEntry?.currency, preferredCurrency) {
+        if (priceEntry != null && priceEntry.currency != preferredCurrency) manager.ensureExchangeRate()
     }
     val exchangeRate = manager.exchangeRate
     Column(modifier.verticalScroll(scroll).padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Card {
-            if (configs.isNotEmpty()) {
-                WindowDropdownPreference(
-                    title = config?.let { configLabel(it) } ?: stringResource(R.string.polish_select_service),
-                    summary = config?.let { "${it.model} · ${testSummary(currentTest)}" },
-                    entry = DropdownEntry(items = configs.map { saved ->
-                        DropdownItem(text = configLabel(saved), summary = saved.model,
-                            selected = config?.id == saved.id,
-                            onClick = { manager.selectConfig(saved.id) },
-                            icon = { ProviderLogo(saved.provider, it.size(24.dp)) })
-                    }),
-                    showValue = false,
-                    startAction = config?.let { current -> { ProviderLogo(current.provider, Modifier.size(26.dp)) } },
-                )
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(stringResource(R.string.polish_test), {
-                        config?.let { manager.test(it) }
-                    }, minHeight = 44.dp, enabled = config != null && !manager.saving &&
-                        currentTest != PolishTestState.Testing, colors = plainTextButtonColors())
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = 24.dp,
+            insideMargin = PaddingValues(0.dp),
+            colors = CardDefaults.defaultColors(color = PolishServiceBlue, contentColor = Color.White),
+        ) {
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))) {
+                config?.let { ProviderWatermark(it.provider) }
+                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.testTag("polish-current-service"), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        config?.let { ProviderLogo(it.provider, Modifier.size(46.dp), cornerRadius = 14.dp, inset = 7.dp) }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(stringResource(R.string.polish_current_service), color = PolishServiceSecondary,
+                                fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                if (config == null) stringResource(R.string.polish_not_configured)
+                                else stringResource(R.string.polish_stats_entry_title,
+                                    stringResource(providerLabel(config.provider)), config.model),
+                                color = Color.White, fontSize = 18.sp, lineHeight = 22.sp, letterSpacing = (-0.2).sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                    if (config != null) {
+                        FlowRow(
+                            Modifier.fillMaxWidth().heightIn(min = 30.dp).clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    showPrice = true
+                                    if (priceEntry != null && displayCurrency != priceEntry.currency) manager.ensureExchangeRate()
+                                }.testTag("polish-price"),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Text(stringResource(R.string.polish_model_price), color = PolishServiceSecondary, fontSize = 13.sp)
+                            Text(if (priceEntry != null) priceSummary(priceEntry, preferredCurrency, exchangeRate)
+                                else stringResource(R.string.polish_price_unknown),
+                                color = PolishServiceSecondary, fontSize = 13.sp)
+                        }
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (config != null) {
+                            Button(onClick = { manager.test(config) }, minHeight = 44.dp, cornerRadius = 24.dp,
+                                insideMargin = PaddingValues(horizontal = 16.dp, vertical = 7.dp),
+                                enabled = !manager.saving && currentTest != PolishTestState.Testing,
+                                colors = ButtonDefaults.buttonColors(color = Color.White, contentColor = PolishServiceBlue)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(VoiceLinkIcon.Automatic.vector, null, Modifier.size(16.dp), tint = PolishServiceBlue)
+                                    Text(stringResource(if (currentTest == PolishTestState.Testing) R.string.polish_testing else R.string.polish_test),
+                                        color = PolishServiceBlue, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                        Button(onClick = openServices, modifier = Modifier.testTag("polish-services"),
+                            minHeight = 44.dp, cornerRadius = 24.dp,
+                            insideMargin = PaddingValues(horizontal = 16.dp, vertical = 7.dp),
+                            colors = ButtonDefaults.buttonColors(color = Color.White.copy(alpha = .20f), contentColor = Color.White)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(stringResource(if (configs.isEmpty()) R.string.polish_add_config else R.string.polish_services),
+                                    color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                Icon(VoiceLinkIcon.ChevronRight.vector, null, Modifier.size(14.dp), tint = Color.White)
+                            }
+                        }
+                    }
+                    when (currentTest) {
+                        is PolishTestState.Success -> Text(stringResource(R.string.polish_test_ready, currentTest.durationMillis.toInt()),
+                            fontSize = 12.sp, color = PolishServiceSecondary)
+                        is PolishTestState.Failure -> Text(stringResource(R.string.polish_test_failed, stringResource(currentTest.kind.labelRes())),
+                            fontSize = 12.sp, color = Color.White)
+                        else -> Unit
+                    }
                 }
-                BasicComponent(
-                    title = stringResource(R.string.polish_model_price),
-                    summary = if (priceEntry == null) stringResource(R.string.polish_price_unknown)
-                    else priceSummary(priceEntry, displayCurrency, exchangeRate),
-                    onClick = {
-                        showPrice = true
-                        if (displayCurrency == "CNY") manager.ensureExchangeRate()
-                    },
-                    modifier = Modifier.testTag("polish-price"),
-                )
-            } else {
-                BasicComponent(
-                    title = stringResource(R.string.polish_add_config),
-                    summary = stringResource(R.string.polish_auto_unbound),
-                    onClick = openServices,
-                    modifier = Modifier.testTag("polish-services"),
-                )
-            }
-            if (configs.isNotEmpty()) {
-                BasicComponent(title = stringResource(R.string.polish_services), onClick = openServices,
-                    modifier = Modifier.testTag("polish-services"))
             }
         }
         if (manager.configWriteFailed) {
@@ -161,22 +207,21 @@ internal fun PolishSettingsPage(session: SpeakSession, modifier: Modifier, scrol
             TextButton(stringResource(R.string.polish_reload_config), { manager.reload() },
                 minHeight = 44.dp, colors = plainTextButtonColors())
         }
-        Card {
+        PolishSection(R.string.polish_behavior_section) {
             SwitchPreference(title = stringResource(R.string.polish_auto),
                 summary = stringResource(R.string.polish_auto_summary),
                 checked = manager.autoPolishBound, enabled = config != null && !manager.saving,
                 modifier = Modifier.testTag("polish-auto"), onCheckedChange = { enabled ->
                     if (enabled && !manager.autoPolishBound) confirmAuto = true else manager.updateAutoPolish(enabled)
                 })
-            BasicComponent(
-                title = stringResource(R.string.polish_app_rules),
-                summary = stringResource(R.string.polish_app_rules_summary),
-                onClick = openApps,
-                modifier = Modifier.testTag("polish-app-rules"),
-            )
+            PolishDivider()
             SwitchPreference(title = stringResource(R.string.polish_streaming),
                 summary = stringResource(R.string.polish_streaming_summary), checked = manager.streamingPreview,
                 modifier = Modifier.testTag("polish-streaming"), onCheckedChange = manager::updateStreamingPreview)
+            PolishDivider()
+            BasicComponent(title = stringResource(R.string.polish_app_rules),
+                summary = stringResource(R.string.polish_app_rules_summary), onClick = openApps,
+                modifier = Modifier.testTag("polish-app-rules"), endActions = { PolishChevron() })
         }
         val usageVersion by manager.usageVersion.collectAsState()
         val summary by produceState<PolishUsageReport?>(null, usageVersion) {
@@ -184,25 +229,29 @@ internal fun PolishSettingsPage(session: SpeakSession, modifier: Modifier, scrol
             catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (_: Exception) { value = null }
         }
-        Card {
-            BasicComponent(title = stringResource(R.string.polish_stats),
-                summary = summary?.let { usageSummary(it) }, onClick = openUsage,
-                modifier = Modifier.testTag("polish-usage"))
-            summary?.let { UsageCosts(it) }
+        PolishSection(R.string.polish_usage_section) {
+            Column(Modifier.fillMaxWidth().clickable(onClick = openUsage).testTag("polish-usage")) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.polish_stats), Modifier.weight(1f),
+                        fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                    PolishChevron()
+                }
+                summary?.let { UsageMetrics(it) }
+                summary?.let { Column(Modifier.padding(horizontal = 16.dp)) {
+                    UsageCosts(it, displayCurrency = null, rate = null, compact = true)
+                } }
+                Spacer(Modifier.height(12.dp))
+            }
         }
-        Card {
-            BasicComponent(
-                title = stringResource(R.string.polish_terms_title),
-                summary = stringResource(R.string.polish_terms_format),
-                onClick = openTerms,
-                modifier = Modifier.testTag("polish-terms"),
-            )
-            BasicComponent(
-                title = stringResource(R.string.polish_prompt_title),
-                summary = stringResource(R.string.polish_prompt_summary),
-                onClick = openPrompt,
-                modifier = Modifier.testTag("polish-prompt"),
-            )
+        PolishSection(R.string.polish_personalization_section) {
+            BasicComponent(title = stringResource(R.string.polish_terms_title),
+                summary = stringResource(R.string.polish_terms_format), onClick = openTerms,
+                modifier = Modifier.testTag("polish-terms"), endActions = { PolishChevron() })
+            PolishDivider()
+            BasicComponent(title = stringResource(R.string.polish_prompt_title),
+                summary = stringResource(R.string.polish_prompt_summary), onClick = openPrompt,
+                modifier = Modifier.testTag("polish-prompt"), endActions = { PolishChevron() })
         }
         Notice(stringResource(R.string.polish_upload_note))
     }
@@ -222,28 +271,28 @@ internal fun PolishSettingsPage(session: SpeakSession, modifier: Modifier, scrol
                         selectedIndex = if (displayCurrency == "USD") 0 else 1,
                         onSelectedIndexChange = {
                             displayCurrency = if (it == 0) "USD" else "CNY"
-                            if (displayCurrency == "CNY") manager.ensureExchangeRate()
+                            if (displayCurrency != priceEntry.currency) manager.ensureExchangeRate()
                         },
                     )
                     Text(stringResource(R.string.polish_price_reference), fontSize = 12.sp,
                         color = MiuixTheme.colorScheme.onSurfaceSecondary)
-                    priceLine(stringResource(R.string.polish_price_input), priceEntry.inputUsdPerMillion,
-                        displayCurrency, exchangeRate)
-                    priceLine(stringResource(R.string.polish_price_output), priceEntry.outputUsdPerMillion,
-                        displayCurrency, exchangeRate)
-                    priceLine(stringResource(R.string.polish_price_cache_read), priceEntry.cacheReadUsdPerMillion,
-                        displayCurrency, exchangeRate)
-                    priceLine(stringResource(R.string.polish_price_cache_write), priceEntry.cacheWriteUsdPerMillion,
-                        displayCurrency, exchangeRate)
+                    priceLine(stringResource(R.string.polish_price_input), priceEntry.inputPerMillion,
+                        priceEntry.currency, displayCurrency, exchangeRate)
+                    priceLine(stringResource(R.string.polish_price_output), priceEntry.outputPerMillion,
+                        priceEntry.currency, displayCurrency, exchangeRate)
+                    priceLine(stringResource(R.string.polish_price_cache_read), priceEntry.cacheReadPerMillion,
+                        priceEntry.currency, displayCurrency, exchangeRate)
+                    priceLine(stringResource(R.string.polish_price_cache_write), priceEntry.cacheWritePerMillion,
+                        priceEntry.currency, displayCurrency, exchangeRate)
                     if (priceEntry.tiers.isNotEmpty()) {
                         Text(stringResource(R.string.polish_price_tiers), fontSize = 12.sp,
                             color = MiuixTheme.colorScheme.onSurfaceSecondary)
                         priceEntry.tiers.forEach { tier ->
                             Text(stringResource(R.string.polish_price_tier_threshold, tier.minContext), fontSize = 11.sp)
                             priceLine(stringResource(R.string.polish_price_input), tier.rates.input,
-                                displayCurrency, exchangeRate)
+                                priceEntry.currency, displayCurrency, exchangeRate)
                             priceLine(stringResource(R.string.polish_price_output), tier.rates.output,
-                                displayCurrency, exchangeRate)
+                                priceEntry.currency, displayCurrency, exchangeRate)
                         }
                     }
                     priceEntry.schedule?.let { schedule ->
@@ -251,10 +300,13 @@ internal fun PolishSettingsPage(session: SpeakSession, modifier: Modifier, scrol
                             color = MiuixTheme.colorScheme.onSurfaceSecondary)
                         Text(stringResource(R.string.polish_price_schedule_line, schedule.zoneId, schedule.windows.size), fontSize = 11.sp)
                     }
-                    Notice(stringResource(R.string.polish_price_catalog,
+                    if (priceEntry.priceSource == "basellm") Notice(stringResource(R.string.polish_price_catalog,
                         catalog?.version?.take(12) ?: "?"))
+                    else Notice(priceEntry.priceSource)
                 }
-                if (displayCurrency == "CNY") {
+                if (priceEntry != null && displayCurrency != priceEntry.currency) {
+                    Notice(stringResource(if (exchangeRate?.valid == true) R.string.polish_price_converted
+                        else R.string.polish_cost_rate_unavailable, priceEntry.currency))
                     if (manager.exchangeRateLoading) Notice(stringResource(R.string.polish_testing))
                     else if (exchangeRate != null) Notice(stringResource(R.string.polish_exchange_source,
                         exchangeRate.cnyPerUsd.toPlainString(),
@@ -287,41 +339,58 @@ internal fun PolishSettingsPage(session: SpeakSession, modifier: Modifier, scrol
 }
 
 @Composable
-private fun testSummary(state: PolishTestState): String = when (state) {
-    PolishTestState.Idle -> stringResource(R.string.polish_test_idle)
-    PolishTestState.Testing -> stringResource(R.string.polish_testing)
-    is PolishTestState.Success -> stringResource(R.string.polish_test_last_success, state.durationMillis.toInt())
-    is PolishTestState.Failure -> stringResource(R.string.polish_test_last_failure,
-        stringResource(state.kind.labelRes()))
-}
-
-@Composable
 private fun configLabel(config: PolishConfig): String =
     config.name.ifBlank { stringResource(providerLabel(config.provider)) }
 
 @Composable
-private fun usageSummary(report: PolishUsageReport): String = stringResource(R.string.polish_usage_summary,
-    report.totals.calls, report.totals.tokens.toString(), report.medianMillis)
+private fun PolishSection(label: Int, content: @Composable ColumnScope.() -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(label), Modifier.padding(start = 8.dp), fontSize = 13.sp,
+            color = MiuixTheme.colorScheme.onSurfaceSecondary, fontWeight = FontWeight.SemiBold)
+        Card(Modifier.fillMaxWidth(), cornerRadius = 24.dp, insideMargin = PaddingValues(0.dp), content = content)
+    }
+}
 
 @Composable
-private fun UsageCosts(report: PolishUsageReport, displayCurrency: String = "USD",
-                             rate: PolishExchangeRate? = null) {
+private fun PolishDivider() {
+    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+}
+
+@Composable
+private fun PolishChevron() {
+    Icon(VoiceLinkIcon.ChevronRight.vector, null, Modifier.size(16.dp),
+        tint = MiuixTheme.colorScheme.onSurfaceSecondary)
+}
+
+@Composable
+private fun UsageCosts(report: PolishUsageReport, displayCurrency: String?, rate: PolishExchangeRate?, compact: Boolean = false) {
     val locale = LocalConfiguration.current.locales[0]
-    if (report.totals.unknownCost > 0 || report.costs.isNotEmpty()) {
-        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-            report.costs.forEach { amount ->
-                val (text, currency) = convertedCost(amount, displayCurrency, rate, locale)
-                Notice(stringResource(if (amount.source == PolishCostSource.Reported.name)
-                    R.string.polish_stats_cost_reported else R.string.polish_stats_cost_estimated, text, currency))
-            }
-            if (report.totals.unknownCost > 0) Notice(stringResource(R.string.polish_usage_unknown_cost, report.totals.unknownCost))
-            if (displayCurrency == "CNY") {
-                if (rate != null) Notice(stringResource(R.string.polish_exchange_source,
-                    rate.cnyPerUsd.toPlainString(),
-                    SimpleDateFormat("MM-dd HH:mm", locale).format(Date(rate.fetchedAt))))
-                else Notice(stringResource(R.string.polish_exchange_failed), error = true)
+    val converted = report.costs.map { amount ->
+        amount.source to convertPolishCost(amount, displayCurrency, rate)
+    }
+    val byCurrency = converted.groupBy { it.first to it.second.second }
+    val hasConversion = report.costs.any { displayCurrency != null && it.currency != displayCurrency }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        byCurrency.forEach { (key, amounts) ->
+            val (source, currency) = key
+            val formatted = String.format(locale, "%.6f", amounts.sumOf { it.second.first })
+            val reported = source == PolishCostSource.Reported.name
+            if (compact) {
+                Notice(stringResource(if (reported) R.string.polish_stats_cost_reported
+                    else R.string.polish_stats_cost_estimated, formatted, currency))
+            } else {
+                Text(stringResource(if (reported) R.string.polish_cost_reported_label else R.string.polish_cost_estimate_label),
+                    fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
+                Text(stringResource(R.string.polish_cost_amount, formatted, currency), fontSize = 21.sp,
+                    fontWeight = FontWeight.Bold)
             }
         }
+        if (byCurrency.isEmpty() && !compact) Notice(stringResource(R.string.polish_cost_unknown_short))
+        if (report.totals.unknownCost > 0) Text(stringResource(R.string.polish_cost_excluded, report.totals.unknownCost),
+            fontSize = 12.sp, color = if (isSystemInDarkTheme()) YuePalette.WarningDark else YuePalette.WarningLight)
+        if (hasConversion && rate?.valid != true) Notice(stringResource(R.string.polish_cost_rate_unavailable))
+        else if (hasConversion && rate != null) Notice(stringResource(R.string.polish_exchange_source,
+            rate.cnyPerUsd.toPlainString(), SimpleDateFormat("MM-dd HH:mm", locale).format(Date(rate.fetchedAt))))
     }
 }
 
@@ -348,6 +417,9 @@ internal fun PolishUsagePage(session: SpeakSession, modifier: Modifier, scroll: 
         catch (error: Exception) { Result.failure(error) }
     }
     val report = state?.getOrNull()
+    LaunchedEffect(report?.costs, displayCurrency) {
+        if (report?.costs?.any { it.currency != displayCurrency } == true) manager.ensureExchangeRate()
+    }
     val configurations = manager.configurations
     val all = stringResource(R.string.polish_usage_all)
     val purposes = listOf(null, "polish", "translation", "test")
@@ -361,38 +433,33 @@ internal fun PolishUsagePage(session: SpeakSession, modifier: Modifier, scroll: 
             onTabSelected = { days = listOf(1, 7, 30)[it]; page = 0; model = null },
             modifier = Modifier.fillMaxWidth().testTag("polish-usage-period"),
             height = 44.dp,
-            cornerRadius = 14.dp,
+            cornerRadius = 22.dp,
         )
         when {
             state?.isFailure == true -> Notice(stringResource(R.string.polish_usage_load_failed), error = true)
             report == null -> Notice(stringResource(R.string.polish_usage_loading))
-            report.totals.calls == 0L -> Notice(stringResource(R.string.polish_stats_empty))
             else -> {
-                Card {
-                    Column(Modifier.padding(vertical = 12.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                            UsageMetric(stringResource(R.string.polish_usage_calls), report.totals.calls.toString())
-                            UsageMetric(stringResource(R.string.polish_usage_token_label),
-                                report.totals.tokens.takeIf { it > 0 }?.toString() ?: stringResource(R.string.polish_usage_unknown_tokens))
-                            UsageMetric(stringResource(R.string.polish_usage_median),
-                                report.medianMillis.takeIf { it > 0 }?.let { "$it ms" } ?: "—")
-                        }
-                        HorizontalDivider(Modifier.padding(vertical = 10.dp))
-                        UsageCosts(report, displayCurrency, exchangeRate)
-                        if (displayCurrency == "CNY" && exchangeRate == null && !manager.exchangeRateLoading) {
-                            TextButton(stringResource(R.string.polish_catalog_refresh), { manager.ensureExchangeRate(true) },
-                                minHeight = 36.dp, colors = plainTextButtonColors())
+                Card(Modifier.fillMaxWidth(), cornerRadius = 24.dp, insideMargin = PaddingValues(0.dp)) {
+                    Column(Modifier.padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        UsageMetrics(report)
+                        PolishDivider()
+                        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(Modifier.widthIn(min = 148.dp, max = 192.dp)) {
+                                UsageCosts(report, displayCurrency, exchangeRate)
+                            }
+                            TabRowWithContour(
+                                tabs = listOf("USD", "CNY"),
+                                selectedTabIndex = if (displayCurrency == "USD") 0 else 1,
+                                onTabSelected = {
+                                    displayCurrency = if (it == 0) "USD" else "CNY"
+                                },
+                                modifier = Modifier.width(120.dp).testTag("polish-usage-currency"),
+                                height = 38.dp, cornerRadius = 19.dp,
+                            )
                         }
                     }
                 }
-                TabRowWithContour(
-                    tabs = listOf(stringResource(R.string.polish_currency_usd), stringResource(R.string.polish_currency_cny)),
-                    selectedTabIndex = if (displayCurrency == "USD") 0 else 1,
-                    onTabSelected = { displayCurrency = if (it == 0) "USD" else "CNY"; if (displayCurrency == "CNY") manager.ensureExchangeRate() },
-                    modifier = Modifier.fillMaxWidth(),
-                    height = 36.dp,
-                    cornerRadius = 12.dp,
-                )
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.polish_usage_details), Modifier.weight(1f), fontSize = 13.sp,
                         fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
@@ -404,15 +471,21 @@ internal fun PolishUsagePage(session: SpeakSession, modifier: Modifier, scroll: 
                         showFilters = true
                     }, minHeight = 44.dp, colors = plainTextButtonColors())
                 }
-                report.entries.groupBy {
-                    SimpleDateFormat("yyyy-MM-dd", locale).format(Date(it.timestamp))
-                }.forEach { (day, entries) ->
-                    Text(SimpleDateFormat("MM-dd", locale).format(Date(entries.first().timestamp)),
+                if (report.entries.isEmpty()) Notice(stringResource(R.string.polish_stats_empty))
+                val dateFormat = SimpleDateFormat("MM-dd", locale)
+                report.entries.groupBy { java.time.Instant.ofEpochMilli(it.timestamp)
+                    .atZone(java.time.ZoneId.systemDefault()).toLocalDate() }.values.forEach { entries ->
+                    Text(stringResource(R.string.polish_usage_day_title, dateFormat.format(Date(entries.first().timestamp)), entries.size),
                         fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary,
-                        modifier = Modifier.padding(top = 4.dp))
-                    entries.forEach { StatsRow(it, locale, displayCurrency, exchangeRate,
-                        expanded = expandedCallId == it.callId,
-                        onToggle = { expandedCallId = if (expandedCallId == it.callId) null else it.callId }) }
+                        modifier = Modifier.padding(start = 8.dp))
+                    Card(Modifier.fillMaxWidth(), cornerRadius = 24.dp, insideMargin = PaddingValues(0.dp)) {
+                        entries.forEachIndexed { index, entry ->
+                            if (index > 0) PolishDivider()
+                            StatsRow(entry, locale, displayCurrency, exchangeRate,
+                                expanded = expandedCallId == entry.callId,
+                                onToggle = { expandedCallId = if (expandedCallId == entry.callId) null else entry.callId })
+                        }
+                    }
                 }
                 if (report.totals.calls > POLISH_USAGE_PAGE_SIZE) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -460,10 +533,24 @@ internal fun PolishUsagePage(session: SpeakSession, modifier: Modifier, scroll: 
 }
 
 @Composable
-private fun UsageMetric(label: String, value: String) {
-    Column(Modifier.width(96.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(value, fontSize = 18.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
-        Text(label, fontSize = 10.5.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
+private fun UsageMetrics(report: PolishUsageReport) {
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        UsageMetric(stringResource(R.string.polish_usage_calls), report.totals.calls.toString(), Modifier.weight(1f))
+        Box(Modifier.fillMaxHeight().width(1.dp).background(MiuixTheme.colorScheme.onSurface.copy(alpha = .08f)))
+        UsageMetric(stringResource(R.string.polish_usage_token_label), report.totals.tokens.toString(), Modifier.weight(1f))
+        Box(Modifier.fillMaxHeight().width(1.dp).background(MiuixTheme.colorScheme.onSurface.copy(alpha = .08f)))
+        UsageMetric(stringResource(R.string.polish_usage_median),
+            report.medianMillis.takeIf { it > 0 }?.let { stringResource(R.string.polish_stats_duration, it) } ?: "—",
+            Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun UsageMetric(label: String, value: String, modifier: Modifier) {
+    Column(modifier) {
+        Text(value, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Text(label, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
     }
 }
 
@@ -476,13 +563,30 @@ internal fun PolishServicesPage(session: SpeakSession, modifier: Modifier, scrol
     if (!creating && config == null) {
         Column(modifier.verticalScroll(scroll).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (manager.state == PolishConfigState.Corrupt) Notice(stringResource(R.string.polish_config_corrupt), error = true)
-            manager.configurations.forEach { saved ->
-                BasicComponent(
-                    title = configLabel(saved),
-                    summary = saved.model,
-                    startAction = { ProviderLogo(saved.provider, Modifier.size(24.dp)) },
-                    onClick = { editingId = saved.id; manager.resetEditorResults() },
-                )
+            if (manager.configWriteFailed) Notice(stringResource(R.string.polish_save_failed), error = true)
+            if (manager.configurations.isNotEmpty()) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 24.dp, insideMargin = PaddingValues(0.dp)) {
+                    manager.configurations.forEachIndexed { index, saved ->
+                        if (index > 0) PolishDivider()
+                        BasicComponent(
+                            title = configLabel(saved),
+                            summary = saved.model,
+                            startAction = { ProviderLogo(saved.provider, Modifier.size(30.dp)) },
+                            onClick = { editingId = saved.id; manager.resetEditorResults() },
+                            enabled = !manager.saving,
+                            endActions = {
+                                if (manager.activeId == saved.id) {
+                                    Text(stringResource(R.string.polish_config_active), fontSize = 13.sp,
+                                        color = MiuixTheme.colorScheme.onSurfaceSecondary)
+                                } else {
+                                    TextButton(stringResource(R.string.polish_activate_service), { manager.selectConfig(saved.id) },
+                                        minHeight = 48.dp, enabled = !manager.saving, colors = plainTextButtonColors())
+                                }
+                                PolishChevron()
+                            },
+                        )
+                    }
+                }
             }
             Button(onClick = { creating = true; manager.resetEditorResults() },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("polish-add"), enabled = !manager.saving) {
@@ -502,11 +606,11 @@ internal fun PolishServicesPage(session: SpeakSession, modifier: Modifier, scrol
     var showAdvanced by remember(creating, config?.id) { mutableStateOf(false) }
     var modelQuery by remember { mutableStateOf("") }
     val catalog by manager.catalogState.collectAsState()
-    val candidates = (catalog?.first?.modelsByProvider?.get(editor.build().officialCatalogProvider).orEmpty() +
-        manager.modelsFor(editor.build()).map { PolishCatalogModel(it, it, "custom", false, null, null, null) })
+    val draft = editor.build()
+    val candidates = (catalog?.first?.modelsByProvider?.get(draft.officialCatalogProvider).orEmpty() +
+        manager.modelsFor(draft).map { PolishCatalogModel(it, it, "custom", false, null, null, null) })
         .distinctBy { it.id }
-    val providers = listOf(PolishProvider.DeepSeek, PolishProvider.Qwen, PolishProvider.OpenAi,
-        PolishProvider.Anthropic, PolishProvider.Custom)
+    val providers = PolishProvider.entries
     Column(modifier.verticalScroll(scroll).padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TextButton(stringResource(R.string.polish_services), { closeEditor() }, minHeight = 48.dp,
@@ -539,6 +643,11 @@ internal fun PolishServicesPage(session: SpeakSession, modifier: Modifier, scrol
                     onClick = { modelQuery = ""; showModels = true },
                     modifier = Modifier.testTag("polish-model"),
                 )
+                if (editor.provider.usesGateway) {
+                    TextField(editor.baseUrl, { editor.updateBaseUrl(it.take(300)) },
+                        Modifier.fillMaxWidth().testTag("polish-base-url"),
+                        label = stringResource(R.string.polish_gateway_address), singleLine = true, enabled = !saving)
+                }
                 TextField(editor.key, { editor.key = it.take(8192); editor.localError = null },
                     Modifier.fillMaxWidth().testTag("polish-key"), label = stringResource(R.string.polish_key),
                     singleLine = true, enabled = !saving,
@@ -558,7 +667,7 @@ internal fun PolishServicesPage(session: SpeakSession, modifier: Modifier, scrol
                     modifier = Modifier.testTag("polish-advanced"),
                 )
                 if (showAdvanced) {
-                    TextField(editor.baseUrl, { editor.updateBaseUrl(it.take(300)) },
+                    if (!editor.provider.usesGateway) TextField(editor.baseUrl, { editor.updateBaseUrl(it.take(300)) },
                         Modifier.fillMaxWidth().testTag("polish-base-url"), label = stringResource(R.string.polish_base_url),
                         singleLine = true, enabled = !saving)
                     if (editor.provider == PolishProvider.Custom) {
@@ -620,6 +729,9 @@ internal fun PolishServicesPage(session: SpeakSession, modifier: Modifier, scrol
         }
     }
     if (showModels) {
+        LaunchedEffect(candidates, draft.preferredCurrency) {
+            if (candidates.any { it.inputPerMillion != null && it.currency != draft.preferredCurrency }) manager.ensureExchangeRate()
+        }
         val filtered = if (modelQuery.isBlank()) candidates
         else candidates.filter {
             it.id.contains(modelQuery, ignoreCase = true) || it.name.contains(modelQuery, ignoreCase = true)
@@ -637,10 +749,10 @@ internal fun PolishServicesPage(session: SpeakSession, modifier: Modifier, scrol
                     if (checked > 0) Notice(stringResource(R.string.polish_catalog_checked,
                         SimpleDateFormat("MM-dd HH:mm", locale).format(Date(checked))))
                     if (manager.catalogError != null) Notice(stringResource(R.string.polish_catalog_refresh_failed), error = true)
-                } else if (editor.provider == PolishProvider.Custom) {
+                } else if (editor.provider.usesGateway && editor.protocol == PolishProtocol.Chat) {
                     TextButton(stringResource(if (manager.customModelsLoading) R.string.polish_fetching_models else R.string.polish_fetch_models),
                         { manager.refreshCustomModels(editor.build()) }, minHeight = 48.dp,
-                        enabled = !manager.customModelsLoading && editor.key.isNotBlank())
+                        enabled = !manager.customModelsLoading && editor.key.isNotBlank() && editor.baseUrl.isNotBlank())
                     if (manager.customModelsErrorFor(editor.build())) Notice(stringResource(R.string.polish_models_refresh_failed), error = true)
                 }
                 if (modelQuery.isNotBlank() && filtered.none { it.id == modelQuery.trim() }) {
@@ -657,10 +769,11 @@ internal fun PolishServicesPage(session: SpeakSession, modifier: Modifier, scrol
                         editor.localError = null
                         showModels = false
                     }, endActions = {
-                        val input = model.inputUsdPerMillion
-                        val output = model.outputUsdPerMillion
+                        val input = model.inputPerMillion
+                        val output = model.outputPerMillion
                         if (input != null && output != null) {
-                            Text(stringResource(R.string.polish_price_candidate_line, formatPrice(input, "USD", null), formatPrice(output, "USD", null)),
+                            Text(stringResource(R.string.polish_price_candidate_line, formatPrice(input, model.currency, draft.preferredCurrency, manager.exchangeRate),
+                                formatPrice(output, model.currency, draft.preferredCurrency, manager.exchangeRate)),
                                 fontSize = 10.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
                         }
                         if (editor.model == model.id) Icon(VoiceLinkIcon.Check.vector, null, Modifier.size(20.dp))
@@ -691,41 +804,33 @@ internal fun PolishServicesPage(session: SpeakSession, modifier: Modifier, scrol
     }
 }
 
-private fun convertedCost(amount: PolishUsageAmount, displayCurrency: String,
-                          rate: PolishExchangeRate?, locale: Locale): Pair<String, String> {
-    val original = java.math.BigDecimal.valueOf(amount.micros, 6)
-    if (displayCurrency == "CNY" && amount.currency == "USD" && rate != null) {
-        return String.format(locale, "%.6f", original.multiply(rate.cnyPerUsd)) to "CNY"
-    }
-    return String.format(locale, "%.6f", original) to amount.currency
-}
-
 @Composable
-private fun priceLine(label: String, usdPerMillion: Double?, currency: String,
+private fun priceLine(label: String, perMillion: Double?, sourceCurrency: String, currency: String,
                       rate: PolishExchangeRate?) {
-    if (usdPerMillion == null) return
+    if (perMillion == null) return
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(label, fontSize = 12.sp)
         Text(stringResource(R.string.polish_price_per_million,
-            formatPrice(usdPerMillion, currency, rate)), fontSize = 12.sp)
+            formatPrice(perMillion, sourceCurrency, currency, rate)), fontSize = 12.sp)
     }
 }
 
 @Composable
-private fun priceSummary(entry: PolishCatalogModel, currency: String,
-                         rate: PolishExchangeRate?): String {
-    val input = entry.inputUsdPerMillion?.let { formatPrice(it, currency, rate) } ?: "?"
-    val output = entry.outputUsdPerMillion?.let { formatPrice(it, currency, rate) } ?: "?"
-    return "${stringResource(R.string.polish_price_input)} $input · " +
-        "${stringResource(R.string.polish_price_output)} $output"
+private fun priceSummary(entry: PolishCatalogModel, currency: String, rate: PolishExchangeRate?): String {
+    val input = entry.inputPerMillion?.let { formatPrice(it, entry.currency, currency, rate) } ?: "?"
+    val output = entry.outputPerMillion?.let { formatPrice(it, entry.currency, currency, rate) } ?: "?"
+    return stringResource(R.string.polish_price_per_million,
+        "${stringResource(R.string.polish_price_input)} $input · ${stringResource(R.string.polish_price_output)} $output")
 }
 
-private fun formatPrice(usdPerMillion: Double, currency: String, rate: PolishExchangeRate?): String {
-    val usd = java.math.BigDecimal.valueOf(usdPerMillion)
-    val value = if (currency == "CNY") rate?.cnyPerUsd?.multiply(usd) else usd
-    if (value == null) return "—"
-    return (if (currency == "CNY") "¥" else "$") +
-        value.setScale(4, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+private fun formatPrice(perMillion: Double, sourceCurrency: String, currency: String, rate: PolishExchangeRate?): String {
+    val (value, code) = convertPolishCurrency(java.math.BigDecimal.valueOf(perMillion), sourceCurrency, currency, rate)
+    val amount = value.setScale(4, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+    return when (code) {
+        "CNY" -> "¥$amount"
+        "USD" -> "$$amount"
+        else -> "$amount $code"
+    }
 }
 
 @Composable
@@ -744,34 +849,55 @@ private fun usagePurposeLabel(purpose: String): Int = when (purpose) {
 private fun StatsRow(entry: PolishStatsEntry, locale: Locale,
                         displayCurrency: String = "USD", rate: PolishExchangeRate? = null,
                         expanded: Boolean = false, onToggle: () -> Unit = {}) {
+    val colors = MiuixTheme.colorScheme
+    val success = entry.outcome == "success" || entry.outcome == "test"
+    val dark = isSystemInDarkTheme()
+    val statusColor = when {
+        success -> if (dark) YuePalette.SuccessDark else YuePalette.SuccessLight
+        entry.outcome == "unsent" || entry.outcome == "pending" -> colors.onSurfaceSecondary
+        else -> colors.error
+    }
+    val status = when (entry.outcome) {
+        "success", "test" -> R.string.polish_stats_success
+        "unsent" -> R.string.polish_stats_unsent
+        "pending" -> R.string.polish_usage_loading
+        else -> R.string.polish_stats_failure
+    }
     Column(Modifier.fillMaxWidth().clickable(onClick = onToggle)
-        .testTag("polish-usage-row-${entry.callId}").padding(vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Row(Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.polish_stats_entry_title, entry.provider, entry.responseModel ?: entry.model) + " · " +
-                stringResource(usagePurposeLabel(entry.purpose)), Modifier.weight(1f), fontSize = 12.sp)
-            Text(SimpleDateFormat("MM-dd HH:mm", locale).format(Date(entry.timestamp)),
-                fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
+        .testTag("polish-usage-row-${entry.callId}").padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(usagePurposeLabel(entry.purpose)), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Box(Modifier.size(6.dp).background(statusColor, CircleShape))
+                    Text(stringResource(status), fontSize = 12.sp, color = statusColor)
+                }
+            }
+            Text(SimpleDateFormat("HH:mm", locale).format(Date(entry.timestamp)),
+                fontSize = 12.sp, color = colors.onSurfaceSecondary)
         }
-        Text(stringResource(R.string.polish_stats_tokens, entry.inputTokens?.toString() ?: "?", entry.outputTokens?.toString() ?: "?"),
-            fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
-        Text(stringResource(R.string.polish_stats_duration, entry.durationMillis.toInt()) + " · " +
-            stringResource(R.string.polish_stats_outcome,
-                stringResource(when (entry.outcome) {
-                    "success", "test" -> R.string.polish_stats_success
-                    "unsent" -> R.string.polish_stats_unsent
-                    else -> R.string.polish_stats_failure
-                })),
-            fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
-        val cost = if (entry.costMicros != null && entry.costCurrency != null) {
-            val amount = PolishUsageAmount(entry.costCurrency, entry.costSource.name, entry.costMicros)
-            val (text, currency) = convertedCost(amount, displayCurrency, rate, locale)
-            stringResource(
-                if (entry.costSource == PolishCostSource.Reported) R.string.polish_stats_cost_reported
-                else R.string.polish_stats_cost_estimated, text, currency,
-            )
-        } else stringResource(R.string.polish_stats_cost_unknown)
-        Text(cost, fontSize = 10.5.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
+        Text(stringResource(R.string.polish_stats_entry_title, stringResource(providerLabel(PolishProvider.from(entry.provider))),
+            entry.responseModel ?: entry.model), fontSize = 13.sp, color = colors.onSurfaceSecondary)
+        val amount = entry.costMicros?.let { micros ->
+            entry.costCurrency?.let { currency -> PolishUsageAmount(currency, entry.costSource.name, micros) }
+        }
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(stringResource(R.string.polish_stats_tokens, entry.inputTokens?.toString() ?: "?", entry.outputTokens?.toString() ?: "?") +
+                " · " + stringResource(R.string.polish_stats_duration, entry.durationMillis),
+                fontSize = 12.sp, color = colors.onSurfaceSecondary)
+            if (amount != null) {
+                val (value, currency) = convertPolishCost(amount, displayCurrency, rate)
+                Text(stringResource(R.string.polish_cost_amount, String.format(locale, "%.6f", value), currency),
+                    fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            } else {
+                Text(stringResource(R.string.polish_cost_unknown_short), fontSize = 12.sp,
+                    color = if (dark) YuePalette.WarningDark else YuePalette.WarningLight)
+            }
+        }
         if (expanded) {
             Text(stringResource(R.string.polish_usage_request_model, entry.model), fontSize = 10.5.sp,
                 color = MiuixTheme.colorScheme.onSurfaceSecondary)
@@ -788,6 +914,12 @@ private fun StatsRow(entry: PolishStatsEntry, locale: Locale,
                 Text(stringResource(R.string.polish_usage_reasoning, it.toString()), fontSize = 10.5.sp,
                     color = MiuixTheme.colorScheme.onSurfaceSecondary)
             }
+            amount?.let {
+                Text(stringResource(if (entry.costSource == PolishCostSource.Reported) R.string.polish_stats_cost_reported
+                    else R.string.polish_stats_cost_estimated,
+                    String.format(locale, "%.6f", java.math.BigDecimal.valueOf(it.micros, 6)), it.currency),
+                    fontSize = 10.5.sp, color = colors.onSurfaceSecondary)
+            }
             entry.priceRule?.let {
                 Text(stringResource(R.string.polish_usage_price_source, it), fontSize = 10.5.sp,
                     color = MiuixTheme.colorScheme.onSurfaceSecondary)
@@ -801,6 +933,15 @@ internal fun providerLabel(provider: PolishProvider): Int = when (provider) {
     PolishProvider.Qwen -> R.string.polish_provider_qwen
     PolishProvider.OpenAi -> R.string.polish_provider_openai
     PolishProvider.Anthropic -> R.string.polish_provider_anthropic
+    PolishProvider.Meta -> R.string.polish_provider_meta
+    PolishProvider.Sub2Api -> R.string.polish_provider_sub2api
+    PolishProvider.NewApi -> R.string.polish_provider_newapi
+    PolishProvider.Mistral -> R.string.polish_provider_mistral
+    PolishProvider.Gemini -> R.string.polish_provider_gemini
+    PolishProvider.Kimi -> R.string.polish_provider_kimi
+    PolishProvider.Hunyuan -> R.string.polish_provider_hunyuan
+    PolishProvider.Doubao -> R.string.polish_provider_doubao
+    PolishProvider.Zai -> R.string.polish_provider_zai
     PolishProvider.Custom -> R.string.polish_provider_custom
 }
 

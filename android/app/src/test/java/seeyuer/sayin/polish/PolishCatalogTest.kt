@@ -45,7 +45,7 @@ class PolishCatalogTest {
         val deepseek = catalog.modelsFor(PolishProvider.DeepSeek)
         assertEquals(1, deepseek.size)
         assertEquals("deepseek-flash", deepseek.single().id)
-        assertEquals(0.15, deepseek.single().inputUsdPerMillion!!, 0.0001)
+        assertEquals(0.15, deepseek.single().inputPerMillion!!, 0.0001)
         assertEquals("qwen3.5-flash", catalog.modelsFor(PolishProvider.Qwen).single().id)
         assertEquals("gpt-6-luna", catalog.modelsFor(PolishProvider.OpenAi).single().id)
         assertEquals("claude-haiku-5-5", catalog.modelsFor(PolishProvider.Anthropic).single().id)

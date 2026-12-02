@@ -12,6 +12,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.text.input.TextFieldValue
@@ -33,6 +35,7 @@ import seeyuer.sayin.R
 import seeyuer.sayin.data.ClientIssue
 import seeyuer.sayin.data.ClientState
 import seeyuer.sayin.data.Connection
+import seeyuer.sayin.data.ComputerKind
 import seeyuer.sayin.data.PairedTarget
 import seeyuer.sayin.designsystem.VoiceLinkTheme
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -55,12 +58,16 @@ class ConnectionPageInstrumentedTest {
 
     @Test fun cardsExposeIndependentConnectAndPairingEditor() {
         val desktop = PairedTarget("8cd97d2d-9805-4022-bef6-e3d07fe106bd", "pair-a", "192.168.1.20", 7788, "DESKTOP-01", "Desk")
-        val laptop = PairedTarget("89944111-9904-4c1d-bcfe-d89681d5fddb", "pair-b", "192.168.1.21", 7788, "LAPTOP-02")
+        val laptop = PairedTarget("89944111-9904-4c1d-bcfe-d89681d5fddb", "pair-b", "192.168.1.21", 7788,
+            "LAPTOP-02", kind = ComputerKind.Laptop)
         var state by mutableStateOf(ready().copy(selectedHostId = desktop.hostId, pairedTargets = listOf(desktop, laptop)))
         var connectionId: String? = null
         var renamed: Pair<String, String>? = null
         var selected: String? = null
+        var keyboard: SoftwareKeyboardController? = null
         compose.setContent { VoiceLinkTheme { Scaffold {
+            val controller = LocalSoftwareKeyboardController.current
+            SideEffect { keyboard = controller }
             MobileConnectionPage(state,
                 onSelect = { selected = it },
                 onConnect = { connectionId = it },
@@ -71,18 +78,41 @@ class ConnectionPageInstrumentedTest {
                 onUpdateAddress = { _, _, _ -> }, onReplace = {}, maintenance = {},
             )
         } } }
-        compose.onNodeWithText("DESKTOP-01", useUnmergedTree = true).assertIsDisplayed()
-        compose.onNodeWithContentDescription(text(R.string.connection_current_target), useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Desk").assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.connection_in_use)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.connection_other_computers)).assertIsDisplayed()
+        compose.onNodeWithTag("computer-status-dot-${desktop.hostId}").assertIsDisplayed()
+        compose.onNodeWithTag("computer-icon-${laptop.hostId}-Laptop", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithTag("computer-connect-${laptop.hostId}").performClick()
         assertEquals(laptop.hostId, connectionId)
         assertNull(selected)
+        compose.runOnIdle {
+            state = state.copy(secondaryHostId = laptop.hostId, secondaryConnection = Connection.ONLINE)
+        }
+        compose.onNodeWithTag("computer-use-${laptop.hostId}").performClick()
+        assertEquals(laptop.hostId, selected)
+        compose.runOnIdle {
+            state = state.copy(selectedHostId = laptop.hostId, connection = Connection.OFFLINE,
+                secondaryHostId = desktop.hostId, secondaryConnection = Connection.ONLINE)
+        }
+        compose.onNodeWithTag("computer-status-dot-${laptop.hostId}").assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.connection_status_offline)).assertIsDisplayed()
+        compose.onNodeWithTag("computer-connect-${laptop.hostId}").assertIsDisplayed()
+        compose.runOnIdle { state = state.copy(discovering = true) }
+        compose.onNodeWithTag("computer-connect-${laptop.hostId}").assertDoesNotExist()
+        compose.runOnIdle { state = state.copy(selectedHostId = desktop.hostId, discovering = false) }
+        compose.onNodeWithTag("add-computer").performScrollTo().performClick()
+        compose.onNodeWithText(text(R.string.scan_qr)).assertIsDisplayed()
         compose.runOnIdle { state = state.copy(pairingCompletedHostId = laptop.hostId) }
         compose.onNodeWithText(laptop.hostId).assertIsDisplayed()
         compose.onNodeWithTag("computer-alias").performTextInput("Work")
-        compose.onNodeWithText(text(R.string.connection_make_target)).performClick()
-        compose.onNodeWithTag("save-computer").performScrollTo().performClick()
-        assertEquals(laptop.hostId to "Work", renamed)
-        assertEquals(laptop.hostId, selected)
+        compose.runOnIdle { keyboard?.hide() }
+        compose.onNodeWithText(text(R.string.connection_make_target)).performScrollTo().performClick()
+        compose.onNodeWithTag("save-computer").performScrollTo().assertIsEnabled().performClick()
+        compose.runOnIdle {
+            assertEquals(laptop.hostId to "Work", renamed)
+            assertEquals(laptop.hostId, selected)
+        }
     }
 
     @Test fun firstConnectionShowsThreeStepsAndOnlyExplicitPairClickSubmits() {

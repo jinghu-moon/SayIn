@@ -27,6 +27,8 @@ import seeyuer.sayin.asr.*
 import seeyuer.sayin.data.*
 import seeyuer.sayin.designsystem.VoiceLinkTheme
 import seeyuer.sayin.translation.*
+import seeyuer.sayin.ui.settings.TranslationModelSettingsContent
+import top.yukonga.miuix.kmp.basic.Scaffold
 
 class TranslationUiInstrumentedTest {
     private lateinit var session: SpeakSession
@@ -44,6 +46,7 @@ class TranslationUiInstrumentedTest {
         var calls = 0
         var releases = 0
         override suspend fun translate(file: File, model: TranslationModel, source: String, threads: Int, outputLimit: Int, timeoutMillis: Int,
+            direction: TranslationDirection,
             onProgress: (TranslationProgress) -> Unit, onPartial: (String) -> Unit): TranslationResult {
             calls++; partial = onPartial
             return withContext(NonCancellable) { result.await() }
@@ -52,6 +55,36 @@ class TranslationUiInstrumentedTest {
         override suspend fun release() { releases++ }
         override fun close() { cancel() }
     }
+    @Test fun directionPickerSearchesAndSwapsLanguages() {
+        val suffix = UUID.randomUUID().toString()
+        try {
+            compose.setContent {
+                val retained = remember {
+                    val isolated = object : ContextWrapper(compose.activity) {
+                        override fun getSharedPreferences(name: String, mode: Int) =
+                            super.getSharedPreferences("translation-direction-$suffix-$name", mode)
+                    }
+                    SpeakSession(isolated, recognition = Recognition(), translator = Engine()).also { session = it }
+                }
+                VoiceLinkTheme { Scaffold { TranslationModelSettingsContent(retained) {} } }
+            }
+            compose.onNodeWithTag("translation-swap").assertIsNotEnabled()
+            compose.onNodeWithTag("translation-source").performClick()
+            compose.onNodeWithTag("translation-language-auto").assertIsSelected().performClick()
+            compose.onNodeWithTag("translation-target").performClick()
+            compose.onNodeWithTag("translation-language-auto").assertDoesNotExist()
+            compose.onNodeWithTag("translation-language-search").performTextInput("Japanese")
+            compose.onNodeWithTag("translation-language-ja").performClick()
+            compose.runOnIdle { assertEquals(TranslationDirection("auto", "ja"), session.translationDirection) }
+            compose.onNodeWithTag("translation-source").performClick()
+            compose.onNodeWithTag("translation-language-search").performTextInput("français")
+            compose.onNodeWithTag("translation-language-fr").performClick()
+            compose.runOnIdle { assertEquals(TranslationDirection("fr", "ja"), session.translationDirection) }
+            compose.onNodeWithTag("translation-swap").performClick()
+            compose.runOnIdle { assertEquals(TranslationDirection("ja", "fr"), session.translationDirection) }
+        } finally { compose.runOnIdle { if (::session.isInitialized) session.close() } }
+    }
+
     private class Recognition : RecognitionEngine {
         override val state = MutableStateFlow(RecognitionState())
         override val model = MutableStateFlow(LocalModelPhase.Ready)
@@ -66,7 +99,8 @@ class TranslationUiInstrumentedTest {
         val engine = Engine()
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val suffix = "-ui-${UUID.randomUUID()}"
-        val model = TranslationModel("fixture", "fixture.gguf", 3, "0".repeat(64), "fixture", 0, "fixture")
+        val model = TranslationModel("fixture", "fixture.gguf", 3, "0".repeat(64), "fixture",
+            TranslationTemplate.Hunyuan, "fixture", TranslationLanguageProfile.HyMt3)
         val store = TranslationModelStore(context, model, suffix)
         store.file.parentFile!!.mkdirs(); store.file.writeBytes(byteArrayOf(1, 2, 3))
         var quick by mutableStateOf(false)
@@ -133,7 +167,7 @@ class TranslationUiInstrumentedTest {
             compose.onNodeWithTag("draft").assertTextContains("Edited English for manual sending.")
             compose.runOnIdle { assertEquals(1, engine.calls) }
             compose.onNodeWithTag("send-draft").performClick()
-            compose.runOnIdle { assertEquals(1, sends); assertEquals("Edited English for manual sending.", session.submitted!!.value.text) }
+            compose.runOnIdle { assertEquals(1, sends); assertEquals("Edited English for manual sending.", session.submitted!!.text) }
         } finally {
             compose.runOnIdle { if (::session.isInitialized) session.close() }
             store.file.delete(); store.file.parentFile!!.delete()

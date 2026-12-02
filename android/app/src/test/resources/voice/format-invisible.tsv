@@ -1,0 +1,14 @@
+id	input	expected	kind	note
+UFMT-001	你好\u200b世界	你好世界	MUST_CHANGE	零宽空格
+UFMT-002	\ufeff你好	你好	MUST_CHANGE	BOM
+UFMT-003	你好\u00a0世界	你好世界	MUST_CHANGE	NBSP夹中文
+UFMT-004	Hello\u00a0world	Hello world	MUST_CHANGE	NBSP夹英文
+UFMT-005	你好\u3000\u3000世界	你好世界	MUST_CHANGE	全角空格
+UFMT-006	a\u200bb	ab	MUST_CHANGE	零宽空格夹英文
+UFMT-007	\u00a0	<EMPTY>	MUST_CHANGE	仅NBSP
+UFMT-008	你好\u2009世界	你好世界	MUST_CHANGE	细空格
+UFMT-009	你好\u202f世界	你好世界	MUST_CHANGE	窄不换行空格
+UFMT-010	👨\u200d👩\u200d👧	👨\u200d👩\u200d👧	MUST_KEEP	难例:emoji的ZWJ序列必须保留
+UFMT-011	❤\ufe0f	❤\ufe0f	MUST_KEEP	难例:变体选择符必须保留
+UFMT-012	你\u200d好	你好	MUST_CHANGE	非emoji处的ZWJ
+UFMT-013	\ufeff\ufeff你好\u200b	你好	MUST_CHANGE	多种不可见字符叠加

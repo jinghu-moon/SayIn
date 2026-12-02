@@ -2,7 +2,12 @@ package seeyuer.sayin.asr
 
 internal enum class DoubaoAuth { AppKey, AppIdToken }
 
-internal enum class CloudProvider { Doubao, Qwen }
+internal enum class CloudProvider(val tencentModel: String? = null) {
+    Doubao,
+    Qwen,
+    Tencent("Hy-ASR-3.0-preview"),
+    TencentGeneral("16k_zh"),
+}
 
 internal sealed interface CloudCredentials {
     val provider: CloudProvider
@@ -34,21 +39,43 @@ internal class QwenCredentials(val apiKey: String, val workspaceId: String) : Cl
 
 private fun credential(value: String) = value.isNotEmpty() && value.length <= 4096 && value.all { it.code in 33..126 }
 
-internal class CloudConfiguration(val credentials: CloudCredentials, hotwords: List<String>) {
+internal class TencentCredentials(val appId: String, val secretId: String, val secretKey: String) : CloudCredentials {
+    override val provider = CloudProvider.Tencent
+    init {
+        require(appId.length in 1..20 && appId.all { it in '0'..'9' } && appId.any { it != '0' })
+        require(secretId.length <= 128 && secretId.isNotEmpty() && secretId.all {
+            it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9'
+        })
+        require(secretKey.length <= 128 && credential(secretKey))
+    }
+}
+
+internal class CloudConfiguration(
+    val credentials: CloudCredentials,
+    hotwords: List<String>,
+    val provider: CloudProvider = credentials.provider,
+) {
     val hotwords = hotwords.toList()
-    init { validateHotwords(this.hotwords) }
+    init {
+        require(provider == credentials.provider || (credentials is TencentCredentials && provider.tencentModel != null))
+        validateHotwords(this.hotwords)
+    }
 }
 
 internal data class CloudProfiles(
     val selected: CloudProvider = CloudProvider.Doubao,
     val doubao: DoubaoCredentials? = null,
     val qwen: QwenCredentials? = null,
+    val tencent: TencentCredentials? = null,
     val hotwords: List<String> = emptyList(),
 ) {
     init { validateHotwords(hotwords) }
-    val credentials: CloudCredentials? get() = when (selected) {
+    val credentials: CloudCredentials? get() = credentialsFor(selected)
+
+    fun credentialsFor(provider: CloudProvider): CloudCredentials? = when (provider) {
         CloudProvider.Doubao -> doubao
         CloudProvider.Qwen -> qwen
+        CloudProvider.Tencent, CloudProvider.TencentGeneral -> tencent
     }
 }
 

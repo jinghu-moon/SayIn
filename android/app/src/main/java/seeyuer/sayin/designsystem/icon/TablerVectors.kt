@@ -33,10 +33,49 @@ internal object TablerVectors {
         )
     }
 
+    val Laptop: ImageVector by lazy {
+        outline("Tabler.device-laptop",
+            "M3 19l18 0",
+            "M5 7a1 1 0 0 1 1 -1h12a1 1 0 0 1 1 1v8a1 1 0 0 1 -1 1h-12a1 1 0 0 1 -1 -1l0 -8"
+        )
+    }
+
+    val Tablet: ImageVector by lazy {
+        outline("Tabler.device-tablet",
+            "M5 4a1 1 0 0 1 1 -1h12a1 1 0 0 1 1 1v16a1 1 0 0 1 -1 1h-12a1 1 0 0 1 -1 -1v-16",
+            "M11 17a1 1 0 1 0 2 0a1 1 0 0 0 -2 0"
+        )
+    }
+
     val Send: ImageVector by lazy {
         outline("Tabler.send",
             "M10 14l11 -11",
             "M21 3l-6.5 18a.55 .55 0 0 1 -1 0l-3.5 -7l-7 -3.5a.55 .55 0 0 1 0 -1l18 -6.5"
+        )
+    }
+
+    val TextSend: ImageVector by lazy {
+        outline("Tabler.sayin-text-send",
+            "M11 3h-5a3 3 0 0 0 -3 3v12a3 3 0 0 0 3 3h12a3 3 0 0 0 3 -3v-5",
+            "M16 3h5v5",
+            "M7 9h8l6 -6",
+            "M7 15h10"
+        )
+    }
+
+    val Pilcrow: ImageVector by lazy {
+        outline("Tabler.pilcrow",
+            "M13 4v16",
+            "M17 4v16",
+            "M19 4h-9.5a4.5 4.5 0 0 0 0 9h3.5"
+        )
+    }
+
+    val CursorText: ImageVector by lazy {
+        outline("Tabler.cursor-text",
+            "M10 12h4",
+            "M9 4a3 3 0 0 1 3 3v10a3 3 0 0 1 -3 3",
+            "M15 4a3 3 0 0 0 -3 3v10a3 3 0 0 0 3 3"
         )
     }
 
@@ -148,6 +187,15 @@ internal object TablerVectors {
         )
     }
 
+    val Broom: ImageVector by lazy {
+        outline("Tabler.sayin-broom",
+            "M20 4l-8 8",
+            "M10 10l4 4",
+            "M10 10l-2 2c-1.4 1.4 -1.5 4 -4 6l2 2c3 0 5 -1 6 -2l2 -4",
+            "M8 17l-1.8 2.8"
+        )
+    }
+
     val ChevronRight: ImageVector by lazy {
         outline("Tabler.chevron-right",
             "M9 6l6 6l-6 6"
@@ -163,6 +211,13 @@ internal object TablerVectors {
     val Cloud: ImageVector by lazy {
         outline("Tabler.cloud",
             "M6.657 18c-2.572 0 -4.657 -2.007 -4.657 -4.483c0 -2.475 2.085 -4.482 4.657 -4.482c.393 -1.762 1.794 -3.2 3.675 -3.773c1.88 -.572 3.956 -.193 5.444 1c1.488 1.19 2.162 3.007 1.77 4.769h.99c1.913 0 3.464 1.56 3.464 3.486c0 1.927 -1.551 3.487 -3.465 3.487h-11.878"
+        )
+    }
+
+    val CloudOff: ImageVector by lazy {
+        outline("Tabler.cloud-off",
+            "M9.58 5.548c.24 -.11 .492 -.207 .752 -.286c1.88 -.572 3.956 -.193 5.444 1c1.488 1.19 2.162 3.007 1.77 4.769h.99c1.913 0 3.464 1.56 3.464 3.486c0 .957 -.383 1.824 -1.003 2.454m-2.997 1.033h-11.343c-2.572 -.004 -4.657 -2.011 -4.657 -4.487c0 -2.475 2.085 -4.482 4.657 -4.482c.13 -.582 .37 -1.128 .7 -1.62",
+            "M3 3l18 18"
         )
     }
 
@@ -268,6 +323,13 @@ internal object TablerVectors {
             "M9 5a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2",
             "M9 12h6",
             "M9 16h6"
+        )
+    }
+
+    val ClipboardPlain: ImageVector by lazy {
+        outline("Tabler.clipboard",
+            "M9 5h-2a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-12a2 2 0 0 0 -2 -2h-2",
+            "M9 5a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2"
         )
     }
 
@@ -446,6 +508,146 @@ internal object TablerVectors {
             "M12 6h-6a2 2 0 0 0 -2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-6",
             "M11 13l9 -9",
             "M15 4h5v5"
+        )
+    }
+
+    val Wallet: ImageVector by lazy {
+        outline("Tabler.wallet",
+            "M17 8v-3a1 1 0 0 0 -1 -1h-10a2 2 0 0 0 0 4h12a1 1 0 0 1 1 1v3m0 4v3a1 1 0 0 1 -1 1h-12a2 2 0 0 1 -2 -2v-12",
+            "M20 12v4h-4a2 2 0 0 1 0 -4h4"
+        )
+    }
+
+    val Waveform: ImageVector by lazy {
+        outline("Tabler.waveform",
+            "M4 10.5v3",
+            "M8 7v10",
+            "M12 8v8",
+            "M16 4v16",
+            "M20 10v4"
+        )
+    }
+
+    val Upload: ImageVector by lazy {
+        outline("Tabler.upload",
+            "M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2",
+            "M7 9l5 -5l5 5",
+            "M12 4l0 12"
+        )
+    }
+
+    val InfoCircle: ImageVector by lazy {
+        outline("Tabler.info-circle",
+            "M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0",
+            "M12 9h.01",
+            "M11 12h1v4h1"
+        )
+    }
+
+    val ArrowUpRight: ImageVector by lazy {
+        outline("Tabler.arrow-up-right",
+            "M17 7l-10 10",
+            "M8 7l9 0l0 9"
+        )
+    }
+
+    val Move: ImageVector by lazy {
+        outline("Tabler.arrows-move",
+            "M18 9l3 3l-3 3",
+            "M15 12h6",
+            "M6 9l-3 3l3 3",
+            "M3 12h6",
+            "M9 18l3 3l3 -3",
+            "M12 15v6",
+            "M15 6l-3 -3l-3 3",
+            "M12 3v6"
+        )
+    }
+
+    val Tap: ImageVector by lazy {
+        outline("Tabler.circle-dot",
+            "M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0",
+            "M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"
+        )
+    }
+
+    val DoubleTap: ImageVector by lazy {
+        outline("Tabler.circles-relation",
+            "M9.183 6.117a6 6 0 1 0 4.511 3.986",
+            "M14.813 17.883a6 6 0 1 0 -4.496 -3.954"
+        )
+    }
+
+    val LongPress: ImageVector by lazy {
+        outline("Tabler.clock",
+            "M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0",
+            "M12 7v5l3 3"
+        )
+    }
+
+    val HelpCircle: ImageVector by lazy {
+        outline("Tabler.help-circle",
+            "M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0",
+            "M12 16v.01",
+            "M12 13a2 2 0 0 0 .914 -3.782a1.98 1.98 0 0 0 -2.414 .483"
+        )
+    }
+
+    val World: ImageVector by lazy {
+        outline("Tabler.world",
+            "M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0",
+            "M3.6 9h16.8",
+            "M3.6 15h16.8",
+            "M11.5 3a17 17 0 0 0 0 18",
+            "M12.5 3a17 17 0 0 1 0 18"
+        )
+    }
+
+    val AppIcon: ImageVector by lazy {
+        outline("Tabler.app-icon",
+            "M7 3h10a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-10a4 4 0 0 1 -4 -4v-10a4 4 0 0 1 4 -4z",
+            "M12 7l5 5l-5 5l-5 -5z"
+        )
+    }
+
+    val Tag: ImageVector by lazy {
+        outline("Tabler.tag",
+            "M6.5 7.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0",
+            "M3 6v5.172a2 2 0 0 0 .586 1.414l7.71 7.71a2.41 2.41 0 0 0 3.408 0l5.592 -5.592a2.41 2.41 0 0 0 0 -3.408l-7.71 -7.71a2 2 0 0 0 -1.414 -.586h-5.172a3 3 0 0 0 -3 3"
+        )
+    }
+
+    val Scale: ImageVector by lazy {
+        outline("Tabler.scale",
+            "M7 20l10 0",
+            "M6 6l6 -1l6 1",
+            "M12 3l0 17",
+            "M9 12l-3 -6l-3 6a3 3 0 0 0 6 0",
+            "M21 12l-3 -6l-3 6a3 3 0 0 0 6 0"
+        )
+    }
+
+    val Activity: ImageVector by lazy {
+        outline("Tabler.activity",
+            "M3 12h4l3 8l4 -16l3 8h4"
+        )
+    }
+
+    val LetterCase: ImageVector by lazy {
+        outline("Tabler.letter-case",
+            "M14 15.5a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0 -7 0",
+            "M3 19v-10.5a3.5 3.5 0 0 1 7 0v10.5",
+            "M3 13h7",
+            "M21 12v7"
+        )
+    }
+
+    val LayoutGrid: ImageVector by lazy {
+        outline("Tabler.layout-grid",
+            "M4 5a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1l0 -4",
+            "M14 5a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1l0 -4",
+            "M4 15a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1l0 -4",
+            "M14 15a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1l0 -4"
         )
     }
 

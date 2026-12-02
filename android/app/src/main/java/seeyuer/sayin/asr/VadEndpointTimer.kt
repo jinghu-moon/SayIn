@@ -8,9 +8,8 @@ internal object LocalSilence {
 /** Endpoint and segment timing in PCM samples, independent of decoder output. */
 internal class VadEndpointTimer(
     private val autoFinish: Boolean = true,
-    private val minSpeechSamples: Long = 150L * SAMPLE_RATE / 1000,
     private val noSpeechSamples: Long = 10L * SAMPLE_RATE,
-    localSilenceMillis: Int? = null,
+    silenceMillis: Int = LocalSilence.DefaultMillis,
 ) {
     data class State(
         val segmentBoundary: Boolean = false,
@@ -20,15 +19,9 @@ internal class VadEndpointTimer(
     )
 
     private var totalSamples = 0L
-    private var initialVoiceSamples = 0L
-    private var voicedSamples = 0L
-    private var quietSamples = 0L
     private var heardSpeech = false
     private var terminal: State? = null
-    private val localSilenceSamples = localSilenceMillis?.let { millis ->
-        require(millis in LocalSilence.options)
-        millis.toLong() * SAMPLE_RATE / 1000
-    }
+    private val stopAfter = silenceMillis.also { require(it in LocalSilence.options) }.toLong() * SAMPLE_RATE / 1000
     private var lastConfirmedVoice = 0L
     private var boundaryReported = false
     private var recentVoice = 0
@@ -38,29 +31,7 @@ internal class VadEndpointTimer(
     fun accept(probability: Float, threshold: Float, samples: Int): State {
         terminal?.let { return it }
         totalSamples += samples
-        localSilenceSamples?.let { return acceptLocal(probability >= threshold, samples, it) }
-        if (probability >= threshold) {
-            quietSamples = 0
-            initialVoiceSamples += samples
-            voicedSamples += samples
-            if (initialVoiceSamples >= minSpeechSamples) heardSpeech = true
-            return State(speech = true)
-        }
-        initialVoiceSamples = 0
-        if (heardSpeech) {
-            val previousQuiet = quietSamples
-            quietSamples += samples
-            val boundary = previousQuiet < SEGMENT_SILENCE && quietSamples >= SEGMENT_SILENCE
-            if (autoFinish && quietSamples >= finalizeSamples()) {
-                return State(segmentBoundary = boundary, ended = true).also { terminal = it.copy(segmentBoundary = false) }
-            }
-            return State(segmentBoundary = boundary)
-        }
-        if (autoFinish && totalSamples >= noSpeechSamples) return State(noSpeech = true).also { terminal = it }
-        return State()
-    }
-
-    private fun acceptLocal(speech: Boolean, samples: Int, stopAfter: Long): State {
+        val speech = probability >= threshold
         // Brief gaps between syllables must not erase the evidence of a short or quiet utterance.
         recentVoice = ((recentVoice shl 1) or if (speech) 1 else 0) and RECENT_VOICE_MASK
         if (speech) {
@@ -91,12 +62,6 @@ internal class VadEndpointTimer(
         val state = State(segmentBoundary = boundary, ended = autoFinish && quiet >= stopAfter, speech = speech)
         if (state.ended) terminal = state.copy(segmentBoundary = false)
         return state
-    }
-
-    private fun finalizeSamples(): Long = when {
-        voicedSamples < 1_500L * SAMPLE_RATE / 1000 -> 800L * SAMPLE_RATE / 1000
-        voicedSamples < 6_000L * SAMPLE_RATE / 1000 -> 1_200L * SAMPLE_RATE / 1000
-        else -> 1_500L * SAMPLE_RATE / 1000
     }
 
     private companion object {

@@ -53,11 +53,15 @@ class QwenRecognitionTest {
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) { frames += bytes.size }
         }) { task ->
             val source = Source()
-            val completed = streamCloud(task, cloudWebSocketClient, 1000, { source }, {}, { previews += it })
+            val progress = mutableListOf<CloudBillingProgress>()
+            val completed = streamCloud(task, cloudWebSocketClient, 1000, { source }, {}, { previews += it }, progress::add)
+            assertEquals(listOf(1600L, 2000L, 2000L, 2000L), progress.map { it.sentSamples })
+            assertEquals(listOf(CloudUsage(20, 3), CloudUsage(40, 8)), progress.mapNotNull { it.usage })
+            assertEquals(276L, CloudPrice.forProvider(CloudProvider.Qwen).estimate(progress.last()))
             assertEquals("你好。SayIn", completed.text)
             assertEquals(CloudUsage(40, 8), completed.usage)
             assertEquals(listOf(3200, 800), frames)
-            assertEquals(listOf("你好", "你好。", "你好。SayIn", "你好。SayIn"), previews)
+            assertEquals(listOf("你好", "你好。", "你好。SayIn"), previews)
             assertTrue(source.closed)
         }
     }

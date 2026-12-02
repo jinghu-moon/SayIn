@@ -16,17 +16,35 @@ internal object TextFormat {
     private const val PUNCT = "，。！？；：、…—（）《》【】“”’"
     private val repeatStop = Regex("。{3,}")
     private val doubleStop = Regex("。{2}")
-    private val repeatOther = Regex("([，？！])\\1+")
-    // One space next to Chinese text or Chinese punctuation. English-to-English spaces stay.
-    private val spaceNextToCjk = Regex("(?:(?<=[$HAN$PUNCT])$SPACE|$SPACE(?=[$HAN$PUNCT]))")
+    private val repeatOther = Regex("([，？！；：、])\\1+")
+    private val protected = Regex(ProtectedText.URL_OR_CODE)
+    private val proseSpacing = Regex(
+        """${ProtectedText.URL_OR_CODE}|(?<markdown>(?m:^[ \t]*(?:#{1,6}|[-+*>]|\d+[.)])[ \t]+))|(?<=[$HAN$PUNCT])$SPACE|$SPACE(?=[$HAN$PUNCT])""",
+    )
+    private val invisibleSpacing = Regex("""[\u200B\uFEFF]|[\u00A0\u2009\u202F\u3000]|(?<=\p{L})\u200D(?=\p{L})""")
 
-    fun clean(text: String): String {
-        if (text.isBlank()) return text
-        var value = repeatStop.replace(text, "……")
-        value = doubleStop.replace(value, "。")
-        value = repeatOther.replace(value, "$1")
-        value = spaceNextToCjk.replace(value, "")
-        return value.trim(' ', '\t', '\u3000')
+    fun clean(text: String, normalizeSpacing: Boolean = true): String {
+        if (text.isEmpty()) return text
+        val punctuation = ProtectedText.mapOutside(text, protected) { prose ->
+            val fullStops = doubleStop.replace(repeatStop.replace(prose, "……"), "。")
+            repeatOther.replace(fullStops, "$1")
+        }
+        if (!normalizeSpacing) return punctuation
+        val normalized = ProtectedText.mapOutside(punctuation, protected) { prose ->
+            invisibleSpacing.replace(prose) { match ->
+                when (match.value.single()) {
+                    '\u200B', '\uFEFF', '\u200D' -> ""
+                    else -> " "
+                }
+            }
+        }
+        return proseSpacing.replace(normalized) { match ->
+            val value = match.value
+            when {
+                match.groups["markdown"] != null -> value.trimEnd(' ', '\t') + " "
+                value.first().isWhitespace() -> ""
+                else -> value
+            }
+        }.trim(' ', '\t')
     }
 }
-

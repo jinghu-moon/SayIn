@@ -28,6 +28,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import seeyuer.sayin.BuildConfig
+import seeyuer.sayin.SayInApplication
 
 internal enum class RecognitionPhase { Idle, Loading, Listening, Finishing, Cancelling }
 internal enum class RecordingEnd(val canSend: Boolean) {
@@ -46,10 +47,51 @@ internal data class RecognitionState(
     val autoFinishUnavailable: Boolean = false,
 ) {
     val busy get() = phase != RecognitionPhase.Idle
+
+    fun withPreview(recording: Long, text: String): RecognitionState {
+        if (session != recording || (phase != RecognitionPhase.Listening && phase != RecognitionPhase.Finishing) ||
+            finished || issue != null || end == RecordingEnd.NoSpeech || end == RecordingEnd.CaptureStalled ||
+            transcript == text
+        ) return this
+        return copy(transcript = text)
+    }
+
+    fun withFinal(recording: Long, text: String): RecognitionState {
+        if (session != recording || phase == RecognitionPhase.Cancelling || finished || issue != null) return this
+        if (phase != RecognitionPhase.Finishing) return withFailure(recording, RecognitionIssue.Recognition)
+        return when {
+            end == RecordingEnd.NoSpeech -> withoutSpeech()
+            end == RecordingEnd.CaptureStalled -> withFailure(recording, RecognitionIssue.Microphone)
+            end == RecordingEnd.Limit -> copy(
+                transcript = text.ifBlank { transcript }, finished = false, issue = RecognitionIssue.RecordingLimit,
+            )
+            text.isBlank() -> copy(transcript = "", finished = true, issue = RecognitionIssue.NoSpeech)
+            else -> copy(transcript = text, finished = true, issue = null)
+        }
+    }
+
+    fun withFailure(recording: Long, reason: RecognitionIssue): RecognitionState {
+        if (session != recording || !busy || phase == RecognitionPhase.Cancelling || finished || issue != null) {
+            return this
+        }
+        return when (end) {
+            RecordingEnd.NoSpeech -> withoutSpeech()
+            RecordingEnd.CaptureStalled -> copy(issue = RecognitionIssue.Microphone)
+            else -> copy(issue = reason)
+        }
+    }
+
+    private fun withoutSpeech() = copy(
+        transcript = "", end = RecordingEnd.NoSpeech, finished = false, issue = RecognitionIssue.NoSpeech,
+    )
 }
 
 /** Session-owned engine. Only a requested finish can produce a completed result. */
-internal class SpeechRecognition(context: Context) : RecognitionEngine {
+internal class SpeechRecognition(
+    context: Context,
+    private val openAudio: (() -> PcmSource)? = null,
+    private val onLocalDraft: ((raw: String, normalized: String) -> Unit)? = null,
+) : RecognitionEngine {
     private val application = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mutableState = MutableStateFlow(RecognitionState())
@@ -64,6 +106,7 @@ internal class SpeechRecognition(context: Context) : RecognitionEngine {
     private val punctuationLock = Mutex()
     private val punctuation = PunctuationRestorer(application)
     private val polish by lazy { FinalTextPolish.load(application.assets) }
+    var hotwords: () -> List<String> = { emptyList() }
     var localArtifact: () -> LocalVoiceArtifact? = { null }
     var beforeLocalPrepare: suspend () -> Unit = {}
     private var preparation: Job? = null
@@ -124,6 +167,7 @@ internal class SpeechRecognition(context: Context) : RecognitionEngine {
     override fun start(cloud: CloudConfiguration?, autoFinish: Boolean, localSilenceMillis: Int) {
         val cloudSession = cloud != null
         if (closed || job != null) return
+        val sessionHotwords = cloud?.hotwords ?: hotwords().toList()
         if (!cloudSession) prepareLocal()
         val session = ++generation
         mutableState.value = RecognitionState(session = session, phase = RecognitionPhase.Loading)
@@ -143,15 +187,11 @@ internal class SpeechRecognition(context: Context) : RecognitionEngine {
                     fun openMicrophone(): PcmSource {
                         ensureActive()
                         issue = RecognitionIssue.Microphone
-                        if (ContextCompat.checkSelfPermission(application, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                            throw SecurityException("Microphone permission is required")
-                        }
                         fun createVad() = runCatching {
-                            VadAutoStop(application, autoFinish = autoFinish,
-                                localSilenceMillis = localSilenceMillis.takeUnless { cloudSession })
+                            VadAutoStop(application, autoFinish = autoFinish, silenceMillis = localSilenceMillis)
                         }.getOrNull()
                         if (cloudSession) detector = createVad()
-                        val input = AndroidMicrophone(application)
+                        val input = openAudio?.takeUnless { cloudSession }?.invoke() ?: openAndroidMicrophone()
                         val source = object : PcmSource by input {
                             private var captured = 0
                             private var needsVad = !cloudSession
@@ -165,7 +205,10 @@ internal class SpeechRecognition(context: Context) : RecognitionEngine {
                                 private set
 
                             override suspend fun read(): FloatArray? {
-                                val block = input.read() ?: return null
+                                val block = input.read() ?: run {
+                                    if (!cloudSession) endCapture(session, RecordingEnd.Manual)
+                                    return null
+                                }
                                 lastReadAtMillis = SystemClock.elapsedRealtime()
                                 if (needsVad) {
                                     needsVad = false
@@ -221,16 +264,11 @@ internal class SpeechRecognition(context: Context) : RecognitionEngine {
                         issue = RecognitionIssue.Recognition
                     }
                     fun publish(text: String) {
-                        mutableState.update {
-                            if (it.session == session && it.busy && it.phase != RecognitionPhase.Cancelling &&
-                                it.end != RecordingEnd.NoSpeech && it.transcript != text
-                            ) it.copy(transcript = text) else it
-                        }
+                        mutableState.update { it.withPreview(session, text) }
                     }
-                    val text = if (cloud != null) {
-                        recognizeCloud(cloud, ::openMicrophone, ::listening) { text ->
-                            mutableState.update { if (it.session == session && it.busy && it.phase != RecognitionPhase.Cancelling) it.copy(transcript = text) else it }
-                        }.text
+                    val raw = if (cloud != null) {
+                        recognizeCloud(cloud, ::openMicrophone, ::listening, ::publish,
+                            costs = (application as? SayInApplication)?.cloudCosts).text
                     } else coroutineScope {
                         val source = openMicrophone()
                         listening()
@@ -258,29 +296,26 @@ internal class SpeechRecognition(context: Context) : RecognitionEngine {
                             }
                             check(ready == LocalModelPhase.Ready) { "Local model did not become ready" }
                             issue = RecognitionIssue.Recognition
-                            val raw = modelLock.withLock { checkNotNull(decoder).recognize(buffer, ::publish) }
-                            if (mutableState.value.end == RecordingEnd.NoSpeech) "" else punctuate(polish.apply(raw))
+                            modelLock.withLock { checkNotNull(decoder).recognize(buffer, ::publish) }
                         } finally {
                             source.requestStop()
                             capture.cancel()
                         }
                     }
                     ensureActive()
-                    mutableState.update {
-                        if (it.phase != RecognitionPhase.Finishing) it else {
-                            val endIssue = when (it.end) {
-                                RecordingEnd.CaptureStalled -> RecognitionIssue.Microphone
-                                RecordingEnd.Limit -> RecognitionIssue.RecordingLimit
-                                RecordingEnd.NoSpeech -> if (text.isBlank()) RecognitionIssue.NoSpeech else null
-                                else -> null
+                    val end = mutableState.value.end
+                    val text = when (end) {
+                        null, RecordingEnd.NoSpeech, RecordingEnd.CaptureStalled -> ""
+                        else -> {
+                            val normalized = polish.apply(raw, sessionHotwords, cloud = cloudSession)
+                            if (cloudSession) normalized else {
+                                onLocalDraft?.invoke(raw, normalized)
+                                punctuate(normalized)
                             }
-                            it.copy(
-                                transcript = text,
-                                finished = it.end != RecordingEnd.CaptureStalled,
-                                issue = endIssue,
-                            )
                         }
                     }
+                    ensureActive()
+                    mutableState.update { it.withFinal(session, text) }
                 }
             } catch (cancelled: CancellationException) {
                 // Keep the last visible draft, but do not review or send an interrupted session.
@@ -294,13 +329,13 @@ internal class SpeechRecognition(context: Context) : RecognitionEngine {
                     is CloudRecognitionException -> error.issue.recognitionIssue()
                     else -> issue
                 }
-                mutableState.update { it.copy(issue = reason, finished = false) }
+                mutableState.update { it.withFailure(session, reason) }
             } catch (error: LinkageError) {
                 Log.e("SayInAsr", "ASR native library could not load", error)
-                mutableState.update { it.copy(issue = RecognitionIssue.Model, finished = false) }
+                mutableState.update { it.withFailure(session, RecognitionIssue.Model) }
             } catch (error: OutOfMemoryError) {
                 Log.e("SayInAsr", "Insufficient memory for recognition", error)
-                mutableState.update { it.copy(issue = RecognitionIssue.Model, finished = false) }
+                mutableState.update { it.withFailure(session, RecognitionIssue.Model) }
             } finally {
                 watchdog.cancel()
                 synchronized(microphoneLock) {
@@ -312,6 +347,13 @@ internal class SpeechRecognition(context: Context) : RecognitionEngine {
                 mutableState.update { it.copy(phase = RecognitionPhase.Idle) }
             }
         }
+    }
+
+    private fun openAndroidMicrophone(): PcmSource {
+        if (ContextCompat.checkSelfPermission(application, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            throw SecurityException("Microphone permission is required")
+        }
+        return AndroidMicrophone(application)
     }
 
     override fun finish() = endCapture(mutableState.value.session, RecordingEnd.Manual)

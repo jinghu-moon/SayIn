@@ -46,4 +46,16 @@ class PolishUsageTest {
         assertNull(PolishUsage.fromMessages(JSONObject("""{"input_tokens":-1,"output_tokens":3}""")))
         assertNull(PolishUsage.fromChat(JSONObject("""{}""")))
     }
+
+    @Test fun `chat cache writes and Gemini reasoning are counted once`() {
+        val kimi = PolishUsage.fromChat(org.json.JSONObject("""
+            {"prompt_tokens":309,"completion_tokens":82,"prompt_tokens_details":{"cache_write_tokens":256}}
+        """.trimIndent()))!!
+        assertEquals(256L, kimi.cacheWrite)
+        assertEquals(53L, kimi.ordinaryInput)
+        val gemini = PolishUsage.fromChat(org.json.JSONObject("""
+            {"prompt_tokens":100,"completion_tokens":20,"total_tokens":150}
+        """.trimIndent()), gemini = true)!!
+        assertEquals(50L, gemini.outputTotal)
+    }
 }

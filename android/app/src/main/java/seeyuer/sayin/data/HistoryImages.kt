@@ -13,7 +13,6 @@ import android.provider.OpenableColumns
 import androidx.room.Room
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
-import java.io.File
 import java.io.FileNotFoundException
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
@@ -26,7 +25,7 @@ internal object HistoryImages {
         val raw = store.decrypt(item.hostId, item.deviceId, requireNotNull(item.imageReference))
         val reference = try { ImageReference.parse(strictJson(raw.toString(Charsets.UTF_8))) } finally { raw.fill(0) }
         require(reference.resourceId == item.imageResource)
-        val files = ImageFiles(File(context.noBackupFilesDir, "images/${context.getDatabasePath("outbox.db").nameWithoutExtension}"), store)
+        val files = ImageFiles(imageStorageDirectory(context), store)
         return reference to files.read(item.hostId, item.deviceId, reference)
     }
 

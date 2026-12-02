@@ -2,6 +2,7 @@ package seeyuer.sayin.ui
 
 import android.content.ContextWrapper
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextRange
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.security.KeyStore
@@ -34,13 +35,15 @@ class TranslationSessionInstrumentedTest {
     }
     private class Engine : Translator {
         var calls = 0
+        var direction = TranslationDirection.Default
         var cancelled = false
         var partial: (String) -> Unit = {}
         var result = CompletableDeferred<TranslationResult>()
         var idle = CompletableDeferred<Unit>().apply { complete(Unit) }
         override suspend fun translate(file: File, model: TranslationModel, source: String, threads: Int, outputLimit: Int, timeoutMillis: Int,
+            direction: TranslationDirection,
             onProgress: (TranslationProgress) -> Unit, onPartial: (String) -> Unit): TranslationResult {
-            calls++; idle = CompletableDeferred(); partial = onPartial
+            calls++; idle = CompletableDeferred(); partial = onPartial; this.direction = direction
             return try { withContext(NonCancellable) { result.await() } } finally { idle.complete(Unit) }
         }
         override fun cancel() { cancelled = true }
@@ -56,6 +59,37 @@ class TranslationSessionInstrumentedTest {
             updateReceiver(ClientState(connection = Connection.ONLINE, paired = true, address = "127.0.0.1", target = "target", paused = false,
                 active = true, revision = "1", connectionEpoch = 1))
         }
+    }
+
+    @Test fun switchingDirectionKeepsExistingDraftAndRegeneratesHiddenTranslation() {
+        val engine = Engine()
+        lateinit var session: SpeakSession
+        main { session = session(engine); session.toggleTranslation() }
+        try {
+            waitFor { engine.calls == 1 }
+            val newDirection = TranslationDirection("zh-Hans", "ja")
+            main { assertFalse(session.selectTranslationDirection(newDirection)) }
+            engine.result.complete(TranslationResult(TranslationEnd.Complete, "English"))
+            waitFor { session.translation.complete }
+            main {
+                assertTrue(session.selectTranslationDirection(newDirection))
+                assertEquals("English", session.displayedDraft.text)
+                assertEquals(TranslationDirection.Default, session.savedState.translationDirection)
+                session.toggleTranslation()
+                assertEquals("原文", session.displayedDraft.text)
+                engine.result = CompletableDeferred()
+                session.toggleTranslation()
+            }
+            waitFor { engine.calls == 2 }
+            main { assertEquals(newDirection, engine.direction) }
+            engine.result.complete(TranslationResult(TranslationEnd.Complete, "日本語"))
+            waitFor { session.translation.complete }
+            main {
+                assertEquals("日本語", session.displayedDraft.text)
+                assertEquals("原文", session.draft.text)
+                assertEquals(newDirection, session.savedState.translationDirection)
+            }
+        } finally { main { session.close() } }
     }
 
     @Test fun partialNeverSendsAndCompletedEditedTranslationPreservesOriginalAndUsesImmutableRequest() {
@@ -75,7 +109,7 @@ class TranslationSessionInstrumentedTest {
                 session.completeInput()
                 assertNull(session.interaction.countdown)
                 assertTrue(session.markSubmitted())
-                assertEquals("Edited English", session.submitted!!.value.text)
+                assertEquals("Edited English", session.submitted!!.text)
                 assertTrue(session.submitted!!.translated)
                 assertEquals("原文", session.draft.text)
                 requestId = session.submitted!!.id
@@ -109,6 +143,43 @@ class TranslationSessionInstrumentedTest {
             } finally {
                 listOf(file, File(file.path + ".bak"), File(file.path + ".new")).forEach { it.delete() }
                 KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("sayin.speaking.v1$suffix") }
+            }
+        } finally { main { session.close() } }
+    }
+
+    @Test fun selectionReceiptRemovesOnlyTheSentTranslationAndPreservesTheOriginal() {
+        val engine = Engine()
+        lateinit var session: SpeakSession
+        main { session = session(engine); session.translateDraft() }
+        try {
+            waitFor { engine.calls == 1 }
+            engine.result.complete(TranslationResult(TranslationEnd.Complete, "one two three"))
+            waitFor { session.translation.complete }
+            main {
+                session.changeDisplayedDraft(TextFieldValue("one two three", TextRange(4, 7)))
+                assertEquals("two", session.draftTextToCopy())
+                session.removeDraftText()
+                assertEquals("原文", session.draft.text)
+                assertEquals(TextFieldValue("one  three", TextRange(4)), session.displayedDraft)
+                session.undo()
+                assertEquals(TextFieldValue("one two three", TextRange(4, 7)), session.displayedDraft)
+                session.changeDisplayedDraft(session.displayedDraft.copy(selection = TextRange(4)))
+                assertEquals("one two three", session.draftTextToCopy())
+                session.removeDraftText()
+                assertEquals("原文", session.draft.text)
+                assertEquals("", session.displayedDraft.text)
+                session.undo()
+                assertEquals("one two three", session.displayedDraft.text)
+                session.changeDisplayedDraft(session.displayedDraft.copy(selection = TextRange(4, 7)))
+                assertTrue(session.markSubmitted(selectionOnly = true))
+                assertEquals("two", session.submitted!!.text)
+                assertEquals("one two three", session.displayedDraft.text)
+                val id = session.draftId
+                val item = OutboxItem(id, "host", "device", "target", null, 0, "injected", "1", null, 1L)
+                session.updateReceiver(session.receiver.copy(history = listOf(item)))
+                assertEquals("原文", session.draft.text)
+                assertEquals(TextFieldValue("one  three", TextRange(4)), session.displayedDraft)
+                assertNotEquals(id, session.draftId)
             }
         } finally { main { session.close() } }
     }

@@ -201,6 +201,35 @@ class PolishClientTest {
         assertEquals(1, server.requestCount)
     }
 
+    @Test fun `official chat endpoints request streamed usage without adding unsupported gateway fields`() {
+        val profiles = PolishConfig.presets.filter { it.protocol == PolishProtocol.Chat }.map { preset ->
+            if (preset.provider.usesGateway) preset.copy(baseUrl = "https://gateway.example/v1", model = "gateway-model")
+            else preset
+        }
+        profiles.forEach { config ->
+            val expectedEndpoint = config.normalizedBaseUrl + "/chat/completions"
+            val client = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+                val request = chain.request()
+                assertEquals(expectedEndpoint, request.url.toString())
+                assertEquals("Bearer fixture", request.header("Authorization"))
+                assertEquals("text/event-stream", request.header("Accept"))
+                val data = Buffer().also { request.body!!.writeTo(it) }
+                val body = JSONObject(data.readUtf8())
+                assertEquals(config.model, body.getString("model"))
+                assertEquals(config.provider.requestStreamUsage, body.optJSONObject("stream_options")?.optBoolean("include_usage") == true)
+                chain.proceed(request.newBuilder().url(server.url("/chat/completions")).build())
+            }.build()
+            server.enqueue(response(body = """
+                data: {"choices":[{"delta":{"content":"clean text"},"finish_reason":"stop"}]}
+                data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2}}
+                data: [DONE]
+            """.trimIndent()))
+            val result = PolishClient(config.withKey("fixture"), client)
+                .callStreaming(PolishMode.Voice, text = "嗯那个") as PolishCallResult.Success
+            assertEquals(2L, result.outputTokens)
+        }
+    }
+
     @Test fun `streaming anthropic accepts text deltas and end turn`() {
         val body = """
             data: {"type":"message_start","message":{"model":"actual-claude","usage":{"input_tokens":7,"cache_read_input_tokens":3,"cache_creation_input_tokens":2,"output_tokens":0}}}

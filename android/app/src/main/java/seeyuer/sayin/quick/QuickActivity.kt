@@ -31,6 +31,8 @@ import seeyuer.sayin.designsystem.VoiceLinkTheme
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import seeyuer.sayin.ui.VoiceLinkApp
 
+internal val QuickWindowHorizontalMargin = 12.dp
+
 /** A real translucent native card. It presents the existing session and never starts recording itself. */
 class QuickActivity : AppCompatActivity() {
     private var autoRecordVersion by mutableIntStateOf(0)
@@ -58,7 +60,7 @@ class QuickActivity : AppCompatActivity() {
         setFinishOnTouchOutside(true)
         val density = resources.displayMetrics.density
         val cardHeight = (resources.displayMetrics.heightPixels / density * 0.66f).coerceAtMost(500f).dp
-        val windowWidth = (resources.displayMetrics.widthPixels - 24 * density).toInt()
+        val windowWidth = (resources.displayMetrics.widthPixels - 2 * QuickWindowHorizontalMargin.value * density).toInt()
         setContent {
             val mode by Appearance.mode.collectAsStateWithLifecycle()
             val dark = when (mode) {
@@ -72,7 +74,7 @@ class QuickActivity : AppCompatActivity() {
                     VoiceLinkApp(quick = true, autoRecordVersion = autoRecordVersion, onExpand = { settings ->
                         QuickEntryService.startIfEnabled(this@QuickActivity)
                         startActivity(Intent(this@QuickActivity, MainActivity::class.java)
-                            .putExtra(MainActivity.OPEN_SETTINGS, settings)
+                            .putExtra(MainActivity.OPEN_SETTINGS, settings?.name)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
                         finish()
                     }, onDismiss = {

@@ -20,7 +20,6 @@ enum Status { Complete, Cancelled, Truncated, Error, InputTooLong, Timeout };
 struct Session {
     std::atomic<bool> cancelled{false};
     llama_model * model = nullptr;
-    int kind = -1;
     int threads = 4;
     ~Session() { if (model) llama_model_free(model); }
 };
@@ -76,6 +75,19 @@ std::vector<llama_token> tokenize(const llama_vocab * vocab, const std::string &
     return result;
 }
 void append(std::vector<llama_token> & to, const std::vector<llama_token> & from) { to.insert(to.end(), from.begin(), from.end()); }
+Status finish_loading(Session & s, const std::string & architecture, int threads) {
+    if (s.model) {
+        char actual[64]{};
+        if (llama_model_meta_val_str(s.model, "general.architecture", actual, sizeof(actual)) > 0 &&
+            architecture == actual && !s.cancelled.load()) {
+            s.threads = threads;
+            return Complete;
+        }
+        llama_model_free(s.model);
+        s.model = nullptr;
+    }
+    return s.cancelled.load() ? Cancelled : Error;
+}
 int64_t micros(Clock::time_point start) { return std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start).count(); }
 struct Result {
     int status = Error;
@@ -93,7 +105,7 @@ jobject java_result(JNIEnv * env, const Result & r) {
     env->DeleteLocalRef(cls);
     return result;
 }
-// This model family uses scalar positions. Every request creates a new context and sampler.
+// Text tokens use one position per token, including in M-RoPE models.
 void fill(llama_batch_ext * batch, const llama_token * tokens, int count, int offset) {
     llama_batch_ext_clear(batch);
     for (int i = 0; i < count; ++i) {
@@ -103,27 +115,23 @@ void fill(llama_batch_ext * batch, const llama_token * tokens, int count, int of
     }
     if (!llama_batch_ext_set_output_logits(batch, count - 1, true)) throw std::runtime_error("logits");
 }
-Result translate(Session & s, const std::string & source, int limit, int timeout_ms, Events & events) {
+Result translate(Session & s, const std::string & source, const std::string & prefix, const std::string & suffix,
+                 int limit, int timeout_ms, Events & events) {
     Result r;
     const auto start = Clock::now();
     Abort abort{&s, start + std::chrono::milliseconds(timeout_ms)};
     auto stopped = [&]() { return s.cancelled.load() ? Cancelled : (Clock::now() >= abort.deadline ? Timeout : Error); };
     if (!s.model || source.empty() || source.size() > 256000 || limit < 1 || limit > 2048 || timeout_ms < 1) return r;
     const auto * vocab = llama_model_get_vocab(s.model);
-    // Never parse special tokens in user content. Only the fixed official framing is privileged.
+    // Only the model template can introduce special tokens. Tokenize draft text separately.
     const auto content = tokenize(vocab, source, false);
     r.source_tokens = static_cast<int>(content.size());
     if (content.size() > 1024) { r.status = InputTooLong; return r; }
-    std::vector<llama_token> prompt{llama_vocab_bos(vocab)};
-    if (s.kind == 0) {
-        append(prompt, tokenize(vocab, "<｜hy_User｜>将以下文本翻译成英语,注意只需要输出翻译后的结果,不要额外解释:\n\n", true));
-        append(prompt, content);
-        append(prompt, tokenize(vocab, "<｜hy_Assistant｜>", true));
-    } else {
-        append(prompt, tokenize(vocab, "<|plamo:tag|>dataset<|plamo:msg|>translation<|plamo:tag|>input<|plamo:key|>lang<|plamo:val|>zh-hans<|plamo:msg|>", true));
-        append(prompt, content);
-        append(prompt, tokenize(vocab, "<|plamo:tag|>output<|plamo:key|>lang<|plamo:val|>en<|plamo:msg|>", true));
-    }
+    std::vector<llama_token> prompt;
+    if (llama_vocab_get_add_bos(vocab)) prompt.push_back(llama_vocab_bos(vocab));
+    append(prompt, tokenize(vocab, prefix, true));
+    append(prompt, content);
+    append(prompt, tokenize(vocab, suffix, true));
     r.prompt_tokens = static_cast<int>(prompt.size());
     if (prompt.size() + static_cast<size_t>(limit) > 4096) { r.status = InputTooLong; return r; }
     if (abort_decode(&abort)) { r.status = stopped(); return r; }
@@ -214,9 +222,9 @@ extern "C" JNIEXPORT jlong JNICALL Java_seeyuer_sayin_translation_NativeBindings
 extern "C" JNIEXPORT void JNICALL Java_seeyuer_sayin_translation_NativeBindings_reset(JNIEnv *, jobject, jlong h) { session(h)->cancelled.store(false); }
 extern "C" JNIEXPORT void JNICALL Java_seeyuer_sayin_translation_NativeBindings_cancel(JNIEnv *, jobject, jlong h) { session(h)->cancelled.store(true); }
 extern "C" JNIEXPORT void JNICALL Java_seeyuer_sayin_translation_NativeBindings_destroy(JNIEnv *, jobject, jlong h) { delete session(h); }
-extern "C" JNIEXPORT jint JNICALL Java_seeyuer_sayin_translation_NativeBindings_load(JNIEnv * env, jobject, jlong h, jbyteArray path, jint kind, jint threads, jobject callback) {
+extern "C" JNIEXPORT jint JNICALL Java_seeyuer_sayin_translation_NativeBindings_load(JNIEnv * env, jobject, jlong h, jbyteArray path, jbyteArray architecture, jint threads, jobject callback) {
     auto & s = *session(h);
-    if (s.model || kind < 0 || kind > 1 || threads < 1 || threads > 8) return Error;
+    if (s.model || threads < 1 || threads > 8) return Error;
     try {
         Events events(env, callback); Loading loading{&s, &events};
         auto params = llama_model_default_params();
@@ -225,25 +233,17 @@ extern "C" JNIEXPORT jint JNICALL Java_seeyuer_sayin_translation_NativeBindings_
         const auto name = bytes(env, path);
         if (name.find('\0') != std::string::npos) return Error;
         s.model = llama_model_load_from_file(name.c_str(), params);
-        if (!s.model) return s.cancelled.load() ? Cancelled : Error;
-        char arch[64]{};
-        llama_model_meta_val_str(s.model, "general.architecture", arch, sizeof(arch));
-        if (std::string(arch) != (kind == 0 ? "hunyuan-dense" : "plamo3") || s.cancelled.load()) {
-            llama_model_free(s.model); s.model = nullptr;
-            return s.cancelled.load() ? Cancelled : Error;
-        }
-        s.kind = kind; s.threads = threads;
-        return Complete;
+        return finish_loading(s, bytes(env, architecture), threads);
     } catch (...) { if (s.model) { llama_model_free(s.model); s.model = nullptr; } return Error; }
 }
-// Load an uncompressed APK asset without extracting a second 1.13 GB copy.
+// Load an uncompressed APK asset without extracting a second copy.
 // The FILE* starts at the asset data; llama reads absolute offsets from it.
 // No mmap: the APK also contains unrelated assets, and mapping the whole APK
 // would prefetch them and make tensor alignment depend on ZIP layout.
 extern "C" JNIEXPORT jint JNICALL Java_seeyuer_sayin_translation_NativeBindings_loadFd(
-        JNIEnv * env, jobject, jlong h, jint fd, jlong offset, jlong length, jint kind, jint threads, jobject callback) {
+        JNIEnv * env, jobject, jlong h, jint fd, jlong offset, jlong length, jbyteArray architecture, jint threads, jobject callback) {
     auto & s = *session(h);
-    if (s.model || kind < 0 || kind > 1 || threads < 1 || threads > 8 || fd < 0 || offset < 0 || length <= 0) return Error;
+    if (s.model || threads < 1 || threads > 8 || fd < 0 || offset < 0 || length <= 0) return Error;
     // Borrow the caller's descriptor; Kotlin closes it after this call returns.
     const int duplicate = ::dup(fd);
     if (duplicate < 0) return Error;
@@ -266,18 +266,14 @@ extern "C" JNIEXPORT jint JNICALL Java_seeyuer_sayin_translation_NativeBindings_
         params.progress_callback = load_progress; params.progress_callback_user_data = &loading;
         params.load_mode = LLAMA_LOAD_MODE_NONE;
         s.model = llama_model_load_from_file_ptr(file, params);
-        if (!s.model) return s.cancelled.load() ? Cancelled : Error;
-        char arch[64]{};
-        llama_model_meta_val_str(s.model, "general.architecture", arch, sizeof(arch));
-        if (std::string(arch) != (kind == 0 ? "hunyuan-dense" : "plamo3") || s.cancelled.load()) {
-            llama_model_free(s.model); s.model = nullptr;
-            return s.cancelled.load() ? Cancelled : Error;
-        }
-        s.kind = kind; s.threads = threads;
-        return Complete;
+        return finish_loading(s, bytes(env, architecture), threads);
     } catch (...) { if (s.model) { llama_model_free(s.model); s.model = nullptr; } return Error; }
 }
-extern "C" JNIEXPORT jobject JNICALL Java_seeyuer_sayin_translation_NativeBindings_run(JNIEnv * env, jobject, jlong h, jbyteArray source, jint limit, jint timeout_ms, jobject callback) {
-    try { Events events(env, callback); return java_result(env, translate(*session(h), bytes(env, source), limit, timeout_ms, events)); }
+extern "C" JNIEXPORT jobject JNICALL Java_seeyuer_sayin_translation_NativeBindings_run(JNIEnv * env, jobject, jlong h,
+    jbyteArray source, jbyteArray prefix, jbyteArray suffix, jint limit, jint timeout_ms, jobject callback) {
+    try {
+        Events events(env, callback);
+        return java_result(env, translate(*session(h), bytes(env, source), bytes(env, prefix), bytes(env, suffix), limit, timeout_ms, events));
+    }
     catch (...) { return java_result(env, Result{}); }
 }

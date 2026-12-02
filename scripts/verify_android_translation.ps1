@@ -1,7 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$DeviceSerial,
     [Parameter(Mandatory)][string]$ModelsDirectory,
-    [string[]]$ModelIds = @('hy-mt2-1.8b-q4', 'plamo-0.8b-q4', 'plamo-2b-q4'),
+    [string[]]$ModelIds = @('hy-mt3-1.8b-q4', 'index-translate-2b-q4'),
     [string]$CorpusFile,
     [ValidateSet('debug', 'release')][string]$BuildType = 'release',
     [switch]$SkipBuild,

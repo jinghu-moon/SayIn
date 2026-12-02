@@ -48,14 +48,15 @@ class UnifiedSpeakInstrumentedTest {
             }.also { it.getSharedPreferences("presentation", 0).edit().clear().commit() } }
             val retained = remember {
                 engine = FakeRecognition()
-                SpeakSession(context, initial, recognition = engine).also { it.selectSource(SpeakInputSource.Local); session = it; it.onSendReady = { sends++ } }
+                SpeakSession(context, initial, recognition = engine).also { it.selectSource(SpeakInputSource.Local); session = it; it.onSendReady = { _, _ -> sends++ } }
             }
             DisposableEffect(retained) { onDispose { retained.close() } }
             val phrases = rememberTestPhraseLibrary()
             CompositionLocalProvider(LocalContext provides context) {
                 VoiceLinkTheme {
                     Box(Modifier.size(360.dp, 680.dp)) {
-                        VoiceLinkContent(receiver, retained, phrases, { sends++ }, { _, _ -> }, {}, quick = quick)
+                        VoiceLinkContent(receiver, retained, phrases, { sends++ }, { _, _ -> }, {}, quick = quick,
+                            onSendSelection = { if (retained.markSubmitted(selectionOnly = true)) sends++ })
                     }
                 }
             }
@@ -87,11 +88,36 @@ class UnifiedSpeakInstrumentedTest {
         val original = TextFieldValue("do not lose this draft", TextRange(3, 8))
         mount(original)
         compose.onNodeWithTag("clear-draft").performClick()
+        compose.runOnIdle { assertEquals(TextFieldValue("do ose this draft", TextRange(3)), session.draft) }
+        compose.onNodeWithTag("undo-clear").performClick()
+        compose.runOnIdle { assertEquals(original, session.draft) }
+        compose.runOnIdle { session.changeDraft(original.copy(selection = TextRange(8, 3))) }
+        compose.onNodeWithTag("clear-draft").performClick()
+        compose.runOnIdle {
+            assertEquals(TextFieldValue("do ose this draft", TextRange(3)), session.draft)
+            session.undo()
+            assertEquals(original.copy(selection = TextRange(8, 3)), session.draft)
+            session.changeDraft(original.copy(selection = TextRange(original.text.length)))
+        }
+        compose.onNodeWithTag("clear-draft").performClick()
         compose.onNodeWithTag("draft").assert(SemanticsMatcher.expectValue(
             androidx.compose.ui.semantics.SemanticsProperties.EditableText, androidx.compose.ui.text.AnnotatedString("")))
         compose.runOnIdle { assertEquals("", session.draft.text) }
         compose.onNodeWithTag("undo-clear").performClick()
-        compose.runOnIdle { assertEquals(original, session.draft); assertEquals(0, sends) }
+        compose.runOnIdle {
+            assertEquals(original.copy(selection = TextRange(original.text.length)), session.draft)
+            session.redo()
+            assertEquals("", session.draft.text)
+            session.undo()
+            session.changeDraft(TextFieldValue("😀", TextRange(2, 0)))
+        }
+        compose.onNodeWithTag("clear-draft").performClick()
+        compose.runOnIdle {
+            assertEquals(TextFieldValue(""), session.draft)
+            session.undo()
+            assertEquals(TextFieldValue("😀", TextRange(2, 0)), session.draft)
+            assertEquals(0, sends)
+        }
     }
 
     @Test fun finalOnlyArmsCountdownForLongEnglishAndEntrySwitchCancels() {
@@ -148,17 +174,33 @@ class UnifiedSpeakInstrumentedTest {
     @Test fun interruptedCaptureKeepsLateTextWithoutAutomaticSend() {
         mount()
         compose.runOnIdle { session.changeSendMode(SpeakSendMode.Automatic) }
-        for (end in listOf(RecordingEnd.NoSpeech, RecordingEnd.Limit, RecordingEnd.CaptureStalled)) {
-            listen("")
-            compose.runOnIdle { engine.emit(RecognitionPhase.Finishing, "", end = end) }
+        for (end in listOf(RecordingEnd.Limit, RecordingEnd.CaptureStalled)) {
+            listen("recognized text")
+            compose.runOnIdle { engine.emit(RecognitionPhase.Finishing, "recognized text", end = end) }
             compose.runOnIdle {
-                engine.emit(RecognitionPhase.Idle, "late result", finished = end != RecordingEnd.CaptureStalled)
+                engine.emit(RecognitionPhase.Idle, "recognized text")
             }
             compose.runOnIdle {
-                assertTrue(session.draft.text.endsWith("late result"))
+                assertTrue(session.draft.text.endsWith("recognized text"))
                 assertNull(session.interaction.countdown)
                 assertEquals(0, sends)
             }
+        }
+    }
+
+    @Test fun emptyFinalRestoresOriginalSelectionAndDoesNotSend() {
+        val original = TextFieldValue("keep original wording", TextRange(13, 5))
+        mount(original)
+        compose.runOnIdle { session.changeSendMode(SpeakSendMode.Automatic) }
+        listen("spurious preview")
+        compose.runOnIdle {
+            engine.emit(RecognitionPhase.Finishing, "spurious preview", end = RecordingEnd.NoSpeech)
+        }
+        compose.runOnIdle { engine.emit(RecognitionPhase.Idle, "") }
+        compose.runOnIdle {
+            assertEquals(original, session.draft)
+            assertNull(session.interaction.countdown)
+            assertEquals(0, sends)
         }
     }
 
@@ -211,6 +253,42 @@ class UnifiedSpeakInstrumentedTest {
         compose.onNodeWithTag("send-draft").performClick()
         compose.waitUntil(5000) { sends == 1 }
         compose.onNodeWithTag("cancel-auto-send").assertDoesNotExist()
+    }
+
+    @Test fun explicitFinishSubmitsToTheOriginalScopeAfterFinal() {
+        mount()
+        listen("preview")
+        compose.runOnIdle {
+            val expected = session.receiver.receptionScope
+            session.onSendReady = { scope, destination ->
+                assertEquals(expected, scope)
+                assertNull(destination)
+                assertEquals("original computer", session.displayedDraft.text)
+                sends++
+            }
+            session.finishRecording(andSend = true)
+            assertEquals(0, sends)
+            engine.emit(RecognitionPhase.Idle, "original computer", finished = true)
+        }
+        compose.runOnIdle { assertEquals(1, sends) }
+    }
+
+    @Test fun switchingComputersRevokesRecordingAuthorizationEvenIfTheTargetReturns() {
+        mount()
+        listen("preview")
+        compose.runOnIdle { receiver = ready().copy(address = "192.168.1.21") }
+        compose.runOnIdle { receiver = ready() }
+        compose.runOnIdle {
+            session.finishRecording(andSend = true)
+            engine.emit(RecognitionPhase.Idle, "keep this draft", finished = true)
+        }
+        compose.runOnIdle {
+            assertEquals("keep this draft", session.draft.text)
+            assertEquals(0, sends)
+            val newerState = session.receiver.copy(connectionEpoch = session.receiver.connectionEpoch + 1)
+            assertFalse(session.markSubmitted(latestReceiver = newerState))
+            assertNull(session.submitted)
+        }
     }
 
     @Test fun endingFromBackgroundDoesNotArmWhenUiReturnsBeforeFinal() {
@@ -292,6 +370,94 @@ class UnifiedSpeakInstrumentedTest {
         compose.runOnIdle {
             assertEquals("not accepted", session.draft.text)
             assertTrue(session.markSubmitted()); assertNotEquals(first, session.draftId); assertEquals(0, sends)
+        }
+    }
+
+    @Test fun newlineAndParagraphToolsEditAndSelectTheDisplayedDraft() {
+        val text = "first\r\nsecond 😀\n\nlast"
+        val secondStart = text.indexOf("second")
+        val secondEnd = text.indexOf('\n', secondStart)
+        mount(TextFieldValue(text, TextRange(secondStart + 3)))
+        val paragraph = compose.onNodeWithTag("select-paragraph").assertIsDisplayed()
+        paragraph.performClick()
+        compose.runOnIdle {
+            assertEquals(TextFieldValue(text, TextRange(secondStart, secondEnd)), session.draft)
+            assertFalse(session.canUndo)
+            assertEquals(0, sends)
+        }
+        compose.onNodeWithTag("send-selection").assertIsEnabled()
+        paragraph.performClick()
+        compose.runOnIdle { assertEquals(TextFieldValue(text, TextRange(secondEnd)), session.draft) }
+        compose.onNodeWithTag("send-selection").assertIsNotEnabled()
+        paragraph.performClick()
+        compose.onNodeWithTag("insert-newline").assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(TextFieldValue(text.replaceRange(secondStart, secondEnd, "\n"), TextRange(secondStart + 1)),
+                session.draft)
+            assertNull(session.interaction.countdown)
+            assertEquals(0, sends)
+            session.undo()
+            assertEquals(TextFieldValue(text, TextRange(secondStart, secondEnd)), session.draft)
+            session.changeDraft(TextFieldValue(text, TextRange(secondEnd + 1)))
+            assertFalse(session.canSelectParagraph)
+            session.changeDraft(TextFieldValue(text, TextRange(6)))
+            assertTrue(session.toggleParagraphSelection())
+            assertEquals(TextRange(0, 5), session.draft.selection)
+            session.changeDraft(TextFieldValue())
+        }
+        compose.onNodeWithTag("select-paragraph").assertIsNotEnabled()
+        compose.onNodeWithTag("insert-newline").performClick()
+        compose.runOnIdle { assertEquals(TextFieldValue("\n", TextRange(1)), session.draft) }
+    }
+
+    @Test fun selectionShortcutSendsOnlyTheFrozenRangeAndRemovesItOnReceiptAfterRestore() {
+        val text = "same | same | tail"
+        val selected = TextFieldValue(text, TextRange(11, 7))
+        mount(TextFieldValue(text))
+        val button = compose.onNodeWithTag("send-selection")
+        button.assertIsDisplayed().assertIsNotEnabled()
+        compose.runOnIdle {
+            session.changeDraft(TextFieldValue(text, TextRange(4, 5)))
+            assertFalse(session.markSubmitted(selectionOnly = true))
+        }
+        button.assertIsNotEnabled()
+        compose.runOnIdle {
+            session.changeDraft(selected)
+            session.changeSendMode(SpeakSendMode.Automatic)
+            assertFalse(session.markSubmitted(latestReceiver = receiver.copy(connectionEpoch = 99), selectionOnly = true))
+        }
+        button.assertIsEnabled().performClick()
+        button.assertIsNotEnabled()
+        compose.runOnIdle {
+            assertEquals(1, sends)
+            assertNull(session.interaction.countdown)
+            assertEquals("same", session.submitted?.text)
+            assertEquals(7 until 11, session.savedState.requestSelection)
+            assertEquals(selected, session.draft)
+            val id = session.draftId
+            val hold = OutboxItem(id, "host", "device", "target", null, 0, "held", "1", null, 1L)
+            session.updateReceiver(ready().copy(history = listOf(hold)))
+            assertEquals(selected, session.draft)
+            session.changeDraft(TextFieldValue("must stay frozen"))
+            assertEquals(selected, session.draft)
+            val restored = SpeakSession(compose.activity, recognition = FakeRecognition())
+            try {
+                restored.restore(session.savedState.copy(start = 0, end = 4))
+                restored.setVisible(Any(), true)
+                val receipt = ready().copy(history = listOf(hold.copy(state = "injected")))
+                restored.updateReceiver(receipt)
+                assertEquals(TextFieldValue("same |  | tail", TextRange(7)), restored.draft)
+                assertNotEquals(id, restored.draftId)
+                restored.updateReceiver(receipt)
+                assertEquals("same |  | tail", restored.draft.text)
+                assertNull(restored.savedState.requestId)
+                assertTrue(restored.markSubmitted())
+                assertEquals("same |  | tail", restored.submitted?.text)
+                assertNull(restored.savedState.requestSelection)
+            } finally { restored.close() }
+            session.updateReceiver(ready().copy(history = listOf(hold.copy(state = "failed"))))
+            assertEquals(selected, session.draft)
+            assertTrue(session.canSendSelection)
         }
     }
 

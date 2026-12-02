@@ -5,12 +5,19 @@ import android.graphics.Bitmap
 import android.os.LocaleList
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.test.*
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.activity.ComponentActivity
@@ -20,64 +27,176 @@ import android.view.WindowManager
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.After
 import org.junit.Before
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.rules.ExternalResource
 import java.io.FileInputStream
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import seeyuer.sayin.R
+import seeyuer.sayin.asr.CloudConfiguration
 import seeyuer.sayin.asr.CloudConfigurationStore
+import seeyuer.sayin.asr.CloudPrice
 import seeyuer.sayin.asr.CloudProvider
 import seeyuer.sayin.asr.CloudSettings
 import seeyuer.sayin.asr.CloudSettingsStatus
+import seeyuer.sayin.asr.TencentCredentials
 import seeyuer.sayin.data.OutboxKey
 import seeyuer.sayin.data.ClientState
 import seeyuer.sayin.data.Connection
 import seeyuer.sayin.data.ForegroundApplication
 import seeyuer.sayin.data.OutboxItem
 import seeyuer.sayin.designsystem.VoiceLinkTheme
-import seeyuer.sayin.ui.settings.DraftToolbarPage
+import seeyuer.sayin.ui.settings.DraftSettingsPage
+import seeyuer.sayin.ui.settings.SettingsRoute
+import seeyuer.sayin.ui.settings.CloudServiceList
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import java.io.File
+import kotlin.math.ceil
 
 @RunWith(AndroidJUnit4::class)
 class MobileShellInstrumentedTest {
-    @Test fun cloudServiceDropdownSwitchesCredentialFieldsAndPersistsSelection() {
+    @Test fun aboutPageShowsBrandAndOpensEachDestination() {
+        var homepage: String? = null
+        val links = object : UriHandler {
+            override fun openUri(uri: String) { homepage = uri }
+        }
+        setTestContent {
+            VoiceLinkTheme(dark = false) {
+                CompositionLocalProvider(LocalUriHandler provides links) {
+                    TestVoiceLinkContent(ready(), TextFieldValue(), {}, {}, { _, _ -> }, {})
+                }
+            }
+        }
+        compose.onNodeWithTag("nav-Settings").performClick()
+        val aboutLabel = context.getString(R.string.settings_about)
+        compose.onNodeWithTag("page-Settings").performScrollToNode(hasText(aboutLabel))
+        compose.onNode(hasText(aboutLabel) and hasClickAction()).performClick()
+        val about = compose.onNodeWithTag("settings-page-About")
+        about.assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.app_name)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.settings_about_tagline)).assertIsDisplayed()
+        screenshot("about-page")
+        fun openAboutLink(label: Int) = compose.onNode(hasText(context.getString(label)) and hasClickAction())
+            .performScrollTo().performClick()
+        openAboutLink(R.string.settings_about_homepage)
+        compose.runOnIdle { assertEquals("https://github.com/jinghu-moon/SayIn", homepage) }
+        for ((label, route) in listOf(
+            R.string.settings_about_help to SettingsRoute.Help,
+            R.string.settings_about_licenses to SettingsRoute.Licenses,
+            R.string.settings_about_diagnostics to SettingsRoute.Diagnostics,
+        )) {
+            openAboutLink(label)
+            compose.onNodeWithTag("settings-page-${route.name}").assertIsDisplayed()
+            compose.onNodeWithTag("settings-back").performClick()
+            about.assertIsDisplayed()
+        }
+    }
+
+    @Test fun cloudServiceListShowsAllProvidersAndSeparatesEditingFromSelection() {
         val store = CloudConfigurationStore(context)
         val original = store.load()
         val settings = compose.runOnUiThread { CloudSettings(context.applicationContext as android.app.Application) }
+        var detail by mutableStateOf<CloudProvider?>(null)
+        var openedPrice: String? = null
+        val priceLinks = object : UriHandler {
+            override fun openUri(uri: String) {
+                openedPrice = uri
+            }
+        }
         try {
             setTestContent {
                 val state by settings.state.collectAsState()
-                val editor = remember(state.profiles) { CloudEditorState(state.profiles) }
-                VoiceLinkTheme { CloudSettingsCard(editor, settings, state) }
+                VoiceLinkTheme {
+                    val provider = detail
+                    if (provider == null) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            CloudServiceList(state, canSelect = true, onOpen = { detail = it }, onSelect = settings::select)
+                        }
+                    } else {
+                        val editor = remember(state.profiles, provider) { CloudEditorState(state.profiles, provider) }
+                        CompositionLocalProvider(LocalUriHandler provides priceLinks) {
+                            CloudSettingsCard(editor, settings, state)
+                        }
+                    }
+                }
             }
             compose.waitUntil(5_000) { settings.state.value.status != CloudSettingsStatus.Loading }
             compose.runOnIdle { settings.select(CloudProvider.Doubao) }
             compose.waitUntil(5_000) { !settings.state.value.busy && settings.state.value.profiles.selected == CloudProvider.Doubao }
-            compose.onNodeWithTag("cloud-app-key").assertExists()
-            compose.onNodeWithTag("cloud-provider").performClick()
-            compose.onNode(hasText(context.getString(R.string.cloud_qwen)) and hasClickAction()).performClick()
-            compose.waitUntil(5_000) { settings.state.value.profiles.selected == CloudProvider.Qwen }
+            CloudProvider.entries.forEach { compose.onNodeWithTag("cloud-provider-${it.name}").assertIsDisplayed() }
+            compose.onNodeWithTag("cloud-provider-Doubao").performClick()
+            compose.onNodeWithTag("cloud-cost-Doubao").assertExists()
+            compose.onNodeWithTag("cloud-cost-rate").assertIsDisplayed()
+            compose.onNodeWithTag("cloud-cost-official").assertIsDisplayed().performClick()
+            compose.runOnIdle { assertEquals(CloudPrice.forProvider(CloudProvider.Doubao).url, openedPrice) }
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("cloud-cost-total").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("cloud-cost-total").assertIsDisplayed()
+            screenshot("cloud-cost-hourly")
+            compose.runOnIdle { detail = null }
+            compose.onNodeWithTag("cloud-provider-Qwen").performClick()
+            compose.onNodeWithTag("cloud-cost-Qwen").assertExists()
+            compose.onNodeWithTag("cloud-cost-rate").assertIsDisplayed()
+            compose.onNodeWithText("6 ", substring = true).assertIsDisplayed()
+            compose.onNodeWithText("4.5 ", substring = true).assertIsDisplayed()
+            compose.onNodeWithTag("cloud-cost-official").assertIsDisplayed().performClick()
+            compose.runOnIdle { assertEquals(CloudPrice.forProvider(CloudProvider.Qwen).url, openedPrice) }
+            screenshot("cloud-cost-tokens")
             compose.onNodeWithTag("cloud-qwen-workspace").assertExists()
             compose.onNodeWithTag("cloud-qwen-key").assertExists()
             compose.onNodeWithTag("cloud-app-key").assertDoesNotExist()
-            assertEquals(CloudProvider.Qwen, store.load()?.selected)
+            assertEquals(CloudProvider.Doubao, settings.state.value.profiles.selected)
+            compose.runOnIdle { detail = null }
+            compose.onNodeWithTag("cloud-provider-Tencent").performClick()
+            compose.onNodeWithTag("cloud-cost-Tencent").assertExists()
+            compose.onNodeWithTag("cloud-tencent-app-id").assertExists()
+            compose.onNodeWithTag("cloud-tencent-secret-id").assertExists()
+            compose.onNodeWithTag("cloud-tencent-secret-key").assertExists()
+            compose.onNodeWithTag("cloud-qwen-key").assertDoesNotExist()
+            val tencent = TencentCredentials("1251234567", "testTencentId", "tencent-test-secret")
+            compose.runOnIdle { settings.saveCredentials(CloudProvider.Tencent) { tencent } }
+            compose.waitUntil(5_000) { !settings.state.value.busy && settings.state.value.profiles.tencent === tencent }
+            assertEquals(CloudProvider.Doubao, store.load()?.selected)
+            compose.runOnIdle { detail = null }
+            compose.onNodeWithTag("cloud-use-TencentGeneral").performClick()
+            compose.waitUntil(5_000) { !settings.state.value.busy && settings.state.value.profiles.selected == CloudProvider.TencentGeneral }
+            compose.onNodeWithTag("recognition-current-cloud").assertIsDisplayed()
+            compose.onNodeWithTag("cloud-use-TencentGeneral").assertDoesNotExist()
+            screenshot("recognition-cloud-services")
+            compose.onNodeWithTag("cloud-provider-TencentGeneral").performClick()
+            compose.onNodeWithTag("cloud-tencent-app-id").assertExists()
+            compose.onNodeWithTag("cloud-cost-TencentGeneral").assertExists()
+            compose.onNode(hasText("16k_zh")).assertExists()
+            assertEquals(CloudProvider.TencentGeneral, store.load()?.selected)
+            assertSame(tencent, settings.state.value.config?.credentials)
         } finally {
             if (original == null) store.clear() else store.save(original)
         }
@@ -119,6 +238,12 @@ class MobileShellInstrumentedTest {
         compose.onNodeWithTag("history-search").performTextInput("Original Editor")
         compose.onNodeWithTag("history-text-$id").assertExists()
         compose.onNodeWithTag("history-search").performTextClearance()
+        compose.onNodeWithTag("history-text-$id").performClick()
+        compose.onNodeWithTag("history-details-sheet").assertExists()
+        compose.onNodeWithText(id).assertDoesNotExist()
+        compose.onNodeWithTag("history-technical-details").performScrollTo().performClick()
+        compose.onNodeWithText(id).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription(context.getString(R.string.history_close_details)).performClick()
         compose.onNodeWithTag("history-copy-$id").performClick()
         compose.waitUntil(5000) { compose.onAllNodesWithContentDescription(context.getString(R.string.history_copied)).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("history-more-$id").performClick()
@@ -141,6 +266,8 @@ class MobileShellInstrumentedTest {
             MobileHistoryPage(state, action = { _, _ -> })
         } } }
         fun tab(label: Int) = compose.onNode(hasText(context.getString(label)) and hasClickAction())
+        val reviewLabel = context.getString(R.string.history_attention_count, context.getString(R.string.history_attention), 1)
+        val reviewTab = compose.onNode(hasText(reviewLabel) and hasClickAction())
         tab(R.string.history_all).assertIsSelected()
         tab(R.string.history_submitted).assertIsNotSelected()
         compose.onNodeWithText("Submitted words").assertExists()
@@ -148,12 +275,29 @@ class MobileShellInstrumentedTest {
         tab(R.string.history_submitted).performClick()
         tab(R.string.history_submitted).assertIsSelected()
         tab(R.string.history_all).assertIsNotSelected()
-        compose.onNodeWithText("Submitted words").assertExists()
-        compose.onNodeWithText("Review words").assertDoesNotExist()
-        tab(R.string.history_attention).performClick()
-        tab(R.string.history_attention).assertIsSelected()
-        compose.onNodeWithText("Review words").assertExists()
-        compose.onNodeWithText("Submitted words").assertDoesNotExist()
+        val submittedRow = compose.onNodeWithText("Submitted words").assertExists()
+        val reviewRow = compose.onNodeWithText("Review words")
+        reviewRow.assertDoesNotExist()
+        val restingLeft = submittedRow.getUnclippedBoundsInRoot().left
+        compose.mainClock.autoAdvance = false
+        try {
+            reviewTab.performClick()
+            compose.mainClock.advanceTimeBy(112)
+            assertTrue("The outgoing results slide left", submittedRow.getUnclippedBoundsInRoot().left < restingLeft)
+            assertTrue("The incoming results enter from the right", reviewRow.getUnclippedBoundsInRoot().left > restingLeft)
+            compose.mainClock.advanceTimeBy(1_000)
+            tab(R.string.history_submitted).performClick()
+            compose.mainClock.advanceTimeBy(112)
+            assertTrue("The outgoing results slide right", reviewRow.getUnclippedBoundsInRoot().left > restingLeft)
+            assertTrue("The incoming results enter from the left", submittedRow.getUnclippedBoundsInRoot().left < restingLeft)
+            compose.mainClock.advanceTimeBy(1_000)
+            reviewTab.performClick()
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        reviewTab.assertIsSelected()
+        reviewRow.assertExists()
+        submittedRow.assertDoesNotExist()
     }
 
     @Test fun historyDateAndApplicationFiltersComposeWithBulkDeleteAndExport() {
@@ -217,6 +361,38 @@ class MobileShellInstrumentedTest {
         compose.onNodeWithText(context.getString(R.string.history_export_passphrase_short)).assertExists()
     }
 
+    @Test fun storageOpensDataOverviewAndFiltersEachHistoryCategory() {
+        val text = item("injected", java.util.UUID.randomUUID().toString())
+        val image = item("injected", java.util.UUID.randomUUID().toString()).copy(
+            kind = "image", imageResource = java.util.UUID.randomUUID().toString(),
+        )
+        val state = ready().copy(history = listOf(text, image), historyText = mapOf(text.key to "Storage fixture"))
+        setTestContent {
+            VoiceLinkTheme { TestVoiceLinkContent(state, TextFieldValue(), {}, {}, { _, _ -> }, {}) }
+        }
+        compose.onNodeWithTag("nav-Settings").performClick()
+        val storageTitle = context.getString(R.string.settings_storage)
+        compose.onNodeWithTag("page-Settings").performScrollToNode(hasText(storageTitle))
+        compose.onNodeWithText(storageTitle).performClick()
+        compose.onNodeWithTag("settings-storage-data").performClick()
+        val images = compose.onNodeWithTag("storage-data-StorageImages").assertIsDisplayed()
+        val texts = compose.onNodeWithTag("storage-data-StorageText").assertIsDisplayed()
+        val imageBounds = images.fetchSemanticsNode().boundsInRoot
+        val textBounds = texts.fetchSemanticsNode().boundsInRoot
+        assertEquals(imageBounds.top, textBounds.top, 1f)
+        assertTrue(imageBounds.right <= textBounds.left || textBounds.right <= imageBounds.left)
+
+        images.performClick()
+        compose.onNodeWithTag("history-image-${image.id}").assertIsDisplayed()
+        compose.onNodeWithTag("history-text-${text.id}").assertDoesNotExist()
+        compose.onNodeWithTag("settings-back").performClick()
+        texts.performClick()
+        compose.onNodeWithTag("history-text-${text.id}").assertIsDisplayed()
+        compose.onNodeWithTag("history-image-${image.id}").assertDoesNotExist()
+        compose.onNodeWithTag("settings-back").performClick()
+        compose.onNodeWithTag("settings-page-StorageData").assertIsDisplayed()
+    }
+
     @Test fun settingsExposeModelManagementAndFloatingButtonOptions() {
         val modelRoot = File(context.cacheDir, "model-management-${java.util.UUID.randomUUID()}")
         val unbundled = seeyuer.sayin.translation.TranslationCatalog.read(context).defaultModel.copy(bundled = false)
@@ -230,14 +406,14 @@ class MobileShellInstrumentedTest {
         compose.onNodeWithTag("local-model-files-toggle-x-asr").assertDoesNotExist()
         compose.onNodeWithTag("settings-back").performClick()
         compose.onNodeWithText(context.getString(R.string.settings_translation)).performClick()
-        compose.onNodeWithTag("local-model-card-hy-mt2-1.8b-q4").assertDoesNotExist()
-        compose.onNodeWithTag("local-model-get").performClick()
+        compose.onNodeWithTag("local-model-card-hy-mt3-1.8b-q4").assertDoesNotExist()
+        compose.onNodeWithTag("translation-manage-models").performClick()
         compose.onNodeWithTag("settings-page-LocalModels").assertExists()
-        compose.onNodeWithTag("local-model-manage-hy-mt2-1.8b-q4").assertIsDisplayed().performClick()
-        compose.onNodeWithTag("local-model-files-hy-mt2-1.8b-q4").assertDoesNotExist()
+        compose.onNodeWithTag("local-model-manage-hy-mt3-1.8b-q4").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithTag("local-model-files-hy-mt3-1.8b-q4").assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.local_model_scope)).assertExists()
-        compose.onNodeWithTag("local-model-files-toggle-hy-mt2-1.8b-q4").performClick()
-        compose.onNodeWithTag("local-model-files-hy-mt2-1.8b-q4").assertTextContains("Hy-MT2-1.8B-Q4_K_M.gguf", substring = true)
+        compose.onNodeWithTag("local-model-files-toggle-hy-mt3-1.8b-q4").performClick()
+        compose.onNodeWithTag("local-model-files-hy-mt3-1.8b-q4").assertTextContains("Hy-MT3-1.8B-Q4_K_M.gguf", substring = true)
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.onNodeWithTag("local-model-manage-x-asr").performScrollTo().performClick()
         compose.onNodeWithTag("local-model-files-toggle-x-asr").performClick()
@@ -252,32 +428,39 @@ class MobileShellInstrumentedTest {
         compose.onNodeWithTag("ball-opacity").assertExists()
     }
 
-    @Test fun modelSettingsSwitchOnlyAmongImportedModels() {
+    @Test fun translationSettingsSwitchOnlyAmongImportedModelsInline() {
         val modelRoot = File(context.cacheDir, "model-selection-${java.util.UUID.randomUUID()}")
         val catalog = seeyuer.sayin.translation.TranslationCatalog.read(context)
-        val default = catalog.defaultModel
-        val other = catalog.models.first { it.id != default.id }
+        val index = catalog.models.single { it.id == "index-translate-2b-q4" }
+        val hy = catalog.models.single { it.id == "hy-mt3-1.8b-q4" }
+        val imported = listOf(hy, index)
         try {
             // Sparse files exercise the installed-model inventory without loading native weights.
-            for (model in listOf(default, other)) {
+            for (model in imported) {
                 val directory = File(modelRoot, "local-models/${model.id}").apply { mkdirs() }
                 java.io.RandomAccessFile(File(directory, model.fileName), "rw").use { it.setLength(model.bytes) }
             }
             setTestContent(modelRoot) {
-                VoiceLinkTheme { TestVoiceLinkContent(ready(), TextFieldValue(), {}, {}, { _, _ -> }, {}) }
+                VoiceLinkTheme {
+                    TestVoiceLinkContent(ready(), TextFieldValue(), {}, {}, { _, _ -> }, {}, translationModel = hy)
+                }
             }
             compose.onNodeWithTag("nav-Settings").performClick()
             compose.onNodeWithText(context.getString(R.string.settings_translation)).performClick()
-            compose.onNodeWithTag("local-model-card-${default.id}").assertExists()
-            compose.onNodeWithTag("local-model-catalog").performClick()
-            compose.onNodeWithTag("local-model-use-${default.id}").assertExists()
-            compose.onNodeWithTag("local-model-use-${other.id}").assertExists()
-            catalog.models.filter { it != default && it != other }.forEach {
+            compose.onNodeWithTag("local-model-card-${hy.id}").assertExists()
+            compose.onNodeWithTag("local-model-use-${hy.id}").assertDoesNotExist()
+            compose.onNodeWithTag("translation-manage-models").assertExists()
+            catalog.models.filterNot { it in imported }.forEach {
                 compose.onNodeWithTag("local-model-use-${it.id}").assertDoesNotExist()
             }
-            compose.onNodeWithTag("local-model-use-${other.id}").performClick()
-            compose.onNodeWithTag("local-model-card-${other.id}").assertExists()
-            compose.onNodeWithTag("local-model-card-${default.id}").assertDoesNotExist()
+            compose.onNodeWithTag("local-model-use-${index.id}").performScrollTo().performClick()
+            compose.onNodeWithTag("local-model-card-${index.id}").assertExists()
+            compose.onNodeWithTag("local-model-use-${index.id}").assertDoesNotExist()
+            compose.onNodeWithTag("local-model-card-${hy.id}").assertDoesNotExist()
+            compose.onNodeWithTag("local-model-use-${hy.id}").assertExists()
+            compose.onNodeWithTag("local-model-use-${hy.id}").performScrollTo().performClick()
+            compose.onNodeWithTag("local-model-card-${hy.id}").assertExists()
+            compose.onNodeWithTag("local-model-use-${index.id}").assertExists()
         } finally {
             modelRoot.deleteRecursively()
         }
@@ -316,7 +499,12 @@ class MobileShellInstrumentedTest {
         compose.waitUntil(5000) { 256 in requests }
         compose.onNodeWithTag("history-image-$id").assertWidthIsEqualTo(64.dp).assertHeightIsEqualTo(64.dp).performClick()
         compose.waitUntil(5000) { 1600 in requests }
-        compose.onNodeWithText(context.getString(R.string.history_submitted_help)).assertExists()
+        compose.onNodeWithText(context.getString(R.string.history_image_submitted_help)).assertExists()
+        compose.onNodeWithTag("history-expand-image").performScrollTo().performClick()
+        compose.onNodeWithTag("image-preview-dialog").assertIsDisplayed()
+        compose.onNodeWithContentDescription(context.getString(R.string.image_close)).performClick()
+        compose.onNodeWithTag("image-preview-dialog").assertDoesNotExist()
+        compose.onNodeWithTag("history-details-sheet").assertIsDisplayed()
     }
     // MIUI blocks ActivityScenario launches from a background instrumentation process.
     // Bring the debug-only empty host to the foreground through shell before each rule.
@@ -447,6 +635,7 @@ class MobileShellInstrumentedTest {
         compose.onAllNodesWithText(context.getString(R.string.retry_same_request)).assertCountEquals(0)
         compose.onNodeWithText(context.getString(R.string.speak_query)).performScrollTo().performClick()
         assertEquals(listOf(unknown.key to "query"), callbacks)
+        compose.onNodeWithTag("history-action-${uncertain.id}").performScrollTo().performClick()
         compose.onNodeWithText(context.getString(R.string.uncertain_warning)).performScrollTo().assertIsDisplayed()
     }
 
@@ -616,13 +805,18 @@ class MobileShellInstrumentedTest {
         val original = TextFieldValue("共同的草稿", TextRange(4, 2))
         var draft by mutableStateOf(original)
         var sends = 0
+        var dark by mutableStateOf(false)
         setTestContent {
-            VoiceLinkTheme { TestVoiceLinkContent(ready(), draft, { draft = it }, { sends++ }, { _, _ -> }, {}) }
+            VoiceLinkTheme(dark = dark) {
+                TestVoiceLinkContent(ready(), draft, { draft = it }, { sends++ }, { _, _ -> }, {})
+            }
         }
         compose.onNodeWithTag("input-source-Keyboard").assertDoesNotExist()
         openRecognitionSettings()
+        compose.onNodeWithTag("settings-recognition-engine").assertIsDisplayed()
         selectRecognitionEngine(SpeakInputSource.Local)
-        compose.onNodeWithText(context.getString(R.string.settings_engine_local)).assertExists()
+        compose.onNodeWithText(context.getString(R.string.settings_engine_local)).assertIsSelected()
+        screenshot("recognition-segments-light")
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.waitForIdle()
         compose.onNodeWithTag("nav-Speak").performClick()
@@ -630,6 +824,41 @@ class MobileShellInstrumentedTest {
         compose.onNodeWithTag("draft").assertTextContains(original.text)
         openRecognitionSettings()
         compose.onNodeWithText(context.getString(R.string.settings_engine_local)).assertExists()
+        compose.runOnIdle { dark = true }
+        val indicator = compose.onNodeWithTag("recognition-mode-indicator")
+        val start = indicator.getUnclippedBoundsInRoot().left
+        compose.mainClock.autoAdvance = false
+        try {
+            selectRecognitionEngine(SpeakInputSource.Cloud)
+            compose.mainClock.advanceTimeBy(80)
+            val first = indicator.getUnclippedBoundsInRoot().left
+            compose.mainClock.advanceTimeBy(48)
+            val second = indicator.getUnclippedBoundsInRoot().left
+            compose.mainClock.advanceTimeBy(48)
+            val beforeReverse = indicator.getUnclippedBoundsInRoot().left
+
+            selectRecognitionEngine(SpeakInputSource.Local)
+            compose.mainClock.advanceTimeBy(80)
+            val afterReverse = indicator.getUnclippedBoundsInRoot().left
+            compose.mainClock.advanceTimeBy(240)
+            val returned = indicator.getUnclippedBoundsInRoot().left
+
+            selectRecognitionEngine(SpeakInputSource.Cloud)
+            compose.mainClock.advanceTimeBy(240)
+            val end = indicator.getUnclippedBoundsInRoot().left
+            assertTrue("The indicator moves through the track before settling", start < first && beforeReverse < end)
+            val expectedStep = (end - start).value * 48f / 200f
+            assertEquals("First 48 ms of linear motion", expectedStep, (second - first).value, 2f)
+            assertEquals("Next 48 ms of linear motion", expectedStep, (beforeReverse - second).value, 2f)
+            assertTrue("The indicator reverses in place", start < afterReverse && afterReverse < beforeReverse)
+            assertEquals("The indicator returns to the offline segment", start.value, returned.value, 1f)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        compose.onNodeWithText(context.getString(R.string.settings_engine_cloud)).assertIsSelected()
+        compose.onNodeWithTag("cloud-provider-Doubao").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(SpeakInputSource.Cloud, currentTestSession.lastVoiceSource) }
+        screenshot("recognition-segments-dark")
         compose.runOnIdle { currentTestSession.selectSource(SpeakInputSource.Keyboard) }
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.waitForIdle()
@@ -637,6 +866,41 @@ class MobileShellInstrumentedTest {
         compose.runOnIdle { assertEquals(original, draft); assertEquals(0, sends) }
         compose.onNodeWithTag("send-draft").performClick()
         assertEquals(1, sends)
+    }
+
+    @Test fun offlineRecognitionListsAndSwitchesImportedModelsInline() {
+        val modelRoot = File(context.cacheDir, "recognition-selection-${java.util.UUID.randomUUID()}")
+        val catalog = seeyuer.sayin.models.LocalModelCatalog(context, seeyuer.sayin.translation.TranslationCatalog.read(context))
+        val imported = catalog.recognition.filter { it.id in setOf("qwen-06", "qwen-17") }
+        try {
+            // Match the installed inventory without running inference or allocating model contents.
+            for (model in imported) for (file in model.files) {
+                val target = File(modelRoot, "local-models/${model.id}/${file.path}")
+                target.parentFile?.mkdirs()
+                java.io.RandomAccessFile(target, "rw").use { it.setLength(file.bytes) }
+            }
+            setTestContent(modelRoot) {
+                VoiceLinkTheme(dark = false) {
+                    TestVoiceLinkContent(ready(), TextFieldValue(), {}, {}, { _, _ -> }, {})
+                }
+            }
+            openRecognitionSettings()
+            selectRecognitionEngine(SpeakInputSource.Local)
+            compose.waitUntil(5_000) { currentTestSession.localModels.initialized }
+            compose.onNodeWithTag("local-model-card-x-asr").assertIsDisplayed()
+            compose.onNodeWithTag("local-model-use-x-asr").assertDoesNotExist()
+            compose.onNodeWithTag("local-model-use-fun-int8").assertDoesNotExist()
+            compose.onNodeWithTag("local-model-use-qwen-17").assertExists()
+            screenshot("recognition-offline-models")
+            compose.onNodeWithTag("local-model-use-qwen-06").performScrollTo().performClick()
+            compose.waitUntil(5_000) { currentTestSession.currentRecognitionModel.id == "qwen-06" }
+            compose.onNodeWithTag("local-model-card-qwen-06").assertExists()
+            compose.onNodeWithTag("local-model-use-qwen-06").assertDoesNotExist()
+            compose.onNodeWithTag("recognition-manage-models").performScrollTo().performClick()
+            compose.onNodeWithTag("settings-page-LocalModels").assertExists()
+        } finally {
+            modelRoot.deleteRecursively()
+        }
     }
 
     @Test fun smartSendRequiresFinishAndDisconnectCancelsWithoutRearming() {
@@ -777,47 +1041,70 @@ class MobileShellInstrumentedTest {
         val originalQuickSide = DraftTools.sideFor(DraftToolSurface.Quick).value
         try {
             DraftTools.reset(context, DraftToolSurface.Page)
-            setTestContent { VoiceLinkTheme { DraftToolbarPage(Modifier.fillMaxSize()) } }
+            DraftTools.reset(context, DraftToolSurface.Quick)
+            compose.setContent { VoiceLinkTheme { DraftSettingsPage(Modifier.fillMaxSize()) } }
+            compose.onNodeWithTag("draft-toolbar-jump").assertDoesNotExist()
+            val grid = compose.onNodeWithTag("draft-settings-grid")
+            val reset = compose.onNodeWithTag("settings-draft-toolbar-reset")
+            grid.performScrollToNode(hasTestTag("settings-draft-toolbar-reset"))
+            reset.assertIsNotEnabled()
+            compose.onNodeWithTag("draft-text-preview").assertIsDisplayed()
+            compose.onNodeWithTag("draft-preview-tool-copy").assertIsDisplayed()
             compose.onNodeWithTag("settings-draft-toolbar-side").assertDoesNotExist()
             fun toggleOff(id: String) {
-                val tag = "draft-tool-visible-$id"
-                compose.onNodeWithTag("settings-draft-toolbar").performScrollToNode(hasTestTag(tag))
-                compose.onNodeWithTag(tag).performClick()
+                val tag = "draft-tool-tile-$id"
+                compose.onNodeWithTag("draft-settings-grid").performScrollToNode(hasTestTag(tag))
+                compose.onNodeWithTag(tag).assertIsOn().performTouchInput { click() }
+                compose.onNodeWithTag(tag).assertIsOff()
             }
-            // Ten tools are visible after reset, so seven switches must go off to reach three.
-            listOf("copy", "translate", "polish", "send_mode", "engine", "save_phrase", "share").forEach(::toggleOff)
+            // Leave three tools visible to reveal the short-row options.
+            DraftTool.entries.filterNot { it in setOf(DraftTool.Assist, DraftTool.Image, DraftTool.Clear) }
+                .forEach { toggleOff(it.id) }
             compose.waitForIdle()
+            compose.onNodeWithTag("draft-preview-tool-copy").assertDoesNotExist()
+            compose.onNodeWithTag("draft-preview-tool-assist").assertIsDisplayed()
             assertEquals(3, DraftTools.entriesFor(DraftToolSurface.Page).value.count { it.visible })
+            assertEquals(DraftTool.entries, DraftTools.entriesFor(DraftToolSurface.Page).value.map { it.tool })
             assertFalse(DraftTools.entriesFor(DraftToolSurface.Page).value.first { it.tool == DraftTool.Copy }.visible)
-            compose.onNodeWithTag("settings-draft-toolbar").performScrollToNode(hasTestTag("settings-draft-toolbar-side"))
+            compose.onNodeWithTag("draft-settings-grid").performScrollToNode(hasTestTag("settings-draft-toolbar-side"))
             compose.onNodeWithTag("settings-draft-toolbar-side").assertExists()
             screenshot("draft-toolbar-settings")
-            compose.onNodeWithText(context.getString(R.string.settings_draft_toolbar_side_right)).performClick()
+            compose.onNodeWithTag("settings-draft-toolbar-side").performClick()
+            compose.onNode(hasText(context.getString(R.string.settings_draft_toolbar_side_right)) and hasClickAction()).performClick()
             compose.waitForIdle()
             assertEquals(DraftToolSide.End, DraftTools.sideFor(DraftToolSurface.Page).value)
-            compose.onNodeWithTag("settings-draft-toolbar").performScrollToNode(hasTestTag("settings-draft-toolbar-reset"))
-            compose.onNodeWithTag("settings-draft-toolbar-reset").performClick()
+            compose.onNodeWithTag("draft-settings-grid").performScrollToNode(hasTestTag("settings-draft-toolbar-reset"))
+            reset.assertIsEnabled().performClick()
             compose.waitForIdle()
+            reset.assertIsNotEnabled()
             assertTrue(DraftTools.entriesFor(DraftToolSurface.Page).value.all { it.visible })
             assertEquals(DraftTool.entries.map { it.id }, DraftTools.entriesFor(DraftToolSurface.Page).value.map { it.tool.id })
             assertEquals(DraftToolSide.Start, DraftTools.sideFor(DraftToolSurface.Page).value)
+            compose.onNodeWithTag("draft-preview-tool-copy").assertIsDisplayed()
             compose.onNodeWithTag("settings-draft-toolbar-side").assertDoesNotExist()
 
             // The quick card keeps its own profile; editing it must not touch the page list.
             val pageBeforeQuickEdit = DraftTools.entriesFor(DraftToolSurface.Page).value
-            compose.onNodeWithTag("settings-draft-toolbar").performScrollToNode(hasTestTag("settings-draft-toolbar-surface"))
-            compose.onNodeWithText(context.getString(R.string.settings_draft_toolbar_surface_quick)).performClick()
+            compose.onNodeWithText(context.getString(R.string.settings_surface_quick)).performClick()
             compose.waitForIdle()
             assertEquals(5, DraftTools.entriesFor(DraftToolSurface.Quick).value.count { it.visible })
             compose.waitForIdle()
-            compose.onNodeWithTag("settings-draft-toolbar").performScrollToNode(hasTestTag("draft-tool-visible-copy"))
-            compose.onNodeWithTag("draft-tool-visible-copy").performClick()
-            compose.waitForIdle()
+            compose.onNodeWithTag("draft-settings-grid").performScrollToNode(hasTestTag("draft-tool-tile-copy"))
+            val copy = compose.onNodeWithTag("draft-tool-tile-copy")
+            val copyBounds = copy.assertIsOn().fetchSemanticsNode().boundsInRoot
+            copy.performTouchInput { click() }
+            assertEquals(copyBounds, copy.assertIsOff().fetchSemanticsNode().boundsInRoot)
             assertFalse(DraftTools.entriesFor(DraftToolSurface.Quick).value.first { it.tool == DraftTool.Copy }.visible)
+            copy.performTouchInput { click() }
+            assertEquals(copyBounds, copy.assertIsOn().fetchSemanticsNode().boundsInRoot)
+            assertEquals(defaultQuickDraftTools(), DraftTools.entriesFor(DraftToolSurface.Quick).value)
             assertEquals(pageBeforeQuickEdit, DraftTools.entriesFor(DraftToolSurface.Page).value)
-            compose.onNodeWithTag("settings-draft-toolbar").performScrollToNode(hasTestTag("settings-draft-toolbar-reset"))
-            compose.onNodeWithTag("settings-draft-toolbar-reset").performClick()
-            compose.waitForIdle()
+            compose.onNodeWithTag("draft-settings-grid").performScrollToNode(hasTestTag("settings-draft-toolbar-reset"))
+            reset.assertIsNotEnabled()
+            grid.performScrollToNode(hasTestTag("draft-tool-tile-copy"))
+            copy.performTouchInput { click() }
+            grid.performScrollToNode(hasTestTag("settings-draft-toolbar-reset"))
+            reset.assertIsEnabled().performClick().assertIsNotEnabled()
             assertEquals(defaultQuickDraftTools(), DraftTools.entriesFor(DraftToolSurface.Quick).value)
             assertEquals(DraftToolSide.Start, DraftTools.sideFor(DraftToolSurface.Quick).value)
             screenshot("draft-toolbar-quick-settings")
@@ -831,27 +1118,108 @@ class MobileShellInstrumentedTest {
 
     @Test fun sendModeShortcutChangesTheSessionPolicy() {
         val original = DraftTools.entriesFor(DraftToolSurface.Page).value
+        val originalQuick = DraftTools.entriesFor(DraftToolSurface.Quick).value
+        val quick = mutableStateOf(true)
+        val externalEntry = androidx.compose.runtime.mutableIntStateOf(0)
+        var sends = 0
+        var requestedSettings: SettingsRoute? = null
         try {
             DraftTools.reset(context, DraftToolSurface.Page)
+            DraftTools.replace(context, DraftToolSurface.Quick, originalQuick.map {
+                if (it.tool == DraftTool.SendMode) it.copy(visible = true) else it
+            })
             setTestContent {
                 VoiceLinkTheme {
-                    Scaffold {
-                        TestSpeakPage(ready(), TextFieldValue("保留草稿"), {}, {}, SpeakInputSource.Keyboard, {},
-                            SpeakSendMode.Manual, {})
+                    val context = LocalContext.current
+                    val session = remember {
+                        SpeakSession(context, TextFieldValue("保留草稿"), {}).also {
+                            it.selectSource(SpeakInputSource.Keyboard)
+                            it.changeSendMode(SpeakSendMode.Manual)
+                        }
                     }
+                    currentTestSession = session
+                    SideEffect { session.onSendReady = { _, _ -> sends++ } }
+                    DisposableEffect(session) { onDispose { session.close() } }
+                    VoiceLinkContent(ready(), session, rememberTestPhraseLibrary(), { sends++ }, { _, _ -> }, {},
+                        quick = quick.value, onExpand = { requestedSettings = it },
+                        openSettings = requestedSettings.takeIf { externalEntry.intValue > 0 },
+                        entryVersion = externalEntry.intValue)
                 }
             }
-            compose.onNodeWithTag("send-mode").performClick()
-            compose.waitUntil(5_000) {
-                compose.onAllNodesWithTag("send-mode-tabs").fetchSemanticsNodes().isNotEmpty()
+            val sheet = compose.onNodeWithTag("send-mode-sheet")
+            val manual = compose.onNodeWithText(context.getString(R.string.settings_policy_manual))
+            val automatic = compose.onNodeWithText(context.getString(R.string.settings_policy_auto))
+            val wait = compose.onNodeWithTag("send-mode-wait")
+            val override = compose.onNodeWithText(context.getString(R.string.draft_tool_send_mode_override))
+            for (isQuick in listOf(true, false)) {
+                val surface = if (isQuick) "quick" else "page"
+                compose.runOnIdle { quick.value = isQuick }
+                compose.onNodeWithTag("send-mode").performClick()
+                compose.waitUntil(5_000) {
+                    compose.onAllNodesWithTag("send-mode-tabs").fetchSemanticsNodes().isNotEmpty()
+                }
+                sheet.assertIsDisplayed()
+                compose.onNodeWithText(context.getString(R.string.mobile_send_mode)).assertIsDisplayed()
+                compose.onNodeWithTag("send-mode-settings").assertIsDisplayed()
+                manual.assertIsSelected()
+                wait.assertIsDisplayed().assertIsNotEnabled()
+                val originalDelay = compose.runOnIdle { currentTestSession.autoSendSeconds }
+                val newDelay = if (originalDelay == SpeakInteraction.MAX_DELAY_SECONDS) {
+                    SpeakInteraction.MIN_DELAY_SECONDS
+                } else {
+                    SpeakInteraction.MAX_DELAY_SECONDS
+                }
+                wait.performTouchInput { click(centerRight) }
+                wait.performSemanticsAction(SemanticsActions.SetProgress) { it(newDelay.toFloat()) }
+                val originalDelayText = context.getString(R.string.settings_send_policy_seconds, originalDelay)
+                compose.onNodeWithText(originalDelayText).assertIsDisplayed()
+                compose.runOnIdle { assertEquals(originalDelay, currentTestSession.autoSendSeconds) }
+                screenshot("send-mode-sheet-$surface-manual")
+                override.assertDoesNotExist()
+                automatic.performClick()
+                automatic.assertIsSelected()
+                wait.assertIsDisplayed().assertIsEnabled()
+                wait.performSemanticsAction(SemanticsActions.SetProgress) { it(newDelay.toFloat()) }
+                screenshot("send-mode-sheet-$surface-automatic")
+                compose.runOnIdle {
+                    assertEquals(SpeakSendMode.Automatic, currentTestSession.sendMode)
+                    assertEquals(newDelay, currentTestSession.autoSendSeconds)
+                    currentTestSession.setAppSendPolicy("Test editor", AppSendPolicy.Manual)
+                }
+                override.assertIsDisplayed()
+                compose.runOnIdle {
+                    assertEquals(SpeakSendMode.Manual, currentTestSession.effectiveSendMode())
+                    currentTestSession.setAppSendPolicy("Test editor", AppSendPolicy.Inherit)
+                }
+                manual.performClick()
+                wait.assertIsDisplayed().assertIsNotEnabled()
+                compose.onNodeWithText(context.getString(R.string.settings_send_policy_seconds, newDelay)).assertIsDisplayed()
+                compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+                compose.waitUntil(5_000) {
+                    compose.onAllNodesWithTag("send-mode-sheet").fetchSemanticsNodes().isEmpty()
+                }
+                compose.runOnIdle {
+                    assertEquals("保留草稿", currentTestSession.draft.text)
+                    assertEquals(0, sends)
+                }
+                compose.onNodeWithTag("send-mode").performClick()
+                compose.onNodeWithTag("send-mode-settings").performClick()
+                compose.waitUntil(5_000) {
+                    compose.onAllNodesWithTag("send-mode-sheet").fetchSemanticsNodes().isEmpty()
+                }
+                if (isQuick) {
+                    compose.runOnIdle { assertEquals(SettingsRoute.SendPolicy, requestedSettings) }
+                } else {
+                    compose.onNodeWithTag("settings-page-SendPolicy").assertIsDisplayed()
+                }
             }
-            compose.onNodeWithTag("send-mode-tabs").assertExists()
-            compose.onNodeWithText(context.getString(R.string.settings_policy_auto)).performClick()
-            compose.waitForIdle()
-            assertEquals(SpeakSendMode.Automatic, currentTestSession.sendMode)
-            screenshot("draft-toolbar-send-mode")
+            compose.onNodeWithTag("settings-back").performClick()
+            compose.onNodeWithTag("settings-page-SendPolicy").assertDoesNotExist()
+            compose.runOnIdle { externalEntry.intValue++ }
+            compose.onNodeWithTag("settings-page-SendPolicy").assertIsDisplayed()
         } finally {
             DraftTools.replace(context, DraftToolSurface.Page, original)
+            DraftTools.replace(context, DraftToolSurface.Quick, originalQuick)
         }
     }
 
@@ -862,20 +1230,105 @@ class MobileShellInstrumentedTest {
             setTestContent {
                 VoiceLinkTheme {
                     Scaffold {
-                        TestSpeakPage(ready(), TextFieldValue("保留草稿"), {}, {}, SpeakInputSource.Keyboard, {},
-                            SpeakSendMode.Manual, {})
+                        TestSpeakPage(ready(), TextFieldValue("保留草稿"), {}, {}, SpeakInputSource.Local, {},
+                            SpeakSendMode.Manual, {}, cloudConfig = CloudConfiguration(
+                                TencentCredentials("123", "testId", "test-secret"), emptyList(),
+                            ))
                     }
                 }
             }
-            compose.onNodeWithTag("engine").performClick()
-            compose.waitUntil(5_000) {
-                compose.onAllNodesWithTag("engine-tabs").fetchSemanticsNodes().isNotEmpty()
+            val picker = compose.onNodeWithTag("engine-picker")
+            compose.mainClock.autoAdvance = false
+            try {
+                compose.onNodeWithTag("engine").performClick()
+                compose.mainClock.advanceTimeBy(96)
+                val entering = picker.getUnclippedBoundsInRoot().top
+                compose.mainClock.advanceTimeBy(1_000)
+                val open = picker.getUnclippedBoundsInRoot().top
+                assertTrue("The sheet slides up into place on a regular screen", entering > open)
+                compose.onNodeWithTag("engine-local").assertIsSelected()
+                compose.onNodeWithText(context.getString(R.string.settings_local_private_note)).assertIsDisplayed()
+                val cloud = compose.onNodeWithTag("engine-cloud")
+                val local = compose.onNodeWithTag("engine-local")
+                cloud.performClick()
+                compose.mainClock.advanceTimeBy(1_000)
+                cloud.assertIsSelected()
+                compose.onNodeWithText(context.getString(R.string.settings_cloud_upload_note)).assertIsDisplayed()
+                local.performClick()
+                compose.mainClock.advanceTimeBy(1_000)
+                local.assertIsSelected()
+                cloud.performClick()
+                compose.mainClock.advanceTimeBy(1_000)
+                cloud.assertIsSelected()
+                compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+                compose.mainClock.advanceTimeBy(64)
+                assertTrue("The sheet slides down before removal", picker.getUnclippedBoundsInRoot().top > open)
+                compose.mainClock.advanceTimeBy(1_000)
+                picker.assertDoesNotExist()
+            } finally {
+                compose.mainClock.autoAdvance = true
             }
-            compose.onNodeWithTag("engine-tabs").assertExists()
-            compose.onNodeWithText(context.getString(R.string.settings_engine_cloud)).performClick()
-            compose.waitForIdle()
-            assertEquals(SpeakInputSource.Cloud, currentTestSession.source)
-            screenshot("draft-toolbar-engine")
+            compose.runOnIdle {
+                assertEquals(SpeakInputSource.Cloud, currentTestSession.source)
+                assertEquals("保留草稿", currentTestSession.displayedDraft.text)
+            }
+            compose.onNodeWithTag("engine").assertContentDescriptionEquals(context.getString(
+                R.string.draft_tool_engine_current, context.getString(R.string.speak_source_cloud),
+            ))
+            compose.onNodeWithTag("engine").assert(!hasText(context.getString(R.string.speak_source_cloud)))
+            compose.onNodeWithTag("engine").performTouchInput { longClick() }
+            compose.onNodeWithTag("engine-picker").assertDoesNotExist()
+            compose.onNodeWithText(context.getString(R.string.draft_tool_engine_switched_local)).assertIsDisplayed()
+            compose.runOnIdle {
+                assertEquals(SpeakInputSource.Local, currentTestSession.source)
+                assertEquals("保留草稿", currentTestSession.displayedDraft.text)
+            }
+        } finally {
+            DraftTools.replace(context, DraftToolSurface.Page, original)
+        }
+    }
+
+    @Test fun engineShortcutOffersSetupWithoutSwitchingToUnconfiguredCloud() {
+        val original = DraftTools.entriesFor(DraftToolSurface.Page).value
+        var settingsOpened = 0
+        try {
+            DraftTools.reset(context, DraftToolSurface.Page)
+            setTestContent {
+                VoiceLinkTheme {
+                    Scaffold {
+                        Box(Modifier.width(320.dp)) {
+                            TestSpeakPage(ready(), TextFieldValue("保留草稿"), {}, {}, SpeakInputSource.Local, {},
+                                SpeakSendMode.Manual, {}, onConfigureCloud = { settingsOpened++ })
+                        }
+                    }
+                }
+            }
+            val picker = compose.onNodeWithTag("engine-picker")
+            compose.mainClock.autoAdvance = false
+            try {
+                compose.onNodeWithTag("engine").performTouchInput { longClick() }
+                compose.mainClock.advanceTimeBy(96)
+                val entering = picker.getUnclippedBoundsInRoot().top
+                compose.mainClock.advanceTimeBy(1_000)
+                val open = picker.getUnclippedBoundsInRoot().top
+                assertTrue("The sheet slides up into place", entering > open)
+                compose.onNodeWithTag("engine-local").assertIsSelected()
+                compose.onNodeWithText(context.getString(R.string.draft_tool_engine_configure)).assertIsDisplayed()
+
+                compose.onNodeWithTag("engine-cloud").performClick()
+                compose.mainClock.advanceTimeBy(64)
+                assertTrue("The sheet slides down before leaving composition", picker.getUnclippedBoundsInRoot().top > open)
+                compose.runOnIdle { assertEquals(0, settingsOpened) }
+                compose.mainClock.advanceTimeBy(1_000)
+                picker.assertDoesNotExist()
+            } finally {
+                compose.mainClock.autoAdvance = true
+            }
+            compose.runOnIdle {
+                assertEquals(1, settingsOpened)
+                assertEquals(SpeakInputSource.Local, currentTestSession.source)
+                assertEquals("保留草稿", currentTestSession.displayedDraft.text)
+            }
         } finally {
             DraftTools.replace(context, DraftToolSurface.Page, original)
         }
@@ -910,26 +1363,484 @@ class MobileShellInstrumentedTest {
         }
     }
 
+    @Test fun draftHeaderVisibilityIsIndependentAndKeepsTheSendBlockVisible() {
+        val home = DraftToolSurface.Page
+        val quick = DraftToolSurface.Quick
+        val originalHome = DraftTools.headerFor(home).value
+        val originalQuick = DraftTools.headerFor(quick).value
+        var settingsOpen by mutableStateOf(true)
+        var quickWindow by mutableStateOf(false)
+        var receiver by mutableStateOf(ready())
+        try {
+            DraftTools.setHeader(context, home, DraftHeaderSettings())
+            DraftTools.setHeader(context, quick, DraftHeaderSettings())
+            compose.setContent {
+                VoiceLinkTheme {
+                    if (settingsOpen) DraftSettingsPage(Modifier.fillMaxSize())
+                    else Scaffold {
+                        TestSpeakPage(receiver, TextFieldValue("仍然保留的草稿"), {}, {}, SpeakInputSource.Keyboard,
+                            {}, SpeakSendMode.Manual, {}, quick = quickWindow)
+                    }
+                }
+            }
+            val headerTags = listOf(
+                "draft-preview-app-icon", "draft-preview-app-name", "draft-preview-undo",
+                "draft-preview-redo", "draft-preview-policy",
+            )
+            compose.onNodeWithTag("settings-draft-tab-toolbar").performClick()
+            for (tag in headerTags) compose.onNodeWithTag(tag).assertIsDisplayed()
+            for (tag in listOf(
+                "draft-header-tile-icon", "draft-header-tile-name",
+                "draft-header-tile-undo", "draft-header-tile-redo",
+            )) {
+                compose.onNodeWithTag(tag).performScrollTo().performClick()
+            }
+            for (tag in headerTags) compose.onNodeWithTag(tag).assertDoesNotExist()
+            compose.onNodeWithText(context.getString(R.string.settings_surface_quick)).performClick()
+            for (tag in headerTags) compose.onNodeWithTag(tag).assertIsDisplayed()
+            assertTrue(DraftTools.headerFor(home).value.visibleEntries.isEmpty())
+            assertTrue(DraftTools.headerFor(quick).value.visibleEntries.isNotEmpty())
+
+            compose.runOnIdle { settingsOpen = false }
+            compose.onNodeWithTag("foreground-application").assertDoesNotExist()
+            compose.onNodeWithTag("undo-draft").assertDoesNotExist()
+            compose.onNodeWithTag("redo-draft").assertDoesNotExist()
+            compose.onNodeWithTag("draft-send-blocked").assertDoesNotExist()
+            compose.runOnIdle { receiver = ready().copy(paused = true, pauseReason = "outcome_review_required") }
+            compose.onNodeWithTag("draft-send-blocked").assertTextEquals(context.getString(R.string.connection_status_review))
+
+            compose.runOnIdle { quickWindow = true }
+            compose.onNodeWithTag("foreground-application").assertExists()
+            compose.onNodeWithTag("undo-draft").assertExists()
+            compose.onNodeWithTag("redo-draft").assertExists()
+        } finally {
+            DraftTools.setHeader(context, home, originalHome)
+            DraftTools.setHeader(context, quick, originalQuick)
+        }
+    }
+
     @Test fun draftToolbarSettingsDragReordersAndPersists() {
         val original = DraftTools.entriesFor(DraftToolSurface.Page).value
         try {
             DraftTools.reset(context, DraftToolSurface.Page)
-            setTestContent { VoiceLinkTheme { DraftToolbarPage(Modifier.fillMaxSize()) } }
+            compose.setContent { VoiceLinkTheme { DraftSettingsPage(Modifier.fillMaxSize()) } }
             val before = DraftTools.entriesFor(DraftToolSurface.Page).value.map { it.tool.id }
-            val grip = compose.onNodeWithTag("draft-tool-grip-assist")
-            val rowHeight = grip.fetchSemanticsNode().boundsInRoot.height
+            compose.onNodeWithTag("draft-settings-grid").performScrollToNode(hasTestTag("settings-draft-toolbar-reset"))
+            compose.onNodeWithTag("draft-text-preview").assertIsDisplayed()
+            val grip = compose.onNodeWithTag("draft-tool-tile-assist")
+            val neighbor = compose.onNodeWithTag("draft-tool-tile-image")
+            fun previewAssistPrecedesImage(): Boolean {
+                val assist = compose.onNodeWithTag("draft-preview-tool-assist").assertIsDisplayed()
+                    .fetchSemanticsNode().boundsInRoot
+                val image = compose.onNodeWithTag("draft-preview-tool-image").assertIsDisplayed()
+                    .fetchSemanticsNode().boundsInRoot
+                return assist.top < image.top || assist.top == image.top && assist.left < image.left
+            }
+            assertTrue(previewAssistPrecedesImage())
+            val start = grip.fetchSemanticsNode().boundsInRoot.center
+            val end = neighbor.fetchSemanticsNode().boundsInRoot.center
             grip.performTouchInput {
-                swipe(start = center, end = center + androidx.compose.ui.geometry.Offset(0f, rowHeight * 2f),
-                    durationMillis = 400)
+                down(center)
+                advanceEventTime(700)
+                moveTo(center + (end - start), delayMillis = 100)
+            }
+            compose.waitForIdle()
+            assertFalse("the preview must show the order during drag", previewAssistPrecedesImage())
+            assertEquals(before, DraftTools.entriesFor(DraftToolSurface.Page).value.map { it.tool.id })
+            grip.performTouchInput {
+                cancel()
+            }
+            compose.waitForIdle()
+            assertTrue(previewAssistPrecedesImage())
+            assertEquals(before, DraftTools.entriesFor(DraftToolSurface.Page).value.map { it.tool.id })
+            grip.performTouchInput {
+                down(center)
+                advanceEventTime(700)
+                moveTo(center + (end - start), delayMillis = 100)
+                up()
             }
             compose.waitForIdle()
             val after = DraftTools.entriesFor(DraftToolSurface.Page).value.map { it.tool.id }
             assertTrue("dragging must persist a new order", after != before)
             assertTrue("the dragged tool leaves its first slot", after.indexOf(DraftTool.Assist.id) > 0)
+            assertFalse(previewAssistPrecedesImage())
+            DraftTools.init(context)
+            assertEquals(after, DraftTools.entriesFor(DraftToolSurface.Page).value.map { it.tool.id })
+            grip.assertIsOn().performTouchInput { click() }
+            grip.assertIsOff()
+            compose.onNodeWithTag("draft-preview-tool-assist").assertDoesNotExist()
+            val hiddenStart = grip.fetchSemanticsNode().boundsInRoot.center
+            val hiddenEnd = neighbor.fetchSemanticsNode().boundsInRoot.center
+            grip.performTouchInput {
+                down(center)
+                advanceEventTime(700)
+                moveTo(center + (hiddenEnd - hiddenStart), delayMillis = 100)
+                up()
+            }
+            grip.assertIsOff()
+            assertEquals(before, DraftTools.entriesFor(DraftToolSurface.Page).value.map { it.tool.id })
+            grip.performTouchInput { click() }
+            grip.assertIsOn()
+            assertTrue(previewAssistPrecedesImage())
             screenshot("draft-toolbar-reordered")
         } finally {
             DraftTools.replace(context, DraftToolSurface.Page, original)
         }
+    }
+
+    @Test fun draftTextAppearanceIsIndependentPerSurfaceAndPersists() {
+        val originalPage = DraftTextAppearance.settingsFor(DraftToolSurface.Page).value
+        val originalQuick = DraftTextAppearance.settingsFor(DraftToolSurface.Quick).value
+        try {
+            DraftTextAppearance.reset(context, DraftToolSurface.Page)
+            DraftTextAppearance.reset(context, DraftToolSurface.Quick)
+            compose.setContent { VoiceLinkTheme { DraftSettingsPage(Modifier.fillMaxSize()) } }
+            compose.onNodeWithTag("draft-text-preview").assertExists()
+
+            val homeTab = compose.onNodeWithText(context.getString(R.string.settings_surface_page))
+            val quickWindowTab = compose.onNodeWithText(context.getString(R.string.settings_surface_quick))
+            homeTab.assertIsSelected()
+            quickWindowTab.assertIsNotSelected()
+
+            val list = compose.onNodeWithTag("draft-settings-grid")
+            fun setSlider(tag: String, value: Float) {
+                val row = hasTestTag(tag)
+                list.performScrollToNode(row)
+                compose.onNode(
+                    (row or hasAnyAncestor(row)) and SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress),
+                    useUnmergedTree = true,
+                )
+                    .performSemanticsAction(SemanticsActions.SetProgress) { it(value) }
+                compose.waitForIdle()
+            }
+            fun preview() = compose.onNodeWithTag("draft-text-preview").assertIsDisplayed()
+            fun previewLayout(): TextLayoutResult {
+                val results = mutableListOf<TextLayoutResult>()
+                preview().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+                return results.single()
+            }
+            fun previewHeight() = previewLayout().size.height
+            fun selectDraftOption(tag: String, option: Int) {
+                list.performScrollToNode(hasTestTag(tag))
+                compose.onNodeWithTag(tag).performClick()
+                compose.onNode(hasText(context.getString(option)) and hasClickAction()).performClick()
+                compose.waitForIdle()
+            }
+            fun selectAlignment(option: Int) = selectDraftOption("settings-draft-text-alignment", option)
+            fun selectAlgorithm(option: Int) = selectDraftOption("settings-draft-line-break", option)
+
+            setSlider("settings-draft-text-slider", 0.5f)
+            assertEquals(0.5f, DraftTextAppearance.settingsFor(DraftToolSurface.Page).value.scale, 0.0001f)
+            assertEquals(1.0f, DraftTextAppearance.settingsFor(DraftToolSurface.Quick).value.scale, 0.0001f)
+            val smallest = previewHeight()
+            setSlider("settings-draft-text-slider", 1.5f)
+            assertEquals(1.5f, DraftTextAppearance.settingsFor(DraftToolSurface.Page).value.scale, 0.0001f)
+            val largest = previewHeight()
+            assertTrue("the sample must grow with the selected size", largest > smallest + 8f)
+            setSlider("settings-draft-line-spacing-slider", 2f)
+            assertEquals(2f, DraftTextAppearance.settingsFor(DraftToolSurface.Page).value.lineSpacing, 0.0001f)
+            assertEquals(1.6f, DraftTextAppearance.settingsFor(DraftToolSurface.Quick).value.lineSpacing, 0.0001f)
+            assertTrue("the preview must reflect the selected line spacing", previewHeight() > largest)
+
+            val paragraphTag = "settings-draft-paragraph-spacing-slider"
+            val compact = previewLayout()
+            val paragraphBreak = compact.layoutInput.text.text.indexOf('\n')
+            assertTrue("The formatted sample must contain a paragraph break", paragraphBreak >= 0)
+            val secondParagraphStart = paragraphBreak + 1
+            fun secondParagraphBaseline(layout: TextLayoutResult): Float {
+                return layout.getLineBaseline(layout.getLineForOffset(secondParagraphStart))
+            }
+            setSlider(paragraphTag, 24f)
+            val spaced = previewLayout()
+            val expectedGap = with(compose.density) { 24.sp.toPx() }
+            assertEquals(expectedGap, secondParagraphBaseline(spaced) - secondParagraphBaseline(compact), 2f)
+            assertEquals(compact.getLineBaseline(1), spaced.getLineBaseline(1), 1f)
+            assertEquals(0, DraftTextAppearance.settingsFor(DraftToolSurface.Quick).value.paragraphSpacing)
+
+            val left = previewLayout()
+            val lastLine = left.lineCount - 1
+            assertTrue("the sample must wrap to demonstrate justification", lastLine > 0)
+            assertEquals(TextAlign.Left, left.layoutInput.style.textAlign)
+            selectAlignment(R.string.settings_draft_align_center)
+            val centered = previewLayout()
+            assertEquals(TextAlign.Center, centered.layoutInput.style.textAlign)
+            assertTrue(centered.getLineLeft(lastLine) > left.getLineLeft(lastLine))
+            selectAlignment(R.string.settings_draft_align_right)
+            val right = previewLayout()
+            assertEquals(TextAlign.Right, right.layoutInput.style.textAlign)
+            assertTrue(right.getLineLeft(lastLine) > centered.getLineLeft(lastLine))
+            selectAlignment(R.string.settings_draft_align_justify)
+            assertEquals(TextAlign.Justify, previewLayout().layoutInput.style.textAlign)
+            selectAlgorithm(R.string.settings_draft_line_break_high_quality)
+            assertEquals(
+                androidx.compose.ui.text.style.LineBreak.Strategy.HighQuality,
+                previewLayout().layoutInput.style.lineBreak.strategy,
+            )
+            assertEquals(DraftTextAlignment.Left, DraftTextAppearance.settingsFor(DraftToolSurface.Quick).value.alignment)
+            screenshot("draft-text-settings-page")
+
+            quickWindowTab.performClick().assertIsSelected()
+            homeTab.assertIsNotSelected()
+            assertEquals(1.0f, DraftTextAppearance.settingsFor(DraftToolSurface.Quick).value.scale, 0.0001f)
+            setSlider("settings-draft-text-slider", 1.2f)
+            assertEquals(1.2f, DraftTextAppearance.settingsFor(DraftToolSurface.Quick).value.scale, 0.0001f)
+            assertEquals(1.5f, DraftTextAppearance.settingsFor(DraftToolSurface.Page).value.scale, 0.0001f)
+            setSlider("settings-draft-line-spacing-slider", 1.4f)
+            setSlider(paragraphTag, 10f)
+            selectAlignment(R.string.settings_draft_align_center)
+            val spacingTag = "settings-draft-mixed-script-spacing"
+            val previewOn = previewLayout().layoutInput.text
+            assertTrue("Android 版" in previewOn.text)
+            list.performScrollToNode(hasTestTag(spacingTag))
+            compose.onNodeWithTag(spacingTag).performClick()
+            val previewOff = previewLayout().layoutInput.text
+            assertTrue("Android版" in previewOff.text)
+            selectAlgorithm(R.string.settings_draft_line_break_knuth_plass)
+            compose.runOnIdle { DraftTextAppearance.init(context) }
+            assertEquals(
+                DraftTextSettings(1.2f, 1.4f, DraftTextAlignment.Center, paragraphSpacing = 10,
+                    mixedScriptSpacing = false, lineBreakAlgorithm = DraftLineBreakAlgorithm.KnuthPlass),
+                DraftTextAppearance.settingsFor(DraftToolSurface.Quick).value)
+            assertTrue(DraftTextAppearance.settingsFor(DraftToolSurface.Page).value.mixedScriptSpacing)
+            list.performScrollToIndex(0)
+            screenshot("draft-text-settings-quick")
+
+            list.performScrollToNode(hasTestTag("settings-draft-text-reset"))
+            compose.onNodeWithTag("settings-draft-text-reset").performClick()
+            compose.waitForIdle()
+            assertEquals(DraftTextSettings(), DraftTextAppearance.settingsFor(DraftToolSurface.Quick).value)
+            assertTrue("Android 版" in previewLayout().layoutInput.text.text)
+            assertEquals(DraftTextSettings(1.5f, 2f, DraftTextAlignment.Justify, paragraphSpacing = 24,
+                lineBreakAlgorithm = DraftLineBreakAlgorithm.HighQuality),
+                DraftTextAppearance.settingsFor(DraftToolSurface.Page).value)
+            homeTab.performClick().assertIsSelected()
+            quickWindowTab.assertIsNotSelected()
+            assertEquals(TextAlign.Justify, previewLayout().layoutInput.style.textAlign)
+        } finally {
+            DraftTextAppearance.save(context, DraftToolSurface.Page, originalPage)
+            DraftTextAppearance.save(context, DraftToolSurface.Quick, originalQuick)
+        }
+    }
+
+    @Test fun draftTextScaleExtremesKeepTheDraftAndSendReachable() {
+        val original = DraftTextAppearance.settingsFor(DraftToolSurface.Page).value
+        val draftText = "使用SayIn（测试）。负责人说：「延迟是24.5毫秒。」\n继续编辑"
+        try {
+            DraftTextAppearance.setScale(context, DraftToolSurface.Page, DraftTextAppearance.MIN)
+            setTestContent {
+                VoiceLinkTheme {
+                    TestSpeakPage(ready(), TextFieldValue(draftText), {}, {}, SpeakInputSource.Keyboard, {},
+                        SpeakSendMode.Manual, {})
+                }
+            }
+            compose.onNodeWithTag("draft").assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString(draftText)),
+            )
+            compose.onNodeWithTag("send-draft").assertIsDisplayed()
+            compose.runOnIdle {
+                DraftTextAppearance.save(context, DraftToolSurface.Page,
+                    DraftTextSettings(
+                        DraftTextAppearance.MAX,
+                        DraftTextAppearance.LINE_SPACING_MAX,
+                        DraftTextAlignment.Justify,
+                        paragraphSpacing = DraftTextAppearance.PARAGRAPH_SPACING_MAX,
+                        lineBreakAlgorithm = DraftLineBreakAlgorithm.KnuthPlass,
+                    ),
+                )
+            }
+            compose.waitForIdle()
+            compose.onNodeWithTag("draft").assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString(draftText)),
+            )
+            val start = draftText.indexOf("24.5")
+            compose.onNodeWithTag("draft").performTextInputSelection(TextRange(start, start + 4))
+            compose.runOnIdle { assertEquals(TextRange(start, start + 4), currentTestSession.displayedDraft.selection) }
+            compose.onNodeWithTag("draft").performTextInput("25.1")
+            compose.runOnIdle {
+                assertEquals(draftText.replace("24.5", "25.1"), currentTestSession.displayedDraft.text)
+            }
+            compose.onNodeWithTag("send-draft").assertIsDisplayed()
+            screenshot("draft-text-scale-max")
+        } finally {
+            DraftTextAppearance.save(context, DraftToolSurface.Page, original)
+        }
+    }
+
+    @Test fun draftPreviewJustifiesChineseSoftWrapAndKeepsParagraphEndRagged() {
+        val previous = DraftTextAppearance.settingsFor(DraftToolSurface.Page).value
+        try {
+            val settings = DraftTextSettings(0.8f, 1.5f, DraftTextAlignment.Justify)
+            DraftTextAppearance.save(context, DraftToolSurface.Page, settings)
+            compose.setContent {
+                val base = LocalContext.current
+                val configuration = Configuration(LocalConfiguration.current).apply {
+                    setLocales(LocaleList.forLanguageTags("zh-Hans"))
+                }
+                val localized = remember(base, configuration) { base.createConfigurationContext(configuration) }
+                CompositionLocalProvider(LocalResources provides localized.resources) {
+                    VoiceLinkTheme { DraftSettingsPage(Modifier.fillMaxSize()) }
+                }
+            }
+            val results = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithTag("draft-text-preview")
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+            val layout = results.single()
+            val text = layout.layoutInput.text.text
+            val firstParagraphLastLine = layout.getLineForOffset(text.indexOf('\n') - 1)
+            val beforeLastLine = firstParagraphLastLine - 1
+            assertTrue("Test sample must wrap at least twice", beforeLastLine > 0)
+            val width = layout.size.width.toFloat()
+            val gap = width - layout.getLineRight(beforeLastLine)
+            val contents = text.substring(layout.getLineStart(beforeLastLine), layout.getLineEnd(beforeLastLine, true))
+            assertTrue("Soft wrap leaves ${gap}px of ${width}px blank after '$contents'", gap <= 2f)
+            assertTrue("Paragraph end must retain its short line", width - layout.getLineRight(firstParagraphLastLine) > 20f)
+            screenshot("draft-text-justify-mixed")
+        } finally {
+            DraftTextAppearance.save(context, DraftToolSurface.Page, previous)
+        }
+    }
+
+    @Test fun draftJustificationMeasuresCompressedPunctuationBeforeWrapping() {
+        lateinit var measurer: TextMeasurer
+        lateinit var plain: TextStyle
+        lateinit var aligned: TextStyle
+        compose.setContent {
+            VoiceLinkTheme {
+                val textMeasurer = rememberTextMeasurer()
+                val leftStyle = draftTextStyle(false, DraftTextSettings())
+                val justifyStyle = draftTextStyle(false, DraftTextSettings(alignment = DraftTextAlignment.Justify))
+                SideEffect {
+                    measurer = textMeasurer
+                    plain = leftStyle
+                    aligned = justifyStyle
+                }
+            }
+        }
+        compose.runOnIdle {
+            val justifySettings = DraftTextSettings(alignment = DraftTextAlignment.Justify)
+            val fixedSpaceStyle = measurer.measureFixedScriptSpaceStyle(aligned)
+            val formatting = DraftTextFormatting(justifySettings, fixedSpaceStyle = fixedSpaceStyle)
+            val naturalFormatting = DraftTextFormatting(DraftTextSettings())
+            val spacedHead = "今天下午我们在 B 区开会"
+            val variants = listOf(spacedHead, spacedHead.replace(" ", "")).map { head ->
+                buildAnnotatedString {
+                    append(head)
+                    append("明天再确认")
+                    val letter = head.indexOf('B')
+                    addStyle(SpanStyle(color = Color.Red), letter, letter + 1)
+                }
+            }
+            val baseline = gapsAroundRedLetter(measurer.measure(variants.first(), plain))
+            val headWidth = measurer.measure(spacedHead, plain).getLineRight(0)
+            val wordWidth = ceil(headWidth + measurer.measure("会", plain).size.width * 0.6).toInt()
+            val wordConstraints = Constraints.fixedWidth(wordWidth)
+            val fontSize = with(compose.density) { aligned.fontSize.toPx() }
+            for (algorithm in DraftLineBreakAlgorithm.entries) {
+                val style = if (algorithm == DraftLineBreakAlgorithm.HighQuality) {
+                    aligned.copy(lineBreak = aligned.lineBreak.copy(
+                        strategy = androidx.compose.ui.text.style.LineBreak.Strategy.HighQuality,
+                    ))
+                } else aligned
+                val mixedFormatting = DraftTextFormatting(
+                    justifySettings.copy(lineBreakAlgorithm = algorithm),
+                    DraftLineJustification(measurer, style, wordWidth, fontSize),
+                    fixedSpaceStyle,
+                    if (algorithm == DraftLineBreakAlgorithm.KnuthPlass) {
+                        DraftKnuthPlassLayout(measurer, style, wordWidth, fontSize)
+                    } else null,
+                )
+                for (variant in variants) {
+                    val natural = measurer.measure(naturalFormatting.filter(variant).text, plain)
+                    assertEquals("Natural spacing for ${variant.text}", baseline, gapsAroundRedLetter(natural))
+                    val result = mixedFormatting.filter(variant)
+                    val wrapped = measurer.measure(result.text, style, constraints = wordConstraints)
+                    assertTrue("The mixed paragraph must wrap", wrapped.lineCount > 1)
+                    if (algorithm == DraftLineBreakAlgorithm.KnuthPlass) {
+                        assertTrue("Knuth–Plass must supply the breakpoints", '\n' in result.text.text)
+                    }
+                    for (offset in 0..variant.length) {
+                        val mapped = result.offsetMapping.originalToTransformed(offset)
+                        assertEquals(offset, result.offsetMapping.transformedToOriginal(mapped))
+                        if (offset < variant.length) {
+                            val expected = if (variant[offset] == ' ') FIXED_SCRIPT_SPACE else variant[offset]
+                            assertEquals(expected, result.text[mapped])
+                        }
+                    }
+                    val gaps = gapsAroundRedLetter(wrapped)
+                    val spacingDetails = "$algorithm ${variant.text}: ordinary=$baseline final=$gaps"
+                    assertEquals("Space before B in $spacingDetails",
+                        baseline.first.toFloat(), gaps.first.toFloat(), 2f)
+                    assertEquals("Space after B in $spacingDetails",
+                        baseline.second.toFloat(), gaps.second.toFloat(), 2f)
+                    val rightGap = wordWidth - wrapped.getLineRight(0)
+                    assertTrue("Justified line leaves ${rightGap}px for $spacingDetails", rightGap <= 3f)
+                }
+            }
+
+            val mixed = AnnotatedString("使用SayIn测试，延迟24.5毫秒")
+            val spaced = naturalFormatting.filter(mixed)
+            val original = measurer.measure(mixed, plain)
+            val formattedMixed = measurer.measure(spaced.text, plain)
+            for (index in 0 until mixed.length - 1) {
+                val left = spaced.offsetMapping.originalToTransformed(index)
+                val right = spaced.offsetMapping.originalToTransformed(index + 1)
+                val originalDistance = original.getBoundingBox(index + 1).left - original.getBoundingBox(index).left
+                val formattedDistance = formattedMixed.getBoundingBox(right).left - formattedMixed.getBoundingBox(left).left
+                val pair = mixed.text.substring(index, index + 2)
+                if (pair in listOf("用S", "n测", "迟2", "5毫")) {
+                    assertTrue("Expected a space at $pair", formattedDistance > originalDistance + 2f)
+                } else {
+                    assertEquals("Unexpected spacing at $pair", originalDistance, formattedDistance, 0.2f)
+                }
+            }
+            val sample = AnnotatedString("检查 SayIn（测试）。")
+            val compact = formatting.filter(sample).text
+            val natural = measurer.measure(sample, plain).getLineRight(0)
+            val compressed = measurer.measure(compact, aligned).getLineRight(0)
+            assertTrue("Punctuation advance must shrink: $natural → $compressed", compressed + 1f < natural)
+            val width = Constraints.fixedWidth(ceil(compressed.toDouble()).toInt())
+            assertTrue(measurer.measure(sample, plain, constraints = width).lineCount > 1)
+            assertEquals(1, measurer.measure(compact, aligned, constraints = width).lineCount)
+
+            val text = "明天在 B 区开会（先检查 SayIn），负责人说：「延迟 24.5 ms。」"
+            val formatted = formatting.filter(AnnotatedString(text)).text
+            val decimal = text.indexOf("24.5")
+            val em = measurer.measure("会", plain).size.width
+            for (columns in 6..12) {
+                val layout = measurer.measure(formatted, aligned, constraints = Constraints.fixedWidth(em * columns))
+                for (line in 0 until layout.lineCount - 1) {
+                    val end = layout.getLineEnd(line, visibleEnd = true)
+                    val next = layout.getLineStart(line + 1)
+                    assertTrue("Opening punctuation at line end: ${text.take(end)}",
+                        text[end - 1] !in "（《【「『")
+                    assertTrue("Closing punctuation at line start: ${text.drop(next)}",
+                        text[next] !in "，。！？、；：）》】」』")
+                    assertTrue("Decimal split at $next", next !in decimal + 1..decimal + 3)
+                }
+            }
+        }
+    }
+
+    private fun gapsAroundRedLetter(layout: TextLayoutResult): Pair<Int, Int> {
+        val width = layout.size.width
+        val height = ceil(layout.getLineBottom(0)).toInt()
+        val image = ImageBitmap(width, height)
+        layout.multiParagraph.paint(Canvas(image), color = Color.Black)
+        val bitmap = image.asAndroidBitmap()
+        val pixels = IntArray(width * height)
+        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+        val occupied = BooleanArray(width)
+        val red = BooleanArray(width)
+        for ((offset, color) in pixels.withIndex()) {
+            if (android.graphics.Color.alpha(color) < 128) continue
+            val x = offset % width
+            occupied[x] = true
+            if (android.graphics.Color.red(color) > 128 && android.graphics.Color.green(color) < 64) red[x] = true
+        }
+        val left = red.indexOfFirst { it }
+        val right = red.indexOfLast { it }
+        return (left - (0 until left).last { occupied[it] } - 1) to
+            ((right + 1 until width).first { occupied[it] } - right - 1)
     }
 
     private fun openRecognitionSettings() {
@@ -966,7 +1877,7 @@ class MobileShellInstrumentedTest {
         currentTestSession = session
         val externalDraft by rememberUpdatedState(draft)
         LaunchedEffect(draft) { session.changeDraft(externalDraft) }
-        SideEffect { session.onSendReady = { onSend() } }
+        SideEffect { session.onSendReady = { _, _ -> onSend() } }
         DisposableEffect(session) { onDispose { session.close() } }
         val phrases = rememberTestPhraseLibrary()
         VoiceLinkContent(state, session, phrases, onSend, onHistoryAction, connectionActions, onReconnect,
@@ -977,13 +1888,13 @@ class MobileShellInstrumentedTest {
     private fun TestSpeakPage(state: ClientState, draft: TextFieldValue, onDraftChange: (TextFieldValue) -> Unit,
         onSend: () -> Unit, source: SpeakInputSource, onSourceChange: (SpeakInputSource) -> Unit,
         sendMode: SpeakSendMode, onConnect: () -> Unit,
-        cloudConfig: seeyuer.sayin.asr.CloudConfiguration? = null, onConfigureCloud: () -> Unit = {}) {
+        cloudConfig: seeyuer.sayin.asr.CloudConfiguration? = null, onConfigureCloud: () -> Unit = {}, quick: Boolean = false) {
         val context = LocalContext.current
         val session = remember { SpeakSession(context, draft, onDraftChange).also { it.selectSource(source); it.changeSendMode(sendMode) } }
         currentTestSession = session
-        SideEffect { session.updateReceiver(state); session.onSendReady = { onSend() } }
+        SideEffect { session.updateReceiver(state); session.onSendReady = { _, _ -> onSend() } }
         DisposableEffect(session) { onDispose { session.close() } }
-        SpeakPage(state, session, rememberTestPhraseLibrary(), onSend, onConnect, cloudConfig, onConfigureCloud)
+        SpeakPage(state, session, rememberTestPhraseLibrary(), onSend, onConnect, cloudConfig, onConfigureCloud, quick = quick)
     }
 
     private fun setTestContent(modelRoot: File? = null, content: @Composable () -> Unit) {

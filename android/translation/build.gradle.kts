@@ -1,3 +1,4 @@
+import javax.inject.Inject
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins { alias(libs.plugins.android.library) }
@@ -55,17 +56,23 @@ val verifyTranslationSource = tasks.register<Exec>("verifyTranslationSource") {
     commandLine("python", root.resolve("scripts/prepare_translation.py"), "--verify-source")
 }
 tasks.named("preBuild") { dependsOn(verifyTranslationSource) }
-abstract class CopyTranslationCatalog : DefaultTask() {
+abstract class CopyTranslationCatalog @Inject constructor(
+    private val fileSystemOperations: FileSystemOperations,
+) : DefaultTask() {
     @get:InputFile abstract val manifest: RegularFileProperty
     @get:InputDirectory abstract val notices: DirectoryProperty
     @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
     @TaskAction fun copyManifest() {
-        val target = outputDirectory.get().asFile.resolve("translation-artifacts.json")
-        target.parentFile.mkdirs()
-        manifest.get().asFile.copyTo(target, overwrite = true)
-        val licenseDirectory = target.parentFile.resolve("licenses/translation").apply { mkdirs() }
-        listOf("THIRD-PARTY-NOTICES.txt", "llama.cpp-MIT.txt", "Hy-MT2-Apache-2.0.txt", "PLaMo-Community-License.txt", "Android-NDK-29-toolchain-NOTICE.txt").forEach {
-            notices.get().asFile.resolve(it).copyTo(licenseDirectory.resolve(it), overwrite = true)
+        fileSystemOperations.sync {
+            into(outputDirectory)
+            from(manifest)
+            from(notices) {
+                into("licenses/translation")
+                include(
+                    "THIRD-PARTY-NOTICES.txt", "llama.cpp-MIT.txt", "Hy-MT3-Apache-2.0.txt",
+                    "Index-Translate-Apache-2.0.txt", "Android-NDK-29-toolchain-NOTICE.txt",
+                )
+            }
         }
     }
 }

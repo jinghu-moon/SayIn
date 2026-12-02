@@ -20,8 +20,10 @@ internal object LocalItn {
         "一加手机", "一加", "三星", "九号公司", "九号", "五粮液", "二锅头", "三只松鼠", "七匹狼", "一汽", "万科", "百度",
         "三一重工", "十万火急", "五十度灰", "十字路口", "十字架", "十字绣",
     )
+    // Keep imprecise quantities intact before any rule can normalize a fragment of them.
+    private val approximate = "(?<![$NUMERAL])(?:[$CN$MAGNITUDE]*几[$CN$MAGNITUDE]+|[$CN$MAGNITUDE]+(?:多|来)(?=个|人|位|块|元|年|秒|[，。！？；、\\s]|$)|(?<!点)(?:一二|二三|三四|四五|五六|六七|七八|八九)(?=$UNITS|英镑|美元))(?![$NUMERAL])"
     private val protected = Regex(
-        brandTerms.joinToString("|") { Regex.escape(it) } + "|" + ProtectedText.URL_OR_CODE,
+        brandTerms.joinToString("|") { Regex.escape(it) } + "|" + ProtectedText.URL_OR_CODE + "|" + approximate,
     )
     private val year = Regex("(?<![$NUMERAL])(二[零〇一二三四五六七八九]{3}|一千九百$NUMBER|两千(?:零$NUMBER)?)年")
     private val date = Regex("(?<![$NUMERAL])($NUMBER)月($NUMBER)([日号])")

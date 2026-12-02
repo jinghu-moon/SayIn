@@ -21,6 +21,10 @@ internal enum class DraftTool(val id: String, @StringRes val labelRes: Int) {
     Engine("engine", R.string.draft_tool_engine),
     SavePhrase("save_phrase", R.string.draft_tool_save_phrase),
     Share("share", R.string.draft_tool_share),
+    SendSelection("send_selection", R.string.draft_tool_send_selection),
+    InsertNewline("insert_newline", R.string.draft_tool_insert_newline),
+    SelectParagraph("select_paragraph", R.string.draft_tool_select_paragraph),
+    Paste("paste", R.string.assist_paste),
     ;
 
     val icon: VoiceLinkIcon
@@ -35,6 +39,10 @@ internal enum class DraftTool(val id: String, @StringRes val labelRes: Int) {
             Engine -> VoiceLinkIcon.Cloud
             SavePhrase -> VoiceLinkIcon.Plus
             Share -> VoiceLinkIcon.Share
+            SendSelection -> VoiceLinkIcon.TextSend
+            InsertNewline -> VoiceLinkIcon.Pilcrow
+            SelectParagraph -> VoiceLinkIcon.CursorText
+            Paste -> VoiceLinkIcon.ClipboardPlain
         }
 }
 
@@ -50,10 +58,49 @@ internal fun DraftTool.testTag(): String = when (this) {
     DraftTool.Engine -> "engine"
     DraftTool.SavePhrase -> "save-phrase"
     DraftTool.Share -> "share-draft"
+    DraftTool.SendSelection -> "send-selection"
+    DraftTool.InsertNewline -> "insert-newline"
+    DraftTool.SelectParagraph -> "select-paragraph"
+    DraftTool.Paste -> "paste-draft"
 }
 
 /** Identity plus the user's visibility choice; the list position is the user's order. */
 internal data class DraftToolEntry(val tool: DraftTool, val visible: Boolean)
+
+internal enum class DraftHeaderItem(val id: String) {
+    AppIcon("icon"),
+    AppName("name"),
+    Undo("undo"),
+    Redo("redo"),
+}
+
+internal data class DraftHeaderEntry(val item: DraftHeaderItem, val visible: Boolean = true)
+
+internal fun defaultHeaderEntries() = DraftHeaderItem.entries.map { DraftHeaderEntry(it) }
+
+internal data class DraftHeaderSettings(
+    val entries: List<DraftHeaderEntry> = defaultHeaderEntries(),
+) {
+    val visibleEntries: List<DraftHeaderEntry> get() = entries.filter { it.visible }
+    fun isVisible(item: DraftHeaderItem): Boolean = entries.any { it.item == item && it.visible }
+}
+
+internal fun setHeaderItemVisible(
+    entries: List<DraftHeaderEntry>,
+    item: DraftHeaderItem,
+    visible: Boolean,
+): List<DraftHeaderEntry> = entries.map { if (it.item == item) it.copy(visible = visible) else it }
+
+internal fun moveHeaderEntry(
+    entries: List<DraftHeaderEntry>,
+    item: DraftHeaderItem,
+    target: DraftHeaderItem,
+): List<DraftHeaderEntry> {
+    val from = entries.indexOfFirst { it.item == item }
+    val to = entries.indexOfFirst { it.item == target }
+    if (from < 0 || to < 0 || from == to) return entries
+    return entries.toMutableList().apply { add(to, removeAt(from)) }
+}
 
 /**
  * Where a short tool row sits. Start/End follow the interface direction, so the row honors
@@ -127,7 +174,10 @@ internal fun normalizeDraftTools(
 internal fun encodeDraftTools(entries: List<DraftToolEntry>): String =
     entries.joinToString(",") { "${it.tool.id}=${if (it.visible) 1 else 0}" }
 
-/** Moves [from] into [to]'s slot; hidden entries keep their slot instead of being dropped. */
+internal fun setDraftToolVisible(entries: List<DraftToolEntry>, tool: DraftTool, visible: Boolean): List<DraftToolEntry> =
+    entries.map { if (it.tool == tool) it.copy(visible = visible) else it }
+
+/** Moves [from] into [to]'s slot in the full tool order, preserving visibility. */
 internal fun moveDraftTool(entries: List<DraftToolEntry>, from: DraftTool, to: DraftTool): List<DraftToolEntry> {
     val fromIndex = entries.indexOfFirst { it.tool == from }
     val toIndex = entries.indexOfFirst { it.tool == to }
@@ -145,13 +195,17 @@ internal object DraftTools {
         if (surface == DraftToolSurface.Page) "draft_tools" else "quick_draft_tools"
     private fun sideKey(surface: DraftToolSurface) =
         if (surface == DraftToolSurface.Page) "draft_tool_side" else "quick_draft_tool_side"
+    private fun headerKey(surface: DraftToolSurface) = "${surface.id}_draft_header_items"
     private val pageEntries = MutableStateFlow(defaultDraftTools())
     private val quickEntries = MutableStateFlow(defaultQuickDraftTools())
     private val pageSide = MutableStateFlow(DraftToolSide.Start)
     private val quickSide = MutableStateFlow(DraftToolSide.Start)
+    private val pageHeader = MutableStateFlow(DraftHeaderSettings())
+    private val quickHeader = MutableStateFlow(DraftHeaderSettings())
 
     fun entriesFor(surface: DraftToolSurface) = if (surface == DraftToolSurface.Page) pageEntries else quickEntries
     fun sideFor(surface: DraftToolSurface) = if (surface == DraftToolSurface.Page) pageSide else quickSide
+    fun headerFor(surface: DraftToolSurface) = if (surface == DraftToolSurface.Page) pageHeader else quickHeader
 
     fun init(context: Context) {
         val prefs = context.getSharedPreferences(PREFS, 0)
@@ -166,6 +220,37 @@ internal object DraftTools {
         pageSide.value = pageSideValue
         quickSide.value = prefs.getString(sideKey(DraftToolSurface.Quick), null)
             ?.let(::normalizeDraftToolSide) ?: pageSideValue
+        val values = prefs.all
+        for (surface in DraftToolSurface.entries) {
+            headerFor(surface).value = DraftHeaderSettings(
+                normalizeHeaderEntries(values[headerKey(surface)] as? String),
+            )
+        }
+    }
+
+    fun setHeader(context: Context, surface: DraftToolSurface, value: DraftHeaderSettings) {
+        val normalized = normalizeHeaderEntries(encodeHeaderEntries(value.entries))
+        context.getSharedPreferences(PREFS, 0).edit()
+            .putString(headerKey(surface), encodeHeaderEntries(normalized))
+            .apply()
+        headerFor(surface).value = DraftHeaderSettings(normalized)
+    }
+
+    private fun encodeHeaderEntries(entries: List<DraftHeaderEntry>): String =
+        entries.joinToString(",") { "${it.item.id}:${if (it.visible) 1 else 0}" }
+
+    private fun normalizeHeaderEntries(raw: String?): List<DraftHeaderEntry> {
+        val known = DraftHeaderItem.entries.associateBy { it.id }
+        val result = mutableListOf<DraftHeaderEntry>()
+        val seen = mutableSetOf<DraftHeaderItem>()
+        raw?.split(',')?.forEach { token ->
+            val parts = token.split(':', limit = 2)
+            val item = parts.getOrNull(0)?.let(known::get) ?: return@forEach
+            if (!seen.add(item)) return@forEach
+            result += DraftHeaderEntry(item, visible = parts.getOrNull(1) != "0")
+        }
+        defaultHeaderEntries().forEach { if (seen.add(it.item)) result += it }
+        return result
     }
 
     /** Persists the normalized order and visibility and updates every observing screen. */
@@ -186,11 +271,11 @@ internal object DraftTools {
         if (surface == DraftToolSurface.Page) pageSide.value = value else quickSide.value = value
     }
 
+    fun defaultEntriesFor(surface: DraftToolSurface): List<DraftToolEntry> =
+        if (surface == DraftToolSurface.Page) defaultDraftTools() else defaultQuickDraftTools()
+
     fun reset(context: Context, surface: DraftToolSurface) {
-        replace(
-            context, surface,
-            if (surface == DraftToolSurface.Page) defaultDraftTools() else defaultQuickDraftTools(),
-        )
+        replace(context, surface, defaultEntriesFor(surface))
         setSide(context, surface, DraftToolSide.Start)
     }
 }

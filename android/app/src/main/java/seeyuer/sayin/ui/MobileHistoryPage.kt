@@ -19,23 +19,27 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
@@ -49,6 +53,8 @@ import kotlinx.coroutines.withContext
 import seeyuer.sayin.R
 import seeyuer.sayin.data.OutboxKey
 import seeyuer.sayin.data.*
+import seeyuer.sayin.designsystem.SegmentSelector
+import seeyuer.sayin.designsystem.SegmentedPageContent
 import seeyuer.sayin.designsystem.YuePalette
 import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
 import top.yukonga.miuix.kmp.basic.*
@@ -64,7 +70,13 @@ import java.util.Date
 import java.util.Locale
 
 private enum class HistoryFilter(val label: Int) {
-    All(R.string.history_all), Submitted(R.string.history_submitted), Review(R.string.history_attention)
+    All(R.string.history_all), Submitted(R.string.history_submitted), Review(R.string.history_attention);
+
+    fun matches(item: OutboxItem): Boolean = when (this) {
+        All -> true
+        Submitted -> item.state == "injected"
+        Review -> item.state in setOf("saved", "uploading", "accepted", "held", "executing", "review", "uncertain", "failed")
+    }
 }
 
 private enum class HistoryDateFilter(val label: Int) {
@@ -88,6 +100,7 @@ internal fun MobileHistoryPage(
     loadImage: suspend (OutboxKey, Int) -> Bitmap? = { _, _ -> null },
     onHideHistory: (List<OutboxKey>) -> Unit = {},
     onCleanupHistory: (Long) -> Unit = {},
+    kind: String? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -116,35 +129,36 @@ internal fun MobileHistoryPage(
     val timeFormat = remember(locale) { DateFormat.getTimeInstance(DateFormat.SHORT, locale) }
     val zone = ZoneId.systemDefault()
     val now = System.currentTimeMillis()
-    val dateCutoff = dateFilter.cutoff(now, zone)
-    val appNames = remember(state.history, state.historyApplications) {
-        state.history.filter { !it.historyHidden }
+    val visibleHistory = remember(state.history, kind) {
+        state.history.filter { !it.historyHidden && (kind == null || it.kind == kind) }
+    }
+    val appNames = remember(visibleHistory, state.historyApplications) {
+        visibleHistory
             .mapNotNull { state.historyApplications[it.key]?.name?.takeIf(String::isNotBlank) }
             .distinct().sortedWith(String.CASE_INSENSITIVE_ORDER)
     }
     LaunchedEffect(appNames) {
         if (appFilter != null && appFilter !in appNames) appFilter = null
     }
-    fun filtered(status: HistoryFilter, app: String?, date: HistoryDateFilter, query: String): List<OutboxItem> {
+    fun filtered(app: String?, date: HistoryDateFilter, query: String): List<OutboxItem> {
         val cutoff = date.cutoff(now, zone)
-        return state.history.filter { item ->
-            !item.historyHidden && (status == HistoryFilter.All ||
-                status == HistoryFilter.Submitted && item.state == "injected" ||
-                status == HistoryFilter.Review && item.state in setOf("saved", "uploading", "accepted", "held", "executing", "review", "uncertain", "failed")) &&
-                (app == null || state.historyApplications[item.key]?.name == app) &&
+        return visibleHistory.filter { item ->
+            (app == null || state.historyApplications[item.key]?.name == app) &&
                 item.createdAt >= cutoff &&
                 (query.isBlank() || (state.historyText[item.key].orEmpty() + " " +
                     state.historyApplications[item.key]?.name.orEmpty() + " " + item.id)
                     .contains(query.trim(), ignoreCase = true))
         }
     }
-    val rows = remember(filter, appFilter, dateFilter, search.text, state.history, state.historyApplications, state.historyText) {
-        filtered(filter, appFilter, dateFilter, search.text)
+    val matching = remember(appFilter, dateFilter, search.text, visibleHistory, state.historyApplications, state.historyText) {
+        filtered(appFilter, dateFilter, search.text)
     }
+    val rows = remember(matching, filter) { matching.filter(filter::matches) }
+    val reviewCount = remember(matching) { matching.count(HistoryFilter.Review::matches) }
     val visibleKeys = remember(rows) { rows.map { it.key }.toSet() }
     LaunchedEffect(visibleKeys) { selected = selected.intersect(visibleKeys) }
+    val listStates = rememberSaveableStateHolder()
     val today = LocalDate.now(zone)
-    val groups = rows.groupBy { Instant.ofEpochMilli(it.createdAt).atZone(zone).toLocalDate() }
     val activeFilterCount = (if (dateFilter == HistoryDateFilter.All) 0 else 1) + if (appFilter != null) 1 else 0
     fun record(item: OutboxItem) = HistoryExportRecord(
         id = item.id, createdAt = item.createdAt, state = item.state, kind = item.kind,
@@ -173,8 +187,9 @@ internal fun MobileHistoryPage(
         draftApp = appFilter
         filterOpen = true
     }
-    Column(Modifier.fillMaxSize().background(MiuixTheme.colorScheme.surface)) {
-        SmallTopAppBar(
+    val colors = MiuixTheme.colorScheme
+    Column(Modifier.fillMaxSize().background(colors.background)) {
+        if (kind == null) SmallTopAppBar(
             title = "",
             modifier = Modifier.fillMaxWidth(),
             navigationIcon = {
@@ -195,16 +210,29 @@ internal fun MobileHistoryPage(
             navigationIconPadding = 20.dp,
             actionIconPadding = 12.dp,
             defaultWindowInsetsPadding = false,
-            color = MiuixTheme.colorScheme.surface,
+            color = colors.background,
         )
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            HistorySearchField(
-                value = search,
-                onValueChange = { search = it },
-                filterCount = activeFilterCount,
-                management = management,
-                onFilter = ::openFilterSheet,
-            )
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    HistorySearchField(
+                        value = search,
+                        onValueChange = { search = it },
+                        filterCount = activeFilterCount,
+                        management = management,
+                        onFilter = ::openFilterSheet,
+                    )
+                }
+                if (kind != null && !management) {
+                    HistoryTopMenu(
+                        enabled = rows.isNotEmpty(),
+                        cleanupEnabled = false,
+                        onManage = { management = true; selected = emptySet() },
+                        onExport = { exportOpen = true },
+                        onCleanup = null,
+                    )
+                }
+            }
             if (management) {
                 HistoryBatchBar(
                     selected = selected.size,
@@ -216,7 +244,7 @@ internal fun MobileHistoryPage(
                     onDone = { management = false; selected = emptySet() },
                 )
             } else {
-                HistoryStatusTabs(filter) { filter = it }
+                HistoryStatusTabs(filter, reviewCount) { filter = it }
             }
             if (!management && activeFilterCount > 0) {
                 HistoryActiveFilters(
@@ -228,56 +256,50 @@ internal fun MobileHistoryPage(
                 )
             }
         }
-        Spacer(Modifier.height(4.dp))
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("history-list"),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (rows.isEmpty()) item("empty") {
-                Column(Modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Icon(VoiceLinkIcon.History.vector, null, Modifier.size(40.dp))
-                    Text(stringResource(if (state.history.none { !it.historyHidden }) R.string.mobile_history_empty else R.string.history_no_results))
-                }
+        SegmentedPageContent(HistoryFilter.entries, filter, Modifier.weight(1f)) { visibleFilter ->
+            val pageRows = if (visibleFilter == filter) rows else remember(matching, visibleFilter) {
+                matching.filter(visibleFilter::matches)
             }
-            groups.forEach { (day, entries) ->
-                item("day-$day") {
-                    Row(Modifier.fillMaxWidth().padding(top = 8.dp, start = 2.dp, end = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text(when (day) {
-                            today -> stringResource(R.string.history_today)
-                            today.minusDays(1) -> stringResource(R.string.history_yesterday)
-                            else -> dateFormat.format(Date(entries.first().createdAt))
-                        }, Modifier.weight(1f), fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
-                        Text(stringResource(R.string.history_count, entries.size), fontSize = 11.5.sp,
-                            color = MiuixTheme.colorScheme.onSurfaceSecondary.copy(alpha = .8f))
+            val groups = remember(pageRows, zone) {
+                pageRows.groupBy { Instant.ofEpochMilli(it.createdAt).atZone(zone).toLocalDate() }
+            }
+            listStates.SaveableStateProvider(visibleFilter.name) {
+                LazyColumn(Modifier.fillMaxSize().testTag("history-list"),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (pageRows.isEmpty()) item("empty") {
+                        Column(Modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Icon(VoiceLinkIcon.History.vector, null, Modifier.size(40.dp))
+                            Text(stringResource(if (visibleHistory.isEmpty()) R.string.mobile_history_empty else R.string.history_no_results))
+                        }
                     }
-                }
-                items(entries, key = { "${it.hostId}/${it.deviceId}/${it.id}" }) { item ->
-                    HistoryCard(item, state, timeFormat.format(Date(item.createdAt)), loadImage,
-                        onDetails = { detailKey = item.key }, onDelete = { deleteKey = item.key }, action = action,
-                        management = management, selected = item.key in selected,
-                        onSelected = { checked -> selected = if (checked) selected + item.key else selected - item.key })
+                    groups.forEach { (day, entries) ->
+                        item("day-$day") {
+                            Row(Modifier.fillMaxWidth().padding(top = 6.dp, start = 8.dp, end = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Text(when (day) {
+                                    today -> stringResource(R.string.history_today)
+                                    today.minusDays(1) -> stringResource(R.string.history_yesterday)
+                                    else -> dateFormat.format(Date(entries.first().createdAt))
+                                }, Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurfaceSecondary)
+                                Text(stringResource(R.string.history_count, entries.size), fontSize = 12.sp, color = colors.onSurfaceSecondary)
+                            }
+                        }
+                        items(entries, key = { "${it.hostId}/${it.deviceId}/${it.id}" }) { item ->
+                            HistoryCard(item, state, timeFormat.format(Date(item.createdAt)), loadImage,
+                                onDetails = { detailKey = item.key }, onDelete = { deleteKey = item.key }, action = action,
+                                management = management, selected = item.key in selected,
+                                onSelected = { checked -> selected = if (checked) selected + item.key else selected - item.key })
+                        }
+                    }
+                    item("storage") { Caption(stringResource(R.string.history_local_storage)) }
                 }
             }
-            item("storage") { Caption(stringResource(R.string.history_local_storage)) }
         }
     }
     val detail = state.history.firstOrNull { it.key == detailKey && !it.historyHidden }
-    OverlayBottomSheet(insideMargin = AppSheetInsideMargin, show = detail != null, onDismissRequest = { detailKey = null }) {
-        if (detail != null) Column(Modifier.fillMaxWidth().navigationBarsPadding().heightIn(max = 640.dp)
-            .verticalScroll(rememberScrollState()).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(stringResource(R.string.history_details), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-            if (detail.kind == "image") HistoryThumbnail(detail.key, loadImage, large = true, onClick = {})
-            else Text(state.historyText[detail.key] ?: stringResource(R.string.history_text_unavailable), fontSize = 18.sp, lineHeight = 28.sp)
-            Text(stringResource(historyStatus(detail)))
-            if (detail.state == "injected") Caption(stringResource(if (detail.method == IMAGE_PATH_COPY_METHOD)
-                R.string.image_path_paste_help else R.string.history_submitted_help))
-            HistoryApplicationRow(state.historyApplications[detail.key])
-            Caption(dateFormat.format(Date(detail.createdAt)) + " " + timeFormat.format(Date(detail.createdAt)))
-            Caption(stringResource(R.string.operation_label, detail.id))
-            HistoryRecovery(detail, state, action)
-        }
-    }
+    HistoryDetails(detail, state, loadImage, action, onDismiss = { detailKey = null })
     OverlayBottomSheet(insideMargin = AppSheetInsideMargin, show = deleteKey != null, onDismissRequest = { deleteKey = null }) {
         if (deleteKey != null) Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text(stringResource(R.string.history_delete), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
@@ -338,7 +360,7 @@ internal fun MobileHistoryPage(
                     }
                 }
             }
-            val draftCount = filtered(filter, draftApp, draftDate, search.text).size
+            val draftCount = filtered(draftApp, draftDate, search.text).count(filter::matches)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 TextButton(stringResource(R.string.history_filter_reset), onClick = {
                     draftDate = HistoryDateFilter.All; draftApp = null
@@ -470,22 +492,38 @@ private fun HistorySearchField(
     management: Boolean,
     onFilter: () -> Unit,
 ) {
+    val colors = MiuixTheme.colorScheme
     TextField(
         value = value,
         onValueChange = onValueChange,
         modifier = Modifier.fillMaxWidth().testTag("history-search"),
         label = stringResource(R.string.history_search),
         useLabelAsPlaceholder = true,
+        cornerRadius = 28.dp,
+        colors = TextFieldDefaults.textFieldColors(
+            backgroundColor = colors.surface,
+            labelColor = colors.onSurfaceSecondary.copy(alpha = .88f).compositeOver(colors.surface),
+        ),
+        leadingIcon = {
+            Icon(
+                VoiceLinkIcon.Search.vector, null,
+                Modifier.padding(start = 12.dp, end = 8.dp).size(19.dp),
+                tint = colors.onSurfaceSecondary,
+            )
+        },
         singleLine = true,
         trailingIcon = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (value.text.isNotEmpty()) IconButton({ onValueChange(TextFieldValue()) }, Modifier.size(40.dp).testTag("history-clear-search")) {
                     Icon(VoiceLinkIcon.Close.vector, stringResource(R.string.history_clear_search), Modifier.size(17.dp))
                 }
-                if (!management) Box(Modifier.size(40.dp)) {
+                if (!management) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                     IconButton({ onFilter() }, Modifier.fillMaxSize().testTag("history-filter-open")) {
-                        Icon(VoiceLinkIcon.Filter.vector, stringResource(R.string.history_filter),
-                            Modifier.size(18.dp), tint = if (filterCount > 0) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceSecondary)
+                        Box(Modifier.size(36.dp).background(MiuixTheme.colorScheme.surfaceContainerHigh, CircleShape),
+                            contentAlignment = Alignment.Center) {
+                            Icon(VoiceLinkIcon.Filter.vector, stringResource(R.string.history_filter), Modifier.size(18.dp),
+                                tint = if (filterCount > 0) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface)
+                        }
                     }
                     if (filterCount > 0) Box(Modifier.align(Alignment.TopEnd).size(16.dp)
                         .clip(CircleShape).background(MiuixTheme.colorScheme.primary), contentAlignment = Alignment.Center) {
@@ -498,16 +536,17 @@ private fun HistorySearchField(
 }
 
 @Composable
-private fun HistoryStatusTabs(selected: HistoryFilter, onSelected: (HistoryFilter) -> Unit) {
-    val filters = HistoryFilter.entries
-    TabRowWithContour(
-        tabs = filters.map { stringResource(it.label) },
-        selectedTabIndex = filters.indexOf(selected).coerceAtLeast(0),
-        onTabSelected = { onSelected(filters[it]) },
-        modifier = Modifier.fillMaxWidth().testTag("history-status-tabs"),
-        colors = historyTabColors(track = true),
-        height = 46.dp,
-        cornerRadius = 14.dp,
+private fun HistoryStatusTabs(selected: HistoryFilter, reviewCount: Int, onSelected: (HistoryFilter) -> Unit) {
+    SegmentSelector(
+        options = HistoryFilter.entries,
+        selected = selected,
+        onSelect = onSelected,
+        label = { filter ->
+            val label = stringResource(filter.label)
+            if (filter == HistoryFilter.Review && reviewCount > 0) stringResource(R.string.history_attention_count, label, reviewCount)
+            else label
+        },
+        modifier = Modifier.testTag("history-status-tabs"),
     )
 }
 
@@ -575,7 +614,7 @@ private fun HistoryTopMenu(
     cleanupEnabled: Boolean,
     onManage: () -> Unit,
     onExport: () -> Unit,
-    onCleanup: () -> Unit,
+    onCleanup: (() -> Unit)?,
 ) {
     val colors = DropdownDefaults.dropdownColors(
         selectedContentColor = MiuixTheme.colorScheme.error,
@@ -583,7 +622,7 @@ private fun HistoryTopMenu(
         selectedContainerColor = MiuixTheme.colorScheme.error.copy(alpha = .08f),
         selectedIndicatorColor = Color.Transparent,
     )
-    val entry = DropdownEntry(listOf(
+    val entry = DropdownEntry(listOfNotNull(
         DropdownItem(
             text = stringResource(R.string.history_manage),
             enabled = enabled,
@@ -598,14 +637,14 @@ private fun HistoryTopMenu(
             icon = { modifier -> Icon(VoiceLinkIcon.Download.vector, null, modifier,
                 tint = MiuixTheme.colorScheme.onSurfaceSecondary) },
         ),
-        DropdownItem(
+        onCleanup?.let { cleanup -> DropdownItem(
             text = stringResource(R.string.history_cleanup),
             enabled = cleanupEnabled,
             selected = cleanupEnabled,
-            onClick = onCleanup,
+            onClick = cleanup,
             icon = { modifier -> Icon(VoiceLinkIcon.Clear.vector, null, modifier,
                 tint = if (cleanupEnabled) MiuixTheme.colorScheme.error else MiuixTheme.colorScheme.onSurfaceSecondary) },
-        ),
+        ) },
     ))
     WindowIconDropdownMenu(
         entry = entry,
@@ -696,114 +735,419 @@ private fun writeExport(context: android.content.Context, scope: kotlinx.corouti
 
 private fun historyStatus(item: OutboxItem): Int = when {
     item.state == "uploading" -> R.string.image_uploading
-    item.method == IMAGE_PATH_COPY_METHOD && item.state == "injected" -> R.string.image_path_copied
+    item.kind == "image" && (item.state == "injected" && item.method == IMAGE_PATH_COPY_METHOD ||
+        item.state == "failed" && item.executionStage == "file_saved") -> R.string.history_image_saved
     item.kind == "image" && item.state == "injected" -> R.string.history_image_submitted
-    else -> seeyuer.sayin.data.receiptPresentation(item).titleRes
+    else -> receiptPresentation(item).titleRes
 }
 
 @Composable
-private fun HistoryCard(item: OutboxItem, state: ClientState, time: String, loadImage: suspend (OutboxKey, Int) -> Bitmap?,
+private fun HistoryStatus(item: OutboxItem, pill: Boolean, modifier: Modifier = Modifier) {
+    val colors = MiuixTheme.colorScheme
+    val dark = colors.background.luminance() < .5f
+    val (icon, tone, container) = when {
+        item.state == "injected" || historyStatus(item) == R.string.history_image_saved -> Triple(
+            VoiceLinkIcon.Check,
+            if (dark) YuePalette.SuccessDark else YuePalette.SuccessLight,
+            if (dark) YuePalette.SuccessContainerDark else YuePalette.SuccessContainerLight,
+        )
+        item.state in setOf("uncertain", "failed") -> Triple(
+            VoiceLinkIcon.Alert,
+            if (dark) YuePalette.ErrorDark else YuePalette.ErrorLight,
+            if (dark) YuePalette.ErrorContainerDark else YuePalette.ErrorContainerLight,
+        )
+        HistoryFilter.Review.matches(item) -> Triple(
+            VoiceLinkIcon.LongPress,
+            if (dark) YuePalette.WarningDark else YuePalette.WarningLight,
+            if (dark) YuePalette.WarningContainerDark else YuePalette.WarningContainerLight,
+        )
+        else -> Triple(VoiceLinkIcon.History, colors.onSurfaceSecondary, colors.surfaceContainerHigh)
+    }
+    Row(
+        modifier.then(if (pill) Modifier.background(container, CircleShape).padding(horizontal = 10.dp, vertical = 6.dp) else Modifier),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            Modifier.size(17.dp).then(if (pill) Modifier else Modifier.background(container, CircleShape)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon.vector, null, Modifier.size(if (pill) 15.dp else 12.dp), tint = tone)
+        }
+        Text(stringResource(historyStatus(item)), fontSize = 12.sp, color = tone, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+private data class HistoryCommand(val label: Int, val icon: VoiceLinkIcon, val command: String, val enabled: Boolean)
+
+private fun historyCommand(item: OutboxItem, state: ClientState): HistoryCommand? {
+    val online = if (item.hostId == state.secondaryHostId) state.secondaryConnection == Connection.ONLINE
+        else state.connection == Connection.ONLINE && (state.selectedHostId == null || state.selectedHostId == item.hostId)
+    return when {
+        item.state == "held" && item.kind == "text" -> HistoryCommand(
+            R.string.history_continue_input, VoiceLinkIcon.Send, "release",
+            state.ready && online && item.hostId != state.secondaryHostId && item.payload != null,
+        )
+        item.state in setOf("saved", "accepted", "executing", "review") ->
+            HistoryCommand(R.string.speak_query, VoiceLinkIcon.Retry, "query", online)
+        else -> null
+    }
+}
+
+@Composable
+private fun HistoryCard(
+    item: OutboxItem, state: ClientState, time: String, loadImage: suspend (OutboxKey, Int) -> Bitmap?,
     onDetails: () -> Unit, onDelete: () -> Unit, action: (OutboxKey, String) -> Unit,
-    management: Boolean = false, selected: Boolean = false, onSelected: (Boolean) -> Unit = {}) {
+    management: Boolean, selected: Boolean, onSelected: (Boolean) -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    val text = state.historyText[item.key]
+    val image = item.kind == "image"
+    val command = historyCommand(item, state)
+    val open = if (management) ({ onSelected(!selected) }) else onDetails
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = 22.dp,
+        insideMargin = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 40.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (management) Checkbox(ToggleableState(selected), onClick = { onSelected(!selected) },
+                colors = historyCheckboxColors(),
+                modifier = Modifier.size(40.dp).testTag("history-select-${item.id}"))
+            Row(
+                Modifier.weight(1f).clickable(onClick = open),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                HistoryStatus(item, pill = false, Modifier.weight(1f, fill = false))
+                Box(Modifier.size(3.dp).background(colors.onSurfaceSecondary, CircleShape))
+                Text(time, fontSize = 12.sp, color = colors.onSurfaceSecondary, maxLines = 1)
+            }
+            if (!management) WindowIconDropdownMenu(
+                entry = DropdownEntry(listOf(
+                    DropdownItem(stringResource(R.string.history_details), onClick = onDetails),
+                    DropdownItem(stringResource(R.string.history_delete), onClick = onDelete),
+                )),
+                modifier = Modifier.size(48.dp).offset(x = 8.dp).testTag("history-more-${item.id}"),
+                minHeight = 48.dp, minWidth = 48.dp, backgroundColor = Color.Transparent,
+            ) {
+                Icon(VoiceLinkIcon.More.vector, stringResource(R.string.history_more), Modifier.size(19.dp),
+                    tint = colors.onSurfaceSecondary)
+            }
+        }
+
+        if (image) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                HistoryThumbnail(item.key, loadImage, onClick = open)
+                Column(Modifier.weight(1f).clickable(onClick = open), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(stringResource(R.string.image_history), fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    state.historyImages[item.key]?.let { metadata -> Caption(historyImageSize(metadata)) }
+                }
+            }
+        } else {
+            Text(
+                text ?: stringResource(R.string.history_text_unavailable),
+                fontSize = 16.sp, lineHeight = 24.sp, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().clickable(onClick = open).padding(vertical = 6.dp).testTag("history-text-${item.id}"),
+            )
+        }
+
+        Row(
+            Modifier.fillMaxWidth().padding(top = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            HistoryApplicationRow(state.historyApplications[item.key], Modifier.weight(1f))
+            if (!management) when {
+                command != null -> HistoryActionButton(command.label, command.icon,
+                    modifier = Modifier.testTag("history-action-${item.id}"), enabled = command.enabled, accent = true) {
+                    action(item.key, command.command)
+                }
+                item.state == "uncertain" -> HistoryActionButton(R.string.history_review_details, VoiceLinkIcon.Alert,
+                    modifier = Modifier.testTag("history-action-${item.id}"), accent = true, onClick = onDetails)
+                image || text != null -> HistoryCopyButton(
+                    item.key.takeIf { image }, text, R.string.history_copy,
+                    Modifier.testTag("history-copy-${item.id}"),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryApplicationRow(application: ForegroundApplication?, modifier: Modifier = Modifier) {
+    val tone = MiuixTheme.colorScheme.onSurfaceSecondary
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Icon(VoiceLinkIcon.Computer.vector, null, Modifier.size(16.dp), tint = tone)
+        application?.icon?.let { Image(it.asImageBitmap(), null, Modifier.size(18.dp), contentScale = ContentScale.Fit) }
+        Text(application?.name ?: stringResource(R.string.history_target_unknown),
+            fontSize = 12.sp, color = tone, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun historyImageSize(metadata: ImageMetadata) =
+    stringResource(R.string.image_metadata, metadata.width, metadata.height, (metadata.bytes + 1023) / 1024)
+
+@Composable
+private fun HistoryThumbnail(key: OutboxKey, load: suspend (OutboxKey, Int) -> Bitmap?, onClick: () -> Unit) {
+    val bitmap by produceState<Bitmap?>(null, key) { value = load(key, 256) }
+    Box(
+        Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)).background(MiuixTheme.colorScheme.surfaceContainerHigh)
+            .clickable(onClick = onClick).testTag("history-image-${key.id}"),
+        contentAlignment = Alignment.Center,
+    ) {
+        bitmap?.let { Image(it.asImageBitmap(), stringResource(R.string.image_preview), Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+            ?: Icon(VoiceLinkIcon.Photo.vector, stringResource(R.string.history_image_unavailable), Modifier.size(24.dp))
+    }
+}
+
+@Composable
+private fun HistoryDetails(
+    item: OutboxItem?,
+    state: ClientState,
+    loadImage: suspend (OutboxKey, Int) -> Bitmap?,
+    action: (OutboxKey, String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    OverlayBottomSheet(
+        insideMargin = AppSheetInsideMargin,
+        show = item != null,
+        backgroundColor = colors.background,
+        cornerRadius = 28.dp,
+        onDismissRequest = onDismiss,
+    ) {
+        if (item != null) key(item.key) {
+            val configuration = LocalConfiguration.current
+            val locale = configuration.locales[0]
+            val maxHeight = (configuration.screenHeightDp * .82f).dp.coerceAtMost(760.dp)
+            val image = item.kind == "image"
+            val text = state.historyText[item.key]
+            val date = remember(locale, item.createdAt) {
+                DateFormat.getDateTimeInstance(DateFormat.LONG, DateFormat.SHORT, locale).format(Date(item.createdAt))
+            }
+            var technical by remember { mutableStateOf(false) }
+            val command = historyCommand(item, state)
+            Column(
+                Modifier.fillMaxWidth().navigationBarsPadding().heightIn(max = maxHeight)
+                    .padding(bottom = 12.dp).testTag("history-details-sheet"),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.history_details), Modifier.weight(1f),
+                        fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                    HistoryRoundButton(VoiceLinkIcon.Close, R.string.history_close_details, onClick = onDismiss)
+                }
+                Column(
+                    Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Card(Modifier.fillMaxWidth(), cornerRadius = 20.dp, insideMargin = PaddingValues(16.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically) {
+                            HistoryStatus(item, pill = true, Modifier.weight(1f, fill = false))
+                            if (!image && text != null) {
+                                Text(
+                                    stringResource(R.string.history_character_count, text.codePointCount(0, text.length)),
+                                    modifier = Modifier.padding(start = 8.dp),
+                                    fontSize = 13.sp,
+                                    color = colors.onSurfaceSecondary,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        if (image) HistoryImagePreview(item.key, loadImage)
+                        else SelectionContainer {
+                            Text(text ?: stringResource(R.string.history_text_unavailable), fontSize = 18.sp, lineHeight = 28.sp)
+                        }
+                    }
+                    val notice = when {
+                        item.state == "injected" && item.method == IMAGE_PATH_COPY_METHOD -> R.string.image_path_paste_help
+                        item.state == "injected" && image -> R.string.history_image_submitted_help
+                        item.state == "injected" -> R.string.history_submitted_help
+                        else -> null
+                    }
+                    notice?.let {
+                        Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.Top) {
+                            Icon(VoiceLinkIcon.InfoCircle.vector, null, Modifier.size(16.dp), tint = colors.onSurfaceSecondary)
+                            Caption(stringResource(it))
+                        }
+                    }
+                    Card(Modifier.fillMaxWidth(), cornerRadius = 20.dp, insideMargin = PaddingValues(horizontal = 16.dp, vertical = 0.dp)) {
+                        HistoryMetadataRow(R.string.history_target) { HistoryApplicationRow(state.historyApplications[item.key]) }
+                        HorizontalDivider()
+                        HistoryMetadataRow(R.string.history_time) { Text(date, fontSize = 14.sp) }
+                        state.historyImages[item.key]?.takeIf { image }?.let { metadata ->
+                            HorizontalDivider()
+                            HistoryMetadataRow(R.string.image_history) { Text(historyImageSize(metadata), fontSize = 14.sp) }
+                        }
+                        HorizontalDivider()
+                        BasicComponent(
+                            title = stringResource(R.string.history_technical_details),
+                            modifier = Modifier.testTag("history-technical-details"),
+                            insideMargin = PaddingValues(vertical = 12.dp),
+                            endActions = {
+                                Icon(VoiceLinkIcon.ChevronDown.vector, null, Modifier.size(16.dp)
+                                    .rotate(if (technical) 180f else 0f), tint = colors.onSurfaceSecondary)
+                            },
+                            onClick = { technical = !technical },
+                        )
+                        if (technical) {
+                            HorizontalDivider()
+                            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Caption(stringResource(R.string.history_request_id))
+                                    SelectionContainer { Text(item.id, fontSize = 12.sp, fontFamily = FontFamily.Monospace) }
+                                }
+                                HistoryCopyButton(null, item.id, R.string.history_copy_request_id,
+                                    Modifier.testTag("history-copy-request-id"), iconOnly = true)
+                            }
+                        }
+                    }
+                    if (item.state != "injected") HistoryRecovery(item, state, action)
+                    if (command != null && (image || text != null)) {
+                        HistoryCopyButton(item.key.takeIf { image }, text,
+                            if (image) R.string.history_copy_image else R.string.history_copy_text)
+                    }
+                }
+                if (command != null) {
+                    HistoryActionButton(command.label, command.icon, Modifier.fillMaxWidth(), enabled = command.enabled, primary = true) {
+                        action(item.key, command.command)
+                    }
+                } else if (image || text != null) {
+                    HistoryCopyButton(item.key.takeIf { image }, text,
+                        if (image) R.string.history_copy_image else R.string.history_copy_text,
+                        Modifier.fillMaxWidth().testTag("history-detail-copy"), primary = true)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryMetadataRow(label: Int, value: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Caption(stringResource(label))
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { value() }
+    }
+}
+
+@Composable
+private fun HistoryImagePreview(key: OutboxKey, load: suspend (OutboxKey, Int) -> Bitmap?) {
+    val colors = MiuixTheme.colorScheme
+    val bitmap by produceState<Bitmap?>(null, key) { value = load(key, 1600) }
+    var expanded by remember { mutableStateOf(false) }
+    val image = bitmap
+    Box(
+        Modifier.fillMaxWidth().height(236.dp).clip(RoundedCornerShape(14.dp))
+            .background(colors.surfaceContainerHigh).testTag("history-image-preview"),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (image != null) {
+            Image(image.asImageBitmap(), stringResource(R.string.image_preview),
+                Modifier.fillMaxSize().padding(10.dp), contentScale = ContentScale.Fit)
+            HistoryRoundButton(VoiceLinkIcon.ArrowsDiagonal, R.string.history_expand_image,
+                Modifier.align(Alignment.TopEnd).padding(4.dp).testTag("history-expand-image")) { expanded = true }
+        } else {
+            Icon(VoiceLinkIcon.Photo.vector, stringResource(R.string.history_image_unavailable), Modifier.size(28.dp))
+        }
+    }
+    if (expanded && image != null) {
+        FullscreenImagePreview(image.asImageBitmap(), onDismiss = { expanded = false })
+    }
+}
+
+@Composable
+private fun HistoryRoundButton(icon: VoiceLinkIcon, label: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val colors = MiuixTheme.colorScheme
+    IconButton(onClick, modifier.size(48.dp)) {
+        Box(Modifier.size(40.dp).background(colors.surfaceContainerHigh, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(icon.vector, stringResource(label), Modifier.size(20.dp), tint = colors.onSurface)
+        }
+    }
+}
+
+@Composable
+private fun HistoryActionButton(
+    label: Int, icon: VoiceLinkIcon, modifier: Modifier = Modifier, enabled: Boolean = true,
+    primary: Boolean = false, accent: Boolean = false, onClick: () -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    val tint = when {
+        !enabled -> colors.disabledOnSurface
+        primary -> colors.onPrimary
+        accent -> colors.primary
+        else -> colors.onSurface
+    }
+    Button(
+        onClick = onClick, modifier = modifier, enabled = enabled,
+        minHeight = if (primary) 52.dp else 40.dp, cornerRadius = 100.dp,
+        insideMargin = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        colors = ButtonDefaults.buttonColors(
+            color = when {
+                primary -> colors.primary
+                accent -> colors.primary.copy(alpha = .10f).compositeOver(colors.surface)
+                colors.background.luminance() < .5f -> YuePalette.Neutral800
+                else -> YuePalette.Neutral200
+            },
+            contentColor = tint,
+        ),
+    ) {
+        Icon(icon.vector, if (label == R.string.history_copied) stringResource(label) else null,
+            Modifier.size(if (primary) 20.dp else 16.dp), tint = tint)
+        Spacer(Modifier.width(6.dp))
+        Text(stringResource(label), fontSize = if (primary) 16.sp else 13.sp, fontWeight = FontWeight.SemiBold, color = tint)
+    }
+}
+
+@Composable
+private fun HistoryCopyButton(
+    imageKey: OutboxKey?, text: String?, label: Int, modifier: Modifier = Modifier,
+    primary: Boolean = false, iconOnly: Boolean = false,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var copied by remember(item.key) { mutableStateOf(false) }
-    var copying by remember(item.key) { mutableStateOf(false) }
-    LaunchedEffect(copied) { if (copied) { delay(1500); copied = false } }
-    val dark = MiuixTheme.colorScheme.background.luminance() < .5f
-    val tone = when (item.state) {
-        "injected" -> if (dark) YuePalette.SuccessDark else YuePalette.SuccessLight
-        "uncertain", "review", "failed" -> if (dark) YuePalette.ErrorDark else YuePalette.ErrorLight
-        "saved", "uploading", "accepted", "held", "executing" -> if (dark) YuePalette.WarningDark else YuePalette.WarningLight
-        else -> MiuixTheme.colorScheme.onSurfaceSecondary
+    var copied by remember(imageKey, text) { mutableStateOf(false) }
+    var copying by remember(imageKey, text) { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) { delay(1500); copied = false }
     }
-    val toneBackground = when (item.state) {
-        "injected" -> if (dark) YuePalette.SuccessContainerDark else YuePalette.SuccessContainerLight
-        "uncertain", "review", "failed" -> if (dark) YuePalette.ErrorContainerDark else YuePalette.ErrorContainerLight
-        "saved", "uploading", "accepted", "held", "executing" -> if (dark) YuePalette.WarningContainerDark else YuePalette.WarningContainerLight
-        else -> MiuixTheme.colorScheme.surfaceContainer
-    }
-    Box(Modifier.fillMaxWidth().then(
-        if (management) Modifier.clickable { onSelected(!selected) } else Modifier
-    )) {
-    Panel(insideMargin = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (management) Checkbox(ToggleableState(selected), onClick = null,
-                colors = historyCheckboxColors(),
-                modifier = Modifier.size(26.dp).testTag("history-select-${item.id}"))
-            Box(Modifier.weight(1f)) {
-                Row(Modifier.clip(RoundedCornerShape(12.dp)).background(toneBackground).padding(8.dp, 5.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Icon((if (item.state == "injected") VoiceLinkIcon.Check else if (item.state in setOf("uncertain", "review", "failed")) VoiceLinkIcon.Alert else VoiceLinkIcon.History).vector,
-                        null, Modifier.size(14.dp), tint = tone)
-                    Text(stringResource(historyStatus(item)), fontSize = 12.sp, color = tone, fontWeight = FontWeight.Medium)
-                }
-            }
-            Text(time, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
-            if (!management) WindowIconDropdownMenu(DropdownEntry(listOf(
-                DropdownItem(stringResource(R.string.history_details), onClick = onDetails),
-                DropdownItem(stringResource(R.string.history_delete), onClick = onDelete))),
-                Modifier.size(48.dp).offset(x = 14.dp).testTag("history-more-${item.id}"), minHeight = 48.dp, minWidth = 48.dp) {
-                Icon(VoiceLinkIcon.More.vector, stringResource(R.string.history_details), Modifier.size(20.dp))
-            }
-        }
-        if (item.kind == "image") Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            HistoryThumbnail(item.key, loadImage, onClick = onDetails)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(stringResource(R.string.image_history), fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                state.historyImages[item.key]?.let { metadata -> Caption(stringResource(R.string.image_metadata, metadata.width, metadata.height, (metadata.bytes + 1023) / 1024)) }
-            }
-        } else Text(state.historyText[item.key] ?: stringResource(R.string.history_text_unavailable), fontSize = 17.sp, lineHeight = 26.sp,
-            maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("history-text-${item.id}"))
-        if (item.state != "injected" && !management) HistoryRecovery(item, state, action)
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.weight(1f)) { HistoryApplicationRow(state.historyApplications[item.key]) }
-            if (!management) {
-                val text = state.historyText[item.key]
-                if (item.kind == "image" || text != null) IconButton(onClick = {
-                    if (!copying) scope.launch {
-                        copying = true
-                        val clip = withContext(Dispatchers.IO) { runCatching {
-                            if (item.kind == "image") ClipData.newUri(context.contentResolver, "SayIn image", HistoryImages.uri(context, item.key))
-                            else ClipData.newPlainText("SayIn", text)
-                        }.getOrNull() }
-                        if (clip != null) {
-                            copied = runCatching { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip) }.isSuccess
-                            if (!copied) Toast.makeText(context, R.string.history_copy_failed, Toast.LENGTH_SHORT).show()
-                        } else Toast.makeText(context, R.string.history_image_unavailable, Toast.LENGTH_SHORT).show()
-                        copying = false
+    val copy: () -> Unit = {
+        if (!copying) {
+            copying = true
+            scope.launch {
+                try {
+                    val clip = if (imageKey == null) ClipData.newPlainText("SayIn", text) else withContext(Dispatchers.IO) {
+                        runCatching {
+                            ClipData.newUri(context.contentResolver, "SayIn image", HistoryImages.uri(context, imageKey))
+                        }.getOrNull()
                     }
-                }, modifier = Modifier.size(48.dp).offset(x = 14.dp).testTag("history-copy-${item.id}")) {
-                    Icon((if (copied) VoiceLinkIcon.Check else VoiceLinkIcon.Copy).vector,
-                        stringResource(if (copied) R.string.history_copied else R.string.history_copy), Modifier.size(20.dp))
+                    if (clip == null) Toast.makeText(context, R.string.history_image_unavailable, Toast.LENGTH_SHORT).show()
+                    else {
+                        copied = runCatching { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip) }.isSuccess
+                        if (!copied) Toast.makeText(context, R.string.history_copy_failed, Toast.LENGTH_SHORT).show()
+                    }
+                } finally {
+                    copying = false
                 }
             }
         }
     }
-    }
-}
-
-@Composable
-private fun HistoryApplicationRow(application: ForegroundApplication?) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Icon(VoiceLinkIcon.Computer.vector, null, Modifier.size(20.dp), tint = MiuixTheme.colorScheme.onSurfaceSecondary)
-        if (application?.icon != null) Image(application.icon.asImageBitmap(), null, Modifier.size(20.dp), contentScale = ContentScale.Fit)
-        Text(application?.name ?: stringResource(R.string.history_target_unknown), fontSize = 12.sp,
-            color = MiuixTheme.colorScheme.onSurfaceSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-@Composable
-private fun HistoryThumbnail(key: OutboxKey, load: suspend (OutboxKey, Int) -> Bitmap?, large: Boolean = false, onClick: () -> Unit) {
-    val bitmap by produceState<Bitmap?>(null, key, large) { value = load(key, if (large) 1600 else 256) }
-    val size = if (large) Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 360.dp) else Modifier.size(64.dp)
-    Box(size.clip(RoundedCornerShape(10.dp)).background(MiuixTheme.colorScheme.surfaceContainer).clickable(onClick = onClick)
-        .testTag("history-image-${key.id}"), contentAlignment = Alignment.Center) {
-        val image = bitmap
-        if (image != null) Image(image.asImageBitmap(), stringResource(R.string.image_preview),
-            if (large) Modifier.fillMaxWidth().heightIn(max = 360.dp) else Modifier.size(64.dp), contentScale = ContentScale.Fit)
-        else Icon(VoiceLinkIcon.Photo.vector, stringResource(R.string.history_image_unavailable), Modifier.size(24.dp))
-    }
+    val currentLabel = if (copied) R.string.history_copied else label
+    val icon = if (copied) VoiceLinkIcon.Check else VoiceLinkIcon.Copy
+    if (iconOnly) HistoryRoundButton(icon, currentLabel, modifier, onClick = copy)
+    else HistoryActionButton(currentLabel, icon, modifier, primary = primary, onClick = copy)
 }
 
 @Composable
@@ -821,12 +1165,9 @@ private fun HistoryRecovery(item: OutboxItem, state: ClientState, action: (Outbo
     presentation.scopeRes?.let { Caption(stringResource(it)) }
     if (item.state == "review") {
         Notice(stringResource(R.string.review_warning), VoiceLinkIcon.Alert)
-        Action(R.string.speak_query, state.connection == Connection.ONLINE) { action(item.key, "query") }
         Action(R.string.discard_request) { action(item.key, "discard") }
     }
-    if (item.state in setOf("saved", "accepted", "executing")) Action(R.string.speak_query, state.connection == Connection.ONLINE) { action(item.key, "query") }
     if (item.state == "held" && item.kind == "image") Caption(stringResource(R.string.image_held))
-    if (item.state == "held" && item.kind != "image") Action(R.string.release_request, state.ready) { action(item.key, "release") }
     if (item.state in setOf("held", "accepted")) Action(R.string.cancel_request, state.connection == Connection.ONLINE) { action(item.key, "cancel") }
     if (item.state == "uncertain") Notice(stringResource(R.string.uncertain_warning), VoiceLinkIcon.Alert)
 }

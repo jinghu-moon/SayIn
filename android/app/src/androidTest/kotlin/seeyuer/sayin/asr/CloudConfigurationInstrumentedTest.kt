@@ -48,12 +48,15 @@ class CloudConfigurationInstrumentedTest {
             selected = CloudProvider.Qwen,
             doubao = DoubaoCredentials(DoubaoAuth.AppKey, "doubao-test-secret", "", ""),
             qwen = QwenCredentials("qwen-test-secret", "ws-example"),
+            tencent = TencentCredentials("1251234567", "testTencentId", "tencent-test-secret"),
             hotwords = hotwords,
         ))
         val bytes = File(context.noBackupFilesDir, "cloud-asr$suffix.bin").readBytes().toString(Charsets.ISO_8859_1)
         assertFalse(bytes.contains("doubao-test-secret"))
         assertFalse(bytes.contains("qwen-test-secret"))
         assertFalse(bytes.contains("ws-example"))
+        assertFalse(bytes.contains("testTencentId"))
+        assertFalse(bytes.contains("tencent-test-secret"))
         val reopened = CloudConfigurationStore(context, suffix)
         val qwenProfile = checkNotNull(reopened.load())
         val qwen = qwenProfile.credentials as QwenCredentials
@@ -66,6 +69,16 @@ class CloudConfigurationInstrumentedTest {
         assertEquals("doubao-test-secret", (doubaoProfile.credentials as DoubaoCredentials).appKey)
         assertEquals("qwen-test-secret", doubaoProfile.qwen?.apiKey)
         assertEquals(hotwords, doubaoProfile.hotwords)
+
+        reopened.save(doubaoProfile.copy(selected = CloudProvider.Tencent))
+        val tencentProfile = checkNotNull(store.load())
+        val tencent = tencentProfile.credentials as TencentCredentials
+        assertEquals("1251234567", tencent.appId)
+        assertEquals("testTencentId", tencent.secretId)
+        assertEquals("tencent-test-secret", tencent.secretKey)
+        assertEquals("doubao-test-secret", tencentProfile.doubao?.appKey)
+        assertEquals("qwen-test-secret", tencentProfile.qwen?.apiKey)
+        assertEquals(hotwords, tencentProfile.hotwords)
     }
 
     @Test fun missingKeystoreKeyDoesNotSilentlyOverwriteStoredCredentials() = isolated { context, suffix, store ->

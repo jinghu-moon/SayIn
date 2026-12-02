@@ -20,7 +20,7 @@ class DraftToolsTest {
         val entries = normalizeDraftTools("clear=1,copy=0,assist=1,image=1,translate=1,polish=1")
         assertEquals(
             listOf("clear", "copy", "assist", "image", "translate", "polish",
-                "send_mode", "engine", "save_phrase", "share"),
+                "send_mode", "engine", "save_phrase", "share", "send_selection", "insert_newline", "select_paragraph", "paste"),
             ids(entries),
         )
         assertFalse(entries.single { it.tool == DraftTool.Copy }.visible)
@@ -30,7 +30,7 @@ class DraftToolsTest {
         val entries = normalizeDraftTools("bogus=1,clear=1,clear=0,assist=2,image=1")
         assertEquals(
             listOf("clear", "image", "assist", "translate", "polish", "copy",
-                "send_mode", "engine", "save_phrase", "share"),
+                "send_mode", "engine", "save_phrase", "share", "send_selection", "insert_newline", "select_paragraph", "paste"),
             ids(entries),
         )
         assertTrue("the first occurrence wins", entries.single { it.tool == DraftTool.Clear }.visible)
@@ -41,7 +41,7 @@ class DraftToolsTest {
         val entries = normalizeDraftTools("clear=0,copy=0")
         assertEquals(
             listOf("clear", "copy", "assist", "image", "translate", "polish",
-                "send_mode", "engine", "save_phrase", "share"),
+                "send_mode", "engine", "save_phrase", "share", "send_selection", "insert_newline", "select_paragraph", "paste"),
             ids(entries),
         )
         assertFalse(entries.single { it.tool == DraftTool.Clear }.visible)
@@ -67,11 +67,15 @@ class DraftToolsTest {
             DraftToolEntry(DraftTool.Engine, true),
             DraftToolEntry(DraftTool.SavePhrase, false),
             DraftToolEntry(DraftTool.Share, true),
+            DraftToolEntry(DraftTool.SendSelection, true),
+            DraftToolEntry(DraftTool.InsertNewline, true),
+            DraftToolEntry(DraftTool.SelectParagraph, false),
+            DraftToolEntry(DraftTool.Paste, true),
         )
         val encoded = encodeDraftTools(source)
         assertEquals(
             "clear=0,copy=1,assist=0,image=1,translate=0,polish=1," +
-                "send_mode=0,engine=1,save_phrase=0,share=1",
+                "send_mode=0,engine=1,save_phrase=0,share=1,send_selection=1,insert_newline=1,select_paragraph=0,paste=1",
             encoded,
         )
         assertEquals(source, normalizeDraftTools(encoded))
@@ -89,7 +93,7 @@ class DraftToolsTest {
         val moved = moveDraftTool(entries, DraftTool.Clear, DraftTool.Assist)
         assertEquals(
             listOf("clear", "assist", "image", "translate", "polish", "copy",
-                "send_mode", "engine", "save_phrase", "share"),
+                "send_mode", "engine", "save_phrase", "share", "send_selection", "insert_newline", "select_paragraph", "paste"),
             ids(moved),
         )
         assertTrue(moved.first().visible)
@@ -98,11 +102,19 @@ class DraftToolsTest {
         assertEquals(entries.size, moved.size)
     }
 
+    @Test fun togglingVisibilityPreservesTheToolSlot() {
+        val entries = defaultDraftTools()
+        val hidden = setDraftToolVisible(entries, DraftTool.Image, false)
+        assertEquals(ids(entries), ids(hidden))
+        assertFalse(hidden.single { it.tool == DraftTool.Image }.visible)
+        assertEquals(entries, setDraftToolVisible(hidden, DraftTool.Image, true))
+    }
+
     @Test fun movingIntoAnotherSlotAndNoOpsStayConsistent() {
         val entries = normalizeDraftTools(null)
         assertEquals(
             listOf("image", "assist", "translate", "polish", "copy", "clear",
-                "send_mode", "engine", "save_phrase", "share"),
+                "send_mode", "engine", "save_phrase", "share", "send_selection", "insert_newline", "select_paragraph", "paste"),
             ids(moveDraftTool(entries, DraftTool.Assist, DraftTool.Image)),
         )
         assertEquals(entries, moveDraftTool(entries, DraftTool.Assist, DraftTool.Assist))
@@ -112,7 +124,8 @@ class DraftToolsTest {
         val entries = normalizeDraftTools("clear=1,assist=0,copy=1,image=1,translate=0,polish=1")
         assertEquals(
             listOf(DraftTool.Clear, DraftTool.Copy, DraftTool.Image, DraftTool.Polish,
-                DraftTool.SendMode, DraftTool.Engine, DraftTool.SavePhrase, DraftTool.Share),
+                DraftTool.SendMode, DraftTool.Engine, DraftTool.SavePhrase, DraftTool.Share, DraftTool.SendSelection,
+                DraftTool.InsertNewline, DraftTool.SelectParagraph, DraftTool.Paste),
             visibleDraftTools(entries),
         )
     }
@@ -140,6 +153,7 @@ class DraftToolsTest {
         val quick = normalizeDraftTools(stored, fallback = defaultQuickDraftTools(), missingVisible = false)
         assertFalse(quick.single { it.tool == DraftTool.SendMode }.visible)
         assertTrue(quick.single { it.tool == DraftTool.Assist }.visible)
+        assertFalse(quick.single { it.tool == DraftTool.Paste }.visible)
     }
 
     @Test fun hidingEveryToolLeavesAnEmptyRow() {

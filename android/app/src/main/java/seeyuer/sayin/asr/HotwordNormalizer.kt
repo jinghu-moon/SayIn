@@ -7,7 +7,7 @@ package seeyuer.sayin.asr
  */
 internal class HotwordNormalizer(pairs: List<Pair<String, String>>) {
     private val entries = pairs
-        .filter { it.first.isNotBlank() && it.first != it.second }
+        .filter { it.first.isNotBlank() }
         .sortedByDescending { it.first.length }
     private val pattern = entries.takeIf { it.isNotEmpty() }
         ?.let { Regex(it.joinToString("|") { entry -> Regex.escape(entry.first) }, RegexOption.IGNORE_CASE) }

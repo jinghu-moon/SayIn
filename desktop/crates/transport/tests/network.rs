@@ -705,6 +705,11 @@ async fn code_and_qr_bootstrap_reach_pinned_tls_local_approval_and_durable_submi
     let session = welcome["session_id"].as_str().unwrap();
     query_ready(&mut socket, session).await;
     assert_eq!(welcome["target"], target);
+    assert_eq!(welcome.get("host_kind"), paired.get("host_kind"));
+    assert!(matches!(
+        welcome["host_kind"].as_str(),
+        None | Some("desktop" | "laptop" | "tablet")
+    ));
     let missing = Uuid::new_v4().to_string();
     let missing_ref = Uuid::new_v4().to_string();
     send(

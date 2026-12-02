@@ -2,14 +2,23 @@ package seeyuer.sayin.asr
 
 import android.content.res.AssetManager
 
-/**
- * Final-text pipeline shared by every local engine: hotword correction, then ITN, then
- * formatting. Partial results are never processed; only the finished transcript is.
- */
-internal class FinalTextPolish(private val hotwords: HotwordNormalizer) {
-    fun apply(raw: String): String {
+/** Apply shared vocabulary and safe formatting to final transcripts. */
+internal class FinalTextPolish private constructor(private val dictionary: List<Pair<String, String>>) {
+    private val builtIn = HotwordNormalizer(dictionary)
+
+    fun apply(raw: String, hotwords: List<String> = emptyList(), cloud: Boolean = false): String {
         if (raw.isEmpty()) return raw
-        return TextFormat.clean(LocalItn.normalize(hotwords.apply(raw)))
+        val normalized = if (cloud) raw else LocalItn.normalize(builtIn.apply(raw))
+        val formatted = TextFormat.clean(normalized, normalizeSpacing = !cloud)
+        if (hotwords.isEmpty()) return formatted
+        val preferred = hotwords.map { term ->
+            val recognized = if (cloud) term else TextFormat.clean(term)
+            recognized to term
+        }
+        val aliases = dictionary.mapNotNull { (alias, canonical) ->
+            hotwords.firstOrNull { it.equals(canonical, ignoreCase = true) }?.let { alias to it }
+        }
+        return HotwordNormalizer(preferred + aliases).apply(formatted)
     }
 
     companion object {
@@ -21,7 +30,7 @@ internal class FinalTextPolish(private val hotwords: HotwordNormalizer) {
                 if (wrong.isEmpty() || correct.isEmpty()) null else wrong to correct
             }.toList()
 
-        fun of(dictionary: List<Pair<String, String>>): FinalTextPolish = FinalTextPolish(HotwordNormalizer(dictionary))
+        fun of(dictionary: List<Pair<String, String>>): FinalTextPolish = FinalTextPolish(dictionary)
 
         fun load(assets: AssetManager): FinalTextPolish = of(
             parseDictionary(assets.open("hotwords.tsv").bufferedReader(Charsets.UTF_8).use { it.readText() }),

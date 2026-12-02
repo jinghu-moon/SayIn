@@ -114,7 +114,7 @@ internal class PolishClient(
             PolishProtocol.Messages -> messagesBody(system, user, maxTokens, stream)
         }
         val builder = Request.Builder().url(url).post(body.toString().toRequestBody(JSON))
-            .header("Accept", "application/json")
+            .header("Accept", if (stream) "text/event-stream" else "application/json")
         when (config.auth) {
             PolishAuth.Bearer -> builder.header("Authorization", "Bearer ${config.key}")
             PolishAuth.XApiKey -> {
@@ -149,6 +149,9 @@ internal class PolishClient(
             "max_completion_tokens" else "max_tokens"
         body.put(field, maxTokens)
         if (exactOpenAi) body.put("reasoning_effort", "none")
+        if (stream && config.officialCatalogProvider != null && config.provider.requestStreamUsage) {
+            body.put("stream_options", JSONObject().put("include_usage", true))
+        }
         return body
     }
 
@@ -226,7 +229,7 @@ internal class PolishClient(
                             if (delta?.has("tool_calls") == true) return failure(PolishFailure.InvalidResponse)
                             delta?.opt("content")?.let { textContent(it) }?.let { text.append(it) }
                             choice?.optString("finish_reason")?.takeIf { it.isNotBlank() }?.let { finishReason = it }
-                            PolishUsage.fromChat(json.optJSONObject("usage"))?.let { usage = it }
+                            chatUsage(json)?.let { usage = it }
                         }
                         PolishProtocol.Messages -> {
                             when (json.optString("type")) {
@@ -295,12 +298,15 @@ internal class PolishClient(
         }
     }
 
+    private fun chatUsage(json: JSONObject): PolishUsage? =
+        PolishUsage.fromChat(json.optJSONObject("usage"), gemini = config.officialCatalogProvider == "google")
+
     private fun parseChat(json: JSONObject, status: Int, elapsed: Long,
                           acceptTruncated: Boolean, guard: PolishGuardContext? = null): PolishCallResult {
         val choices = json.optJSONArray("choices")
         if (choices == null || choices.length() != 1) return PolishCallResult.Failure(PolishFailure.InvalidResponse, status, elapsed)
         val choice = choices.optJSONObject(0) ?: return PolishCallResult.Failure(PolishFailure.InvalidResponse, status, elapsed)
-        val usage = PolishUsage.fromChat(json.optJSONObject("usage"))
+        val usage = chatUsage(json)
         val finish = choice.optString("finish_reason")
         when (finish) {
             "stop" -> Unit

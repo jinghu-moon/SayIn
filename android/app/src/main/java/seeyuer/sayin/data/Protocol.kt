@@ -123,6 +123,7 @@ internal open class HostEndpoint(val json: JSONObject) {
 }
 
 internal class PairedHost(json: JSONObject) : HostEndpoint(json) {
+    val kind = ComputerKind.fromWire(json.opt("host_kind"))
     val systemName: String? = (json.opt("host_name") as? String)?.trim()
         ?.takeIf { it.isNotEmpty() && it.length <= 128 && it.none(Char::isISOControl) }
     val alias: String = json.optString("phone_alias", "")
@@ -148,6 +149,14 @@ internal class PairedHost(json: JSONObject) : HostEndpoint(json) {
 
 /** A stable target entry shown by the phone. Selection is keyed by host id so a
  * re-pair that rotates pair_id keeps the same computer selected. */
+internal enum class ComputerKind(val wire: String) {
+    Desktop("desktop"), Laptop("laptop"), Tablet("tablet");
+
+    companion object {
+        fun fromWire(value: Any?): ComputerKind? = entries.firstOrNull { it.wire == value }
+    }
+}
+
 internal data class PairedTarget(
     val hostId: String,
     val pairId: String,
@@ -155,12 +164,13 @@ internal data class PairedTarget(
     val port: Int,
     val systemName: String? = null,
     val alias: String = "",
+    val kind: ComputerKind? = null,
 ) {
     val shortId: String get() = hostId.take(8)
     val displayName: String get() = alias.ifEmpty { systemName ?: shortId }
 }
 
-internal fun PairedHost.target(): PairedTarget = PairedTarget(hostId, pairId, address, port, systemName, alias)
+internal fun PairedHost.target(): PairedTarget = PairedTarget(hostId, pairId, address, port, systemName, alias, kind)
 
 internal class PairingInvitation(json: JSONObject) : HostEndpoint(json) {
     init { require(json.getInt("v") == 3) }
@@ -175,6 +185,7 @@ internal class PairingInvitation(json: JSONObject) : HostEndpoint(json) {
             put("pair_id", response.getString("pair_id"))
             put("token", response.getString("token"))
             (response.opt("host_name") as? String)?.let { put("host_name", it) }
+            ComputerKind.fromWire(response.opt("host_kind"))?.let { put("host_kind", it.wire) }
         }
         return PairedHost(saved)
     }

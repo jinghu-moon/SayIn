@@ -198,7 +198,7 @@ class AssistPanelInstrumentedTest {
 
     @Test fun entryReflectsRecordingAndFrozenDraft() {
         mount(TextFieldValue("ready"))
-        compose.waitUntil(5_000) { session.assistEditable }
+        compose.waitUntil(5_000) { session.draftEditable }
         compose.onNodeWithTag("open-assist").assertIsEnabled()
         compose.runOnIdle { session.selectSource(SpeakInputSource.Local); session.start(null) }
         compose.waitUntil(5_000) { session.busy }
@@ -215,7 +215,7 @@ class AssistPanelInstrumentedTest {
             session.updateReceiver(receiver)
         }
         compose.waitForIdle()
-        compose.waitUntil(5_000) { session.assistEditable }
+        compose.waitUntil(5_000) { session.draftEditable }
         compose.runOnIdle { session.draftRestoring = true }
         compose.waitForIdle()
         compose.onNodeWithTag("open-assist").assertIsNotEnabled()
@@ -297,6 +297,73 @@ class AssistPanelInstrumentedTest {
         waitForClipboardRow()
         compose.onNodeWithTag("assist-clipboard-row").performClick()
         compose.runOnIdle { assertEquals("Hi world", session.draft.text) }
+    }
+
+    @Test fun draftCopyAndClearUseTheSelectionAndKeepWholeDraftActionsAtTheCaret() {
+        val original = TextFieldValue("a😀b\nc", TextRange(3, 1))
+        mount(original)
+        compose.waitUntil(5_000) { compose.activity.window.decorView.hasWindowFocus() && session.draftEditable }
+        val copy = compose.onNodeWithTag("copy-draft")
+        val clear = compose.onNodeWithTag("clear-draft")
+        copy.assertContentDescriptionEquals(compose.activity.getString(R.string.draft_tool_copy_selection))
+        clear.assertContentDescriptionEquals(compose.activity.getString(R.string.draft_tool_delete_selection))
+        copy.performClick()
+        compose.waitUntil(5_000) {
+            compose.activity.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text?.toString() == "😀"
+        }
+        compose.runOnIdle { assertEquals(original, session.draft) }
+        clear.performClick()
+        compose.runOnIdle { assertEquals(TextFieldValue("ab\nc", TextRange(1)), session.draft) }
+        compose.onNodeWithText(compose.activity.getString(R.string.draft_tool_selection_deleted)).assertExists()
+        copy.assertContentDescriptionEquals(compose.activity.getString(R.string.speak_copy_draft))
+        clear.assertContentDescriptionEquals(compose.activity.getString(R.string.speak_clear_draft))
+        compose.onNodeWithTag("undo-clear").performClick()
+        compose.runOnIdle {
+            assertEquals(original, session.draft)
+            session.changeDraft(original.copy(selection = TextRange(3)))
+        }
+        copy.performClick()
+        compose.waitUntil(5_000) {
+            compose.activity.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text?.toString() == original.text
+        }
+        clear.performClick()
+        compose.runOnIdle { assertEquals("", session.draft.text) }
+        compose.onNodeWithTag("undo-clear").performClick()
+        compose.runOnIdle {
+            assertEquals(original.copy(selection = TextRange(3)), session.draft)
+            assertEquals(0, sends)
+        }
+    }
+
+    @Test fun draftToolbarPastesAtSelectionAndCaretUsingOneUndoStepPerTap() {
+        val original = TextFieldValue("hello world", TextRange(5, 0))
+        mount(original)
+        compose.waitUntil(5_000) { compose.activity.window.decorView.hasWindowFocus() && session.draftEditable }
+        val paste = compose.onNodeWithTag("paste-draft").assertIsDisplayed().assertIsEnabled()
+        setClip("Hi\n你好")
+        paste.performClick()
+        compose.runOnIdle {
+            assertEquals(TextFieldValue("Hi\n你好 world", TextRange(5)), session.draft)
+        }
+
+        setClip("!")
+        paste.performClick()
+        compose.runOnIdle {
+            assertEquals(TextFieldValue("Hi\n你好! world", TextRange(6)), session.draft)
+        }
+
+        setRawClip(ClipData.newRawUri("", Uri.parse("content://seeyuer.sayin.test/image/1")))
+        paste.performClick()
+        compose.onNodeWithText(compose.activity.getString(R.string.assist_clipboard_notext_title)).assertExists()
+        compose.onNodeWithTag("assist-panel").assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals("Hi\n你好! world", session.draft.text)
+            session.undo()
+            assertEquals(TextFieldValue("Hi\n你好 world", TextRange(5)), session.draft)
+            session.undo()
+            assertEquals(original, session.draft)
+            assertEquals(0, sends)
+        }
     }
 
     @Test fun clipboardEmptyNoTextTooLongAndMultiItemStates() {
@@ -759,7 +826,7 @@ class AssistPanelInstrumentedTest {
         layoutHeight = 300.dp
         fontScale = 2f
         mount()
-        compose.waitUntil(5_000) { session.assistEditable }
+        compose.waitUntil(5_000) { session.draftEditable }
         compose.onNodeWithTag("open-assist").assertDoesNotExist()
         compose.onNodeWithTag("open-assist-fallback").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("assist-panel").fetchSemanticsNodes().isNotEmpty() }
@@ -798,7 +865,7 @@ class AssistPanelInstrumentedTest {
                                     session = it
                                     it.selectSource(SpeakInputSource.Keyboard)
                                     it.updateReceiver(receiver)
-                                    it.onSendReady = { sends++ }
+                                    it.onSendReady = { _, _ -> sends++ }
                                 }
                             }
                             DisposableEffect(retained) { onDispose { retained.close() } }
@@ -814,7 +881,7 @@ class AssistPanelInstrumentedTest {
     }
 
     private fun openPanel() {
-        compose.waitUntil(5_000) { session.assistEditable }
+        compose.waitUntil(5_000) { session.draftEditable }
         // The previous overlay's window must hand input focus back before touch injection reaches
         // the entry; otherwise the synthetic tap is dropped with no error.
         compose.waitUntil(5_000) { compose.activity.window.decorView.hasWindowFocus() }

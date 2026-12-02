@@ -10,16 +10,13 @@ import androidx.annotation.StringRes
 import android.app.usage.UsageStatsManager
 import android.content.Intent
 import android.graphics.drawable.Icon as AndroidIcon
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -30,9 +27,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
@@ -40,7 +36,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -53,11 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -69,9 +61,12 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import seeyuer.sayin.ui.AppSheetInsideMargin
@@ -86,7 +81,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -98,14 +92,14 @@ import seeyuer.sayin.BuildConfig
 import seeyuer.sayin.R
 import seeyuer.sayin.models.ModelCategory
 import seeyuer.sayin.asr.CloudIssue
+import seeyuer.sayin.asr.CloudProvider
 import seeyuer.sayin.asr.CloudSettingsStatus
 import seeyuer.sayin.asr.CloudSettings
 import seeyuer.sayin.asr.CloudSettingsState
-import seeyuer.sayin.asr.DoubaoAuth
-import seeyuer.sayin.asr.LocalSilence
 import seeyuer.sayin.data.ClientState
 import seeyuer.sayin.data.Connection
 import seeyuer.sayin.data.ForegroundApplication
+import seeyuer.sayin.data.OutboxKey
 import seeyuer.sayin.data.RootClipboardClient
 import seeyuer.sayin.designsystem.Appearance
 import seeyuer.sayin.designsystem.AppearanceMode
@@ -125,15 +119,7 @@ import seeyuer.sayin.ui.AppSendPolicy
 import seeyuer.sayin.ui.SpeakSession
 import seeyuer.sayin.ui.CloudEditorState
 import seeyuer.sayin.ui.CloudSettingsCard
-import seeyuer.sayin.ui.DraftTool
-import seeyuer.sayin.ui.DRAFT_TOOL_SIDE_CHOICE_MAX
-import seeyuer.sayin.ui.DraftToolEntry
-import seeyuer.sayin.ui.DraftToolSide
-import seeyuer.sayin.ui.DraftToolSurface
-import seeyuer.sayin.ui.DraftTools
-import seeyuer.sayin.ui.defaultDraftTools
-import seeyuer.sayin.ui.defaultQuickDraftTools
-import seeyuer.sayin.ui.moveDraftTool
+import seeyuer.sayin.ui.MobileHistoryPage
 import seeyuer.sayin.ui.plainTextButtonColors
 import seeyuer.sayin.ui.localization.AppLanguage
 import seeyuer.sayin.ui.localization.AppLanguages
@@ -144,9 +130,6 @@ import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
-import sh.calvin.reorderable.DragGestureDetector
-import sh.calvin.reorderable.ReorderableItem
-import sh.calvin.reorderable.rememberReorderableLazyListState
 import com.mikepenz.aboutlibraries.ui.compose.android.produceLibraries
 
 internal class HotwordsDraft(profiles: seeyuer.sayin.asr.CloudProfiles) {
@@ -162,7 +145,7 @@ internal class HotwordsDraft(profiles: seeyuer.sayin.asr.CloudProfiles) {
 internal enum class SettingsRoute(val parent: SettingsRoute?) {
     Root(null),
     SendPolicy(Root),
-    DraftToolbar(Root),
+    Draft(Root),
     Recognition(Root),
     Cloud(Recognition),
     Hotwords(Recognition),
@@ -179,6 +162,13 @@ internal enum class SettingsRoute(val parent: SettingsRoute?) {
     Privacy(Root),
     Storage(Root),
     LocalModels(Storage),
+    StorageData(Storage),
+    StorageImages(StorageData),
+    StorageText(StorageData),
+    StorageDrafts(StorageData),
+    StorageServiceUsage(StorageData),
+    StoragePolishUsage(StorageServiceUsage),
+    StorageSettings(StorageData),
     About(Root),
     Help(About),
     Licenses(About),
@@ -195,11 +185,19 @@ internal fun SettingsHost(
     onKeepAwake: (Boolean) -> Unit,
     onSubpageChange: (Boolean) -> Unit,
     initialRoute: SettingsRoute = SettingsRoute.Root,
+    onOpenDraft: () -> Unit,
+    onOpenPhrases: () -> Unit,
+    onOpenConnections: () -> Unit,
+    onHistoryAction: (OutboxKey, String) -> Unit,
+    loadHistoryImage: suspend (OutboxKey, Int) -> Bitmap?,
+    onHideHistory: (List<OutboxKey>) -> Unit,
 ) {
     var route by rememberSaveable { mutableStateOf(initialRoute) }
     var modelOrigin by rememberSaveable(initialRoute) { mutableStateOf<SettingsRoute?>(null) }
     LaunchedEffect(initialRoute) { route = initialRoute }
-    val cloudEditor = remember(cloudState.profiles) { CloudEditorState(cloudState.profiles) }
+    var cloudDetail by rememberSaveable { mutableStateOf<CloudProvider?>(null) }
+    val editedProvider = cloudDetail ?: cloudState.profiles.selected
+    val cloudEditor = remember(cloudState.profiles, editedProvider) { CloudEditorState(cloudState.profiles, editedProvider) }
     val hotwordsDraft = remember(cloudState.profiles.hotwords) { HotwordsDraft(cloudState.profiles) }
     var confirmLeave by remember { mutableStateOf(false) }
     var confirmClearUsage by remember { mutableStateOf(false) }
@@ -219,11 +217,16 @@ internal fun SettingsHost(
     }
     fun requestBack() { if (hasUnsavedChanges()) confirmLeave = true else leave() }
     val rootList = rememberLazyListState()
+    val cloudRecognitionScroll = rememberScrollState()
     val scrollStates = remember { mutableMapOf<SettingsRoute, androidx.compose.foundation.ScrollState>() }
     fun scrollFor(value: SettingsRoute) = scrollStates.getOrPut(value) { androidx.compose.foundation.ScrollState(0) }
     val configuration = LocalConfiguration.current
     val language = remember(configuration) { AppLanguages.current() }
     val context = LocalContext.current
+    val storage = rememberStorageManagement()
+    LaunchedEffect(route, storage) {
+        if (route == SettingsRoute.Storage || route == SettingsRoute.StorageData) storage.refresh()
+    }
     DisposableEffect(route) {
         onSubpageChange(route != SettingsRoute.Root)
         onDispose { }
@@ -252,16 +255,17 @@ internal fun SettingsHost(
         Column(Modifier.fillMaxSize().background(MiuixTheme.colorScheme.background)) {
             Box(Modifier.fillMaxWidth().height(52.dp)) {
             if (currentRoute == SettingsRoute.Root) RootTopBar()
-            else SettingsTopBar(stringResource(currentRoute.titleRes()), onBack = ::requestBack, actions = {
+            else SettingsTopBar(stringResource(if (currentRoute == SettingsRoute.Cloud) editedProvider.titleRes() else currentRoute.titleRes()), onBack = ::requestBack, actions = {
                 when (currentRoute) {
+                    SettingsRoute.Storage, SettingsRoute.StorageData -> StorageRefreshButton(storage)
                     SettingsRoute.Cloud -> TextButton(
                         stringResource(R.string.settings_hotwords_save),
                         onClick = { cloudEditor.save(cloudSettings) },
-                        enabled = !cloudState.busy && cloudEditor.dirty && cloudEditor.filled,
+                        enabled = !cloudState.busy && cloudState.issue != CloudIssue.Storage && cloudEditor.dirty && cloudEditor.filled,
                         minHeight = 40.dp,
                         colors = plainTextButtonColors(),
                     )
-                    SettingsRoute.PolishUsage -> TextButton(
+                    SettingsRoute.PolishUsage, SettingsRoute.StoragePolishUsage -> TextButton(
                         stringResource(R.string.polish_stats_clear),
                         onClick = { confirmClearUsage = true },
                         minHeight = 40.dp,
@@ -271,7 +275,7 @@ internal fun SettingsHost(
                         TextButton(
                             stringResource(R.string.settings_hotwords_save),
                             onClick = { cloudSettings.saveHotwords(hotwordsDraft.text) },
-                            enabled = !cloudState.busy && hotwordsDraft.dirty,
+                            enabled = !cloudState.busy && cloudState.issue != CloudIssue.Storage && hotwordsDraft.dirty,
                             minHeight = 40.dp,
                             colors = plainTextButtonColors(),
                         )
@@ -290,18 +294,47 @@ internal fun SettingsHost(
                     SettingsRoute.SendPolicy -> SendPolicyPage(
                         session, clientState, pageModifier, scrollFor(SettingsRoute.SendPolicy),
                     )
-                    SettingsRoute.DraftToolbar -> DraftToolbarPage(pageModifier)
+                    SettingsRoute.Draft -> {
+                        val connected = clientState.connection == Connection.ONLINE &&
+                            !clientState.paused && clientState.active
+                        val app = clientState.foregroundApplication
+                        val name = when {
+                            connected && app != null -> app.name
+                            connected -> stringResource(R.string.speak_computer_connected)
+                            clientState.connection != Connection.ONLINE ->
+                                stringResource(R.string.speak_computer_offline)
+                            clientState.paused -> stringResource(R.string.speak_computer_paused)
+                            else -> stringResource(R.string.speak_computer_unknown)
+                        }
+                        DraftSettingsPage(
+                            pageModifier,
+                            DraftSettingsPreviewData(
+                                name = name,
+                                icon = app?.icon?.takeIf { connected }?.asImageBitmap(),
+                                sendMode = session.effectiveSendMode(),
+                                showPolicy = connected && app != null,
+                            ),
+                        )
+                    }
                     SettingsRoute.Recognition -> RecognitionPage(
-                        session, cloudState, onOpenCloud = { route = SettingsRoute.Cloud },
+                        session, cloudState,
+                        onOpenCloud = { provider ->
+                            cloudDetail = provider
+                            scrollStates.remove(SettingsRoute.Cloud)
+                            cloudEditor.reveal = false
+                            route = SettingsRoute.Cloud
+                        },
+                        onSelectCloud = cloudSettings::select,
                         onOpenHotwords = { route = SettingsRoute.Hotwords },
                         onOpenModels = { openModels(SettingsRoute.Recognition) },
                         modifier = pageModifier,
-                        scroll = scrollFor(SettingsRoute.Recognition),
+                        offlineScroll = scrollFor(SettingsRoute.Recognition),
+                        cloudScroll = cloudRecognitionScroll,
                     )
                     SettingsRoute.Cloud -> CloudPage(cloudEditor, cloudSettings, cloudState,
                         onOpenHotwords = { route = SettingsRoute.Hotwords },
                         modifier = pageModifier, scroll = scrollFor(SettingsRoute.Cloud))
-                    SettingsRoute.Hotwords -> HotwordsPage(cloudSettings, cloudState, hotwordsDraft, onOpenCloud = { route = SettingsRoute.Cloud }, modifier = pageModifier, scroll = scrollFor(SettingsRoute.Hotwords))
+                    SettingsRoute.Hotwords -> HotwordsPage(cloudState, hotwordsDraft, modifier = pageModifier, scroll = scrollFor(SettingsRoute.Hotwords))
                     SettingsRoute.Translation -> TranslationPage(session, { openModels(SettingsRoute.Translation) },
                         modifier = pageModifier, scroll = scrollFor(SettingsRoute.Translation))
                     SettingsRoute.Polish -> PolishSettingsPage(session, pageModifier, scrollFor(SettingsRoute.Polish),
@@ -319,8 +352,35 @@ internal fun SettingsHost(
                     SettingsRoute.Background -> BackgroundPage(modifier = pageModifier, scroll = scrollFor(SettingsRoute.Background))
                     SettingsRoute.Clipboard -> ClipboardPage(modifier = pageModifier, scroll = scrollFor(SettingsRoute.Clipboard))
                     SettingsRoute.Privacy -> PrivacyPage(modifier = pageModifier, scroll = scrollFor(SettingsRoute.Privacy))
-                    SettingsRoute.Storage -> StoragePage(session, { openModels(null) },
-                        modifier = pageModifier, scroll = scrollFor(SettingsRoute.Storage))
+                    SettingsRoute.Storage -> StoragePage(
+                        storage, session.localModels.installed.size.takeIf { session.localModels.initialized },
+                        openModels = { openModels(null) }, modifier = pageModifier, scroll = scrollFor(SettingsRoute.Storage),
+                        openData = { route = SettingsRoute.StorageData },
+                    )
+                    SettingsRoute.StorageData -> StorageDataPage(
+                        storage, clientState, pageModifier, scrollFor(currentRoute), onOpen = { route = it },
+                    )
+                    SettingsRoute.StorageImages, SettingsRoute.StorageText -> Box(pageModifier.fillMaxWidth()) {
+                        MobileHistoryPage(
+                            clientState, onHistoryAction, loadHistoryImage, onHideHistory = onHideHistory,
+                            kind = if (currentRoute == SettingsRoute.StorageImages) "image" else "text",
+                        )
+                    }
+                    SettingsRoute.StorageDrafts -> StorageDataLinks(pageModifier, scrollFor(currentRoute)) {
+                        ArrowPreference(title = stringResource(R.string.settings_storage_draft), onClick = onOpenDraft)
+                        HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                        ArrowPreference(title = stringResource(R.string.assist_tab_phrases), onClick = onOpenPhrases)
+                    }
+                    SettingsRoute.StorageSettings -> StorageDataLinks(pageModifier, scrollFor(currentRoute)) {
+                        ArrowPreference(title = stringResource(R.string.nav_settings), onClick = { route = SettingsRoute.Root })
+                        HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                        ArrowPreference(title = stringResource(R.string.nav_connection), onClick = onOpenConnections)
+                    }
+                    SettingsRoute.StorageServiceUsage -> StorageServiceUsagePage(
+                        cloudSettings.costs, pageModifier, scrollFor(currentRoute),
+                        openPolishUsage = { route = SettingsRoute.StoragePolishUsage },
+                    )
+                    SettingsRoute.StoragePolishUsage -> PolishUsagePage(session, pageModifier, scrollFor(currentRoute))
                     SettingsRoute.LocalModels -> LocalModelStoragePage(session, pageModifier, scrollFor(SettingsRoute.LocalModels),
                         focusCategory = when (modelBack) {
                             SettingsRoute.Recognition -> ModelCategory.Recognition
@@ -380,11 +440,11 @@ private fun SettingsRoute.depth(): Int = parent?.let { it.depth() + 1 } ?: 0
 private fun SettingsRoute.titleRes(): Int = when (this) {
     SettingsRoute.Root -> R.string.settings_title
     SettingsRoute.SendPolicy -> R.string.settings_send_policy
-    SettingsRoute.DraftToolbar -> R.string.settings_draft_toolbar
+    SettingsRoute.Draft -> R.string.settings_draft
     SettingsRoute.Recognition -> R.string.settings_voice_recognition
     SettingsRoute.Cloud -> R.string.settings_cloud_title
     SettingsRoute.Hotwords -> R.string.settings_hotwords_title
-    SettingsRoute.Translation -> R.string.settings_translation_title
+    SettingsRoute.Translation -> R.string.settings_translation
     SettingsRoute.Polish -> R.string.settings_polish
     SettingsRoute.PolishServices -> R.string.polish_services
     SettingsRoute.PolishUsage -> R.string.polish_stats
@@ -396,6 +456,13 @@ private fun SettingsRoute.titleRes(): Int = when (this) {
     SettingsRoute.Clipboard -> R.string.settings_clipboard_title
     SettingsRoute.Privacy -> R.string.settings_privacy_title
     SettingsRoute.Storage -> R.string.settings_storage_title
+    SettingsRoute.StorageData -> R.string.settings_storage_data_title
+    SettingsRoute.StorageImages -> R.string.settings_storage_image_history
+    SettingsRoute.StorageText -> R.string.settings_storage_text_history
+    SettingsRoute.StorageDrafts -> R.string.settings_storage_drafts
+    SettingsRoute.StorageServiceUsage -> R.string.settings_storage_services
+    SettingsRoute.StoragePolishUsage -> R.string.polish_stats
+    SettingsRoute.StorageSettings -> R.string.settings_storage_settings
     SettingsRoute.LocalModels -> R.string.local_model_title
     SettingsRoute.About -> R.string.settings_about_title
     SettingsRoute.Help -> R.string.settings_help_title
@@ -606,244 +673,6 @@ private fun PolicyAppIcon(application: ForegroundApplication, size: androidx.com
     }
 }
 
-/**
- * Order and visibility of the draft card's tool row. Reordering previews locally and persists
- * only on a real pointer release, matching the phrase reorder rules; visibility commits at once.
- */
-@Composable
-internal fun DraftToolbarPage(modifier: Modifier) {
-    val context = LocalContext.current
-    var surface by rememberSaveable { mutableStateOf(DraftToolSurface.Page) }
-    val pageEntries by DraftTools.entriesFor(DraftToolSurface.Page).collectAsStateWithLifecycle()
-    val quickEntries by DraftTools.entriesFor(DraftToolSurface.Quick).collectAsStateWithLifecycle()
-    val pageSide by DraftTools.sideFor(DraftToolSurface.Page).collectAsStateWithLifecycle()
-    val quickSide by DraftTools.sideFor(DraftToolSurface.Quick).collectAsStateWithLifecycle()
-    var entries by remember { mutableStateOf(pageEntries) }
-    var side by remember { mutableStateOf(pageSide) }
-    var focusTarget by remember { mutableStateOf<String?>(null) }
-    val listState = rememberLazyListState()
-    LaunchedEffect(surface, pageEntries, quickEntries, pageSide, quickSide) {
-        if (surface == DraftToolSurface.Page) {
-            entries = pageEntries; side = pageSide
-        } else {
-            entries = quickEntries; side = quickSide
-        }
-    }
-    fun persist() { DraftTools.replace(context, surface, entries) }
-    fun toggle(tool: DraftTool, visible: Boolean) {
-        entries = entries.map { if (it.tool == tool) it.copy(visible = visible) else it }
-        persist()
-    }
-    fun move(tool: DraftTool, delta: Int) {
-        val index = entries.indexOfFirst { it.tool == tool }
-        if (index < 0) return
-        val target = (index + delta).coerceIn(0, entries.lastIndex)
-        if (target == index) return
-        val moved = entries.toMutableList()
-        moved.add(target, moved.removeAt(index))
-        entries = moved
-        persist()
-        focusTarget = tool.id
-    }
-    val reorderState = rememberReorderableLazyListState(listState, scrollThreshold = 48.dp) { from, to ->
-        val fromTool = DraftTool.entries.firstOrNull { it.id == from.key }
-        val toTool = DraftTool.entries.firstOrNull { it.id == to.key }
-        if (fromTool != null && toTool != null) entries = moveDraftTool(entries, fromTool, toTool)
-    }
-    LazyColumn(
-        state = listState,
-        modifier = modifier.testTag("settings-draft-toolbar"),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        item {
-            TabRowWithContour(
-                tabs = listOf(
-                    stringResource(R.string.settings_draft_toolbar_surface_page),
-                    stringResource(R.string.settings_draft_toolbar_surface_quick),
-                ),
-                selectedTabIndex = if (surface == DraftToolSurface.Quick) 1 else 0,
-                onTabSelected = { index ->
-                    surface = if (index == 1) DraftToolSurface.Quick else DraftToolSurface.Page
-                    val targetEntries = if (surface == DraftToolSurface.Page) pageEntries else quickEntries
-                    entries = targetEntries
-                    side = if (surface == DraftToolSurface.Page) pageSide else quickSide
-                },
-                colors = TabRowDefaults.tabRowColors(
-                    backgroundColor = MiuixTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MiuixTheme.colorScheme.onSurfaceSecondary,
-                    selectedBackgroundColor = MiuixTheme.colorScheme.surface,
-                    selectedContentColor = MiuixTheme.colorScheme.primary,
-                ),
-                modifier = Modifier.fillMaxWidth().testTag("settings-draft-toolbar-surface"),
-            )
-        }
-        item {
-            Text(
-                stringResource(R.string.settings_draft_toolbar_note),
-                Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-                fontSize = 12.sp, lineHeight = 18.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary,
-            )
-        }
-        // The row only stops spanning the card below four buttons, so the choice is offered then.
-        if (entries.count { it.visible } <= DRAFT_TOOL_SIDE_CHOICE_MAX) {
-            item {
-                Column(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                        .background(MiuixTheme.colorScheme.surface).padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        stringResource(R.string.settings_draft_toolbar_side),
-                        Modifier.padding(horizontal = 4.dp),
-                        fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary,
-                    )
-                    TabRowWithContour(
-                        tabs = listOf(
-                            stringResource(R.string.settings_draft_toolbar_side_left),
-                            stringResource(R.string.settings_draft_toolbar_side_right),
-                        ),
-                        selectedTabIndex = if (side == DraftToolSide.End) 1 else 0,
-                        onTabSelected = { index ->
-                            val chosen = if (index == 1) DraftToolSide.End else DraftToolSide.Start
-                            side = chosen
-                            DraftTools.setSide(context, surface, chosen)
-                        },
-                        colors = TabRowDefaults.tabRowColors(
-                            backgroundColor = MiuixTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MiuixTheme.colorScheme.onSurfaceSecondary,
-                            selectedBackgroundColor = MiuixTheme.colorScheme.surface,
-                            selectedContentColor = MiuixTheme.colorScheme.primary,
-                        ),
-                        modifier = Modifier.fillMaxWidth().testTag("settings-draft-toolbar-side"),
-                    )
-                }
-            }
-        }
-        itemsIndexed(entries, key = { _, entry -> entry.tool.id }) { index, entry ->
-            ReorderableItem(reorderState, key = entry.tool.id) { dragging ->
-                var released by remember { mutableStateOf(false) }
-                val gestureDetector = remember {
-                    DragGestureDetector { start, end, cancel, drag ->
-                        detectVerticalDragGestures(
-                            onDragStart = { released = false; start(it) },
-                            onDragEnd = { released = true; end() },
-                            onDragCancel = cancel,
-                            onVerticalDrag = { change, amount -> drag(change, Offset(0f, amount)) },
-                        )
-                    }
-                }
-                DraftToolRow(
-                    entry = entry,
-                    index = index,
-                    total = entries.size,
-                    dragging = dragging,
-                    focusTarget = focusTarget,
-                    onFocusHandled = { focusTarget = null },
-                    onMove = { delta -> move(entry.tool, delta) },
-                    onVisibleChange = { toggle(entry.tool, it) },
-                    gripModifier = Modifier.draggableHandle(
-                        dragGestureDetector = gestureDetector,
-                        onDragStopped = { if (released) persist() },
-                    ),
-                )
-            }
-        }
-        item {
-            TextButton(
-                stringResource(R.string.settings_draft_toolbar_reset),
-                onClick = {
-                    entries = if (surface == DraftToolSurface.Page) defaultDraftTools() else defaultQuickDraftTools()
-                    side = DraftToolSide.Start
-                    DraftTools.reset(context, surface)
-                },
-                minHeight = 48.dp,
-                colors = plainTextButtonColors(),
-                modifier = Modifier.fillMaxWidth().testTag("settings-draft-toolbar-reset"),
-            )
-        }
-    }
-}
-
-@Composable
-private fun DraftToolRow(
-    entry: DraftToolEntry,
-    index: Int,
-    total: Int,
-    dragging: Boolean,
-    focusTarget: String?,
-    onFocusHandled: () -> Unit,
-    onMove: (Int) -> Unit,
-    onVisibleChange: (Boolean) -> Unit,
-    gripModifier: Modifier,
-) {
-    val label = stringResource(entry.tool.labelRes)
-    val reorderDescription = stringResource(R.string.assist_reorder_for, label)
-    val positionDescription = stringResource(R.string.assist_moved, index + 1, total)
-    val moveUp = stringResource(R.string.assist_move_up)
-    val moveDown = stringResource(R.string.assist_move_down)
-    val reorderLabel = stringResource(R.string.assist_reorder)
-    val gripFocus = remember(entry.tool.id) { FocusRequester() }
-    val shape = RoundedCornerShape(16.dp)
-    val elevation by animateDpAsState(
-        if (dragging) 6.dp else 0.dp,
-        spring(stiffness = Spring.StiffnessMediumLow),
-    )
-    LaunchedEffect(focusTarget) {
-        if (focusTarget == entry.tool.id) {
-            runCatching { gripFocus.requestFocus() }
-            onFocusHandled()
-        }
-    }
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp)
-            .shadow(elevation, shape)
-            .clip(shape)
-            .background(MiuixTheme.colorScheme.surface),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            Modifier.size(48.dp).focusRequester(gripFocus).focusable()
-                .onPreviewKeyEvent { event ->
-                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    when (event.key) {
-                        Key.DirectionUp -> { onMove(-1); true }
-                        Key.DirectionDown -> { onMove(1); true }
-                        else -> false
-                    }
-                }
-                .then(gripModifier)
-                .semantics {
-                    contentDescription = reorderDescription
-                    role = Role.Button
-                    stateDescription = positionDescription
-                    customActions = listOf(
-                        CustomAccessibilityAction(moveUp) { onMove(-1); true },
-                        CustomAccessibilityAction(moveDown) { onMove(1); true },
-                    )
-                }
-                .testTag("draft-tool-grip-${entry.tool.id}"),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                VoiceLinkIcon.GripVertical.vector,
-                reorderLabel,
-                Modifier.size(22.dp),
-                tint = MiuixTheme.colorScheme.onSurfaceSecondary,
-            )
-        }
-        Icon(entry.tool.icon.vector, null, Modifier.size(22.dp), tint = MiuixTheme.colorScheme.onSurfaceSecondary)
-        Spacer(Modifier.width(12.dp))
-        Text(label, Modifier.weight(1f), fontSize = 15.sp, maxLines = 1)
-        Switch(
-            checked = entry.visible,
-            onCheckedChange = onVisibleChange,
-            colors = settingsSwitchColors(),
-            modifier = Modifier.padding(end = 12.dp).testTag("draft-tool-visible-${entry.tool.id}"),
-        )
-    }
-}
-
 @Composable
 private fun RootPage(
     session: SpeakSession,
@@ -856,10 +685,6 @@ private fun RootPage(
     listState: androidx.compose.foundation.lazy.LazyListState,
 ) {
     val context = LocalContext.current
-    val pageToolEntries by DraftTools.entriesFor(DraftToolSurface.Page).collectAsStateWithLifecycle()
-    val quickToolEntries by DraftTools.entriesFor(DraftToolSurface.Quick).collectAsStateWithLifecycle()
-    val shownToolCount = pageToolEntries.count { it.visible }
-    val shownQuickToolCount = quickToolEntries.count { it.visible }
     val appName = stringResource(R.string.app_name)
     var tileHelp by remember { mutableStateOf(false) }
     val engine = session.lastVoiceSource
@@ -883,10 +708,16 @@ private fun RootPage(
             stringResource(R.string.settings_engine_local_no_model)
         else -> stringResource(R.string.settings_engine_local_no_selection)
     }
+    val translationProfile = session.currentTranslationModel.languageProfile
+    val translationDirection = session.translationDirection
+    val locale = LocalConfiguration.current.locales[0]
     val translationSummary = when {
         !session.localModels.initialized -> stringResource(R.string.settings_translation_summary_loading)
         session.translationModelReady -> stringResource(
             R.string.settings_translation_summary_model,
+            translationProfile.language(translationDirection.source)?.displayName(locale)
+                ?: stringResource(R.string.local_model_auto_language),
+            checkNotNull(translationProfile.language(translationDirection.target)).displayName(locale),
             session.currentTranslationModel.displayName,
         )
         else -> stringResource(R.string.settings_translation_summary_missing)
@@ -934,9 +765,7 @@ private fun RootPage(
                 ArrowPreference(
                     title = stringResource(R.string.settings_polish),
                     summary = polishSummary,
-                    startAction = {
-                        Icon(VoiceLinkIcon.Ai.vector, null, Modifier.size(24.dp))
-                    },
+                    startAction = startIcon(VoiceLinkIcon.Ai),
                     onClick = { onOpen(SettingsRoute.Polish) },
                 )
             }
@@ -971,11 +800,11 @@ private fun RootPage(
         item {
             SettingsCard {
                 ArrowPreference(
-                    title = stringResource(R.string.settings_draft_toolbar),
-                    summary = stringResource(R.string.settings_draft_toolbar_summary, shownToolCount, shownQuickToolCount),
-                    startAction = startIcon(VoiceLinkIcon.Clipboard),
-                    modifier = Modifier.testTag("settings-draft-toolbar"),
-                    onClick = { onOpen(SettingsRoute.DraftToolbar) },
+                    title = stringResource(R.string.settings_draft),
+                    summary = stringResource(R.string.settings_draft_summary),
+                    startAction = startIcon(VoiceLinkIcon.Input),
+                    modifier = Modifier.testTag("settings-draft"),
+                    onClick = { onOpen(SettingsRoute.Draft) },
                 )
                 val appearance by Appearance.mode.collectAsStateWithLifecycle()
                 val appearanceModes = AppearanceMode.entries
@@ -1029,7 +858,7 @@ private fun RootPage(
 }
 
 @Composable
-private fun settingsSwitchColors() = SwitchDefaults.switchColors(
+internal fun settingsSwitchColors() = SwitchDefaults.switchColors(
     checkedTrackColor = MiuixTheme.colorScheme.primary,
     checkedThumbColor = MiuixTheme.colorScheme.onPrimary,
     uncheckedTrackColor = if (MiuixTheme.colorScheme.background.luminance() < .5f) YuePalette.Neutral700 else YuePalette.Neutral300,
@@ -1055,162 +884,13 @@ internal fun startIcon(icon: VoiceLinkIcon): @Composable () -> Unit = {
 }
 
 @Composable
-private fun RecognitionPage(
-    session: SpeakSession,
-    cloudState: CloudSettingsState,
-    onOpenCloud: () -> Unit,
-    onOpenHotwords: () -> Unit,
-    onOpenModels: () -> Unit,
-    modifier: Modifier,
-    scroll: androidx.compose.foundation.ScrollState,
-) {
-    val engine = session.lastVoiceSource
-    val cloudConfigured = cloudState.config != null
-    val cloudError = cloudState.issue == CloudIssue.Storage
-    val canChangeEngine = !session.busy && !session.requestLocked && !session.translation.running &&
-        !session.translationStopping && !session.translationPreparing
-    val cloud = engine == SpeakInputSource.Cloud
-    val note = when {
-        cloud && cloudError -> stringResource(R.string.settings_engine_cloud_read_error)
-        cloud && !cloudConfigured -> stringResource(R.string.settings_cloud_need_config)
-        cloud -> stringResource(R.string.settings_cloud_upload_note)
-        else -> stringResource(R.string.settings_local_private_note)
-    }
-    val warning = cloud && (cloudError || !cloudConfigured)
-    val noteColor = if (warning) warningColor() else MiuixTheme.colorScheme.onSurfaceSecondary
-    val hotwordCount = cloudState.profiles.hotwords.size
-    Column(
-        modifier = modifier.verticalScroll(scroll).padding(horizontal = 20.dp, vertical = 16.dp),
-    ) {
-        Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
-            Column(Modifier.padding(16.dp)) {
-                TabRowWithContour(
-                    tabs = listOf(
-                        stringResource(R.string.settings_engine_local),
-                        stringResource(R.string.settings_engine_cloud),
-                    ),
-                    selectedTabIndex = if (cloud) 1 else 0,
-                    onTabSelected = {
-                        if (canChangeEngine) session.selectSource(if (it == 1) SpeakInputSource.Cloud else SpeakInputSource.Local)
-                    },
-                    colors = TabRowDefaults.tabRowColors(
-                        backgroundColor = MiuixTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = MiuixTheme.colorScheme.onSurfaceSecondary,
-                        selectedBackgroundColor = MiuixTheme.colorScheme.surface,
-                        selectedContentColor = MiuixTheme.colorScheme.primary,
-                    ),
-                    modifier = Modifier.fillMaxWidth().alpha(if (canChangeEngine) 1f else .5f).testTag("settings-recognition-engine"),
-                )
-                Row(Modifier.fillMaxWidth().padding(top = 11.dp, start = 3.dp, end = 3.dp), verticalAlignment = Alignment.Top) {
-                    Icon((if (cloud) VoiceLinkIcon.Cloud else VoiceLinkIcon.Shield).vector, null, Modifier.size(14.dp), tint = noteColor)
-                    Spacer(Modifier.width(7.dp))
-                    Text(note, fontSize = 11.5.sp, lineHeight = 17.sp, color = noteColor)
-                }
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        if (cloud) {
-            // Only the selected engine's settings stay on screen; the tab is the engine choice.
-            Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
-                Column {
-                    BasicComponent(
-                        title = stringResource(cloudState.profiles.selected.titleRes()),
-                        summary = stringResource(R.string.cloud_streaming),
-                        startAction = startIcon(VoiceLinkIcon.Cloud),
-                        endActions = {
-                            Text(cloudStatusText(cloudState), fontSize = 13.sp, color = cloudStatusColor(cloudState))
-                            Spacer(Modifier.width(4.dp))
-                            Icon(VoiceLinkIcon.ChevronRight.vector, null, Modifier.size(17.dp),
-                                tint = MiuixTheme.colorScheme.onSurfaceSecondary)
-                        },
-                        onClick = onOpenCloud,
-                    )
-                    HorizontalDivider()
-                    BasicComponent(
-                        title = stringResource(R.string.settings_hotwords),
-                        startAction = startIcon(VoiceLinkIcon.Input),
-                        endActions = {
-                            Text(
-                                if (cloudConfigured) stringResource(R.string.settings_hotwords_count_only, hotwordCount)
-                                else stringResource(R.string.settings_hotwords_cloud_required),
-                                fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary,
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Icon(VoiceLinkIcon.ChevronRight.vector, null, Modifier.size(17.dp),
-                                tint = MiuixTheme.colorScheme.onSurfaceSecondary)
-                        },
-                        enabled = cloudConfigured && !cloudState.busy,
-                        onClick = onOpenHotwords,
-                    )
-                }
-            }
-        } else {
-            ModelSettingsContent(session, ModelCategory.Recognition, onOpenModels)
-        }
-
-        Spacer(Modifier.height(12.dp))
-        Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
-            if (!cloud) {
-                WindowDropdownPreference(
-                    title = stringResource(R.string.settings_local_silence_end),
-                    summary = stringResource(R.string.settings_local_silence_end_summary),
-                    items = listOf(
-                        stringResource(R.string.settings_local_silence_2s),
-                        stringResource(R.string.settings_local_silence_25s),
-                        stringResource(R.string.settings_local_silence_3s),
-                    ),
-                    selectedIndex = LocalSilence.options.indexOf(session.localSilenceMillis),
-                    enabled = !session.busy && !session.continuousDictation,
-                    onSelectedIndexChange = { session.changeLocalSilenceMillis(LocalSilence.options[it]) },
-                )
-                HorizontalDivider()
-            }
-            SwitchPreference(
-                title = stringResource(R.string.settings_continuous_dictation),
-                summary = stringResource(if (cloud) R.string.settings_continuous_dictation_summary
-                    else R.string.settings_local_continuous_dictation_summary),
-                checked = session.continuousDictation,
-                enabled = !session.busy,
-                switchColors = settingsSwitchColors(),
-                modifier = Modifier.testTag("settings-continuous-dictation"),
-                onCheckedChange = session::changeContinuousDictation,
-            )
-        }
-
-        Text(stringResource(R.string.settings_recognition_short_note), Modifier.padding(top = 12.dp, start = 4.dp),
-            fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
-    }
-}
-
-@Composable
 private fun SectionLabel(text: String, modifier: Modifier = Modifier) {
     Text(text, modifier, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
         color = MiuixTheme.colorScheme.onSurfaceSecondary)
 }
 
 @Composable
-private fun warningColor(): Color = if (MiuixTheme.colorScheme.background.luminance() < .5f) YuePalette.WarningDark else YuePalette.WarningLight
-
-@Composable
-private fun successColor(): Color = if (MiuixTheme.colorScheme.background.luminance() < .5f) YuePalette.SuccessDark else YuePalette.SuccessLight
-
-@Composable
-private fun cloudStatusText(state: CloudSettingsState): String = when {
-    state.issue == CloudIssue.Storage -> stringResource(R.string.settings_engine_cloud_read_error)
-    state.busy -> stringResource(R.string.cloud_saving)
-    state.config != null -> stringResource(R.string.settings_engine_cloud_configured_short)
-    else -> stringResource(R.string.settings_engine_cloud_missing_short)
-}
-
-@Composable
-private fun cloudStatusColor(state: CloudSettingsState): Color = when {
-    state.issue == CloudIssue.Storage -> MiuixTheme.colorScheme.error
-    state.busy -> MiuixTheme.colorScheme.primary
-    state.config != null -> successColor()
-    else -> warningColor()
-}
+internal fun warningColor(): Color = if (MiuixTheme.colorScheme.background.luminance() < .5f) YuePalette.WarningDark else YuePalette.WarningLight
 
 @Composable
 private fun CloudPage(editor: CloudEditorState, settings: CloudSettings, state: CloudSettingsState,
@@ -1223,37 +903,27 @@ private fun CloudPage(editor: CloudEditorState, settings: CloudSettings, state: 
 
 @Composable
 private fun HotwordsPage(
-    settings: CloudSettings,
     state: CloudSettingsState,
     draft: HotwordsDraft,
-    onOpenCloud: () -> Unit,
     modifier: Modifier,
     scroll: androidx.compose.foundation.ScrollState,
 ) {
-    val config = state.config
-    if (config == null) {
-        Column(modifier.verticalScroll(scroll).padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            NoticeText(stringResource(R.string.settings_hotwords_configure_first))
-            TextButton(stringResource(R.string.settings_cloud_service), onClick = onOpenCloud, minHeight = 48.dp,
-                colors = ButtonDefaults.textButtonColorsPrimary())
-        }
-        return
-    }
+    val words = draft.text.lineSequence().map(String::trim).filter(String::isNotEmpty).distinct().toList()
     Column(modifier.verticalScroll(scroll).padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TextField(
             value = draft.text,
             onValueChange = { if (it.length <= 4096) draft.text = it },
             modifier = Modifier.fillMaxWidth().testTag("settings-hotwords"),
             label = stringResource(R.string.settings_hotwords),
-            enabled = !state.busy,
+            enabled = !state.busy && state.issue != CloudIssue.Storage,
             maxLines = 12,
         )
         NoticeText(stringResource(R.string.settings_hotwords_help))
         Text(
             stringResource(
                 R.string.settings_hotwords_count,
-                draft.text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.distinct().count(),
-                draft.text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.sumOf { it.length },
+                words.size,
+                words.sumOf(String::length),
             ),
             fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary,
         )
@@ -1281,8 +951,8 @@ private fun TranslationPage(
     modifier: Modifier,
     scroll: androidx.compose.foundation.ScrollState,
 ) {
-    Column(modifier.verticalScroll(scroll).padding(horizontal = 20.dp, vertical = 16.dp)) {
-        ModelSettingsContent(session, ModelCategory.Translation, onOpenModels)
+    Column(modifier.verticalScroll(scroll).padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 16.dp)) {
+        TranslationModelSettingsContent(session, onOpenModels)
         Spacer(Modifier.height(8.dp))
         ModelFootnote(VoiceLinkIcon.Shield, stringResource(R.string.settings_translation_private))
     }
@@ -1359,6 +1029,7 @@ private fun BallPage(modifier: Modifier, scroll: androidx.compose.foundation.Scr
         QuickEntryService.DOUBLE_CARD to stringResource(R.string.settings_ball_double_card),
         QuickEntryService.DOUBLE_RECORD to stringResource(R.string.settings_ball_double_record),
     )
+    val selectedDoubleIndex = doubleOptions.indexOfFirst { it.first == doubleAction }.coerceAtLeast(0)
     val hiddenSummary = when {
         !usageAccess -> stringResource(R.string.settings_ball_hidden_apps_permission)
         hiddenPackages.isEmpty() -> stringResource(R.string.settings_ball_hidden_apps_none)
@@ -1369,62 +1040,6 @@ private fun BallPage(modifier: Modifier, scroll: androidx.compose.foundation.Scr
         )
     }
     Column(modifier.verticalScroll(scroll).padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SettingsCard {
-            SwitchPreference(
-                title = stringResource(R.string.settings_floating_ball),
-                summary = stringResource(if (denied) R.string.quick_overlay_denied else R.string.quick_overlay_help),
-                checked = enabled,
-                startAction = startIcon(VoiceLinkIcon.Phone),
-                switchColors = settingsSwitchColors(),
-                modifier = Modifier.testTag("quick-ball"),
-                onCheckedChange = { checked ->
-                    if (!checked) {
-                        context.stopService(Intent(context, QuickEntryService::class.java))
-                        QuickEntryService.enabled(context, false); enabled = false; denied = false
-                    } else if (Build.VERSION.SDK_INT >= 33) {
-                        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    } else requestOverlay()
-                },
-            )
-            HorizontalDivider()
-            WindowDropdownPreference(
-                title = stringResource(R.string.settings_ball_double),
-                items = doubleOptions.map { it.second },
-                selectedIndex = doubleOptions.indexOfFirst { it.first == doubleAction }.coerceAtLeast(0),
-                startAction = startIcon(VoiceLinkIcon.Phone),
-                onSelectedIndexChange = { index ->
-                    doubleOptions.getOrNull(index)?.let {
-                        doubleAction = it.first
-                        QuickEntryService.setDoubleAction(context, it.first)
-                    }
-                },
-            )
-            HorizontalDivider()
-            BasicComponent(
-                title = stringResource(R.string.settings_ball_hidden_apps),
-                summary = stringResource(R.string.settings_ball_hidden_apps_help),
-                startAction = startIcon(VoiceLinkIcon.Phone),
-                endActions = {
-                    Text(
-                        hiddenSummary,
-                        fontSize = 13.sp,
-                        color = if (usageAccess) MiuixTheme.colorScheme.onSurfaceSecondary else warningColor(),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Icon(
-                        VoiceLinkIcon.ChevronRight.vector,
-                        null,
-                        Modifier.size(17.dp),
-                        tint = MiuixTheme.colorScheme.onSurfaceSecondary,
-                    )
-                },
-                onClick = {
-                    if (usageAccess) hiddenAppsOpen = true
-                    else usageAccessPermission.launch(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-                },
-                modifier = Modifier.testTag("ball-hidden-apps"),
-            )
-        }
         val minPeek = BallGeometry.effectivePeekFraction(size, BallGeometry.MIN_PEEK_FRACTION)
         LaunchedEffect(minPeek) {
             if (peek < minPeek) {
@@ -1447,7 +1062,7 @@ private fun BallPage(modifier: Modifier, scroll: androidx.compose.foundation.Scr
                         onClick = { QuickEntryService.resetPosition(context) },
                         enabled = enabled,
                         minHeight = 36.dp,
-                        insideMargin = PaddingValues(horizontal = 4.dp),
+                        insideMargin = PaddingValues(horizontal = 12.dp),
                         colors = ButtonDefaults.buttonColors(
                             color = Color.Transparent,
                             contentColor = MiuixTheme.colorScheme.primary,
@@ -1511,14 +1126,94 @@ private fun BallPage(modifier: Modifier, scroll: androidx.compose.foundation.Scr
                         )
                     }
                 }
-                Text(stringResource(R.string.settings_ball_preview_expanded), fontSize = 11.5.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceSecondary)
-                Text(
-                    stringResource(R.string.settings_ball_preview_peek, (peek * 100).roundToInt(),
-                        visible.roundToInt(), opacity.roundToInt()),
-                    fontSize = 11.5.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary,
-                )
+                Row(
+                    Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    BallGestureHint(
+                        VoiceLinkIcon.Move,
+                        stringResource(R.string.settings_ball_gesture_drag),
+                        stringResource(R.string.settings_ball_gesture_move),
+                        Modifier.weight(1f).fillMaxHeight(),
+                    )
+                    BallGestureHint(
+                        VoiceLinkIcon.Tap,
+                        stringResource(R.string.settings_ball_gesture_tap),
+                        stringResource(R.string.settings_ball_gesture_expand),
+                        Modifier.weight(1f).fillMaxHeight(),
+                    )
+                }
+                Row(
+                    Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    BallGestureHint(
+                        VoiceLinkIcon.DoubleTap,
+                        stringResource(R.string.settings_ball_gesture_double_tap),
+                        stringResource(R.string.settings_ball_gesture_execute_action),
+                        Modifier.weight(1f).fillMaxHeight(),
+                    )
+                    BallGestureHint(
+                        VoiceLinkIcon.LongPress,
+                        stringResource(R.string.settings_ball_gesture_long_press),
+                        stringResource(R.string.settings_ball_gesture_open_menu),
+                        Modifier.weight(1f).fillMaxHeight(),
+                    )
+                }
             }
+        }
+        SettingsCard {
+            SwitchPreference(
+                title = stringResource(R.string.settings_floating_ball),
+                summary = stringResource(if (denied) R.string.quick_overlay_denied else R.string.quick_overlay_help),
+                checked = enabled,
+                switchColors = settingsSwitchColors(),
+                modifier = Modifier.testTag("quick-ball"),
+                onCheckedChange = { checked ->
+                    if (!checked) {
+                        context.stopService(Intent(context, QuickEntryService::class.java))
+                        QuickEntryService.enabled(context, false); enabled = false; denied = false
+                    } else if (Build.VERSION.SDK_INT >= 33) {
+                        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else requestOverlay()
+                },
+            )
+            HorizontalDivider()
+            WindowDropdownPreference(
+                title = stringResource(R.string.settings_ball_double),
+                items = doubleOptions.map { it.second },
+                selectedIndex = selectedDoubleIndex,
+                onSelectedIndexChange = { index ->
+                    doubleOptions.getOrNull(index)?.let {
+                        doubleAction = it.first
+                        QuickEntryService.setDoubleAction(context, it.first)
+                    }
+                },
+            )
+            HorizontalDivider()
+            BasicComponent(
+                title = stringResource(R.string.settings_ball_hidden_apps),
+                summary = stringResource(R.string.settings_ball_hidden_apps_help),
+                endActions = {
+                    Text(
+                        hiddenSummary,
+                        fontSize = 13.sp,
+                        color = if (usageAccess) MiuixTheme.colorScheme.onSurfaceSecondary else warningColor(),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        VoiceLinkIcon.ChevronRight.vector,
+                        null,
+                        Modifier.size(17.dp),
+                        tint = MiuixTheme.colorScheme.onSurfaceSecondary,
+                    )
+                },
+                onClick = {
+                    if (usageAccess) hiddenAppsOpen = true
+                    else usageAccessPermission.launch(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                },
+                modifier = Modifier.testTag("ball-hidden-apps"),
+            )
         }
         SettingsCard {
             BallColorRow(
@@ -1646,7 +1341,6 @@ private fun BallPage(modifier: Modifier, scroll: androidx.compose.foundation.Scr
                 },
             )
         }
-        NoticeText(stringResource(R.string.settings_ball_note))
         NoticeText(stringResource(R.string.settings_ball_fullscreen_note))
     }
     customTarget?.let { target ->
@@ -1952,6 +1646,42 @@ private fun loadLaunchableApps(context: Context): List<HiddenAppEntry> {
 }
 
 @Composable
+private fun BallGestureHint(
+    icon: VoiceLinkIcon,
+    gesture: String,
+    action: String,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MiuixTheme.colorScheme
+    val label = stringResource(R.string.settings_ball_gesture_format, gesture, action)
+    val gestureStart = label.indexOf(gesture)
+    Row(
+        modifier.heightIn(min = 36.dp)
+            .background(colors.surfaceContainerHigh, RoundedCornerShape(10.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon.vector, null, Modifier.size(16.dp), tint = colors.onSurfaceSecondary)
+        Text(
+            buildAnnotatedString {
+                append(label)
+                if (gestureStart >= 0) {
+                    addStyle(
+                        SpanStyle(color = colors.onSurface, fontWeight = FontWeight.SemiBold),
+                        gestureStart,
+                        gestureStart + gesture.length,
+                    )
+                }
+            },
+            fontSize = 12.sp,
+            color = colors.onSurfaceSecondary,
+            style = MiuixTheme.textStyles.main.copy(lineBreak = LineBreak.Heading),
+        )
+    }
+}
+
+@Composable
 private fun BallColorRow(
     title: String,
     options: List<Pair<Int, Int>>,
@@ -2098,38 +1828,6 @@ private fun PrivacyCard(title: Int, body: Int) {
 }
 
 @Composable
-private fun AboutPage(onOpenHelp: () -> Unit, onOpenLicenses: () -> Unit, onOpenDiagnostics: () -> Unit, modifier: Modifier, scroll: androidx.compose.foundation.ScrollState) {
-    val context = LocalContext.current
-    Column(modifier.verticalScroll(scroll).padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.sayin_brand), null, Modifier.size(40.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(stringResource(R.string.app_name), fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Text(stringResource(R.string.settings_about_summary, BuildConfig.VERSION_NAME),
-                    fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
-                if (BuildConfig.DEBUG) Text(stringResource(R.string.settings_debug_build), fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
-                }
-            }
-        }
-        SettingsCard {
-            ArrowPreference(title = stringResource(R.string.settings_about_help),
-                startAction = startIcon(VoiceLinkIcon.Clipboard), onClick = onOpenHelp)
-            ArrowPreference(title = stringResource(R.string.settings_about_homepage),
-                startAction = startIcon(VoiceLinkIcon.Cloud), onClick = {
-                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/jinghu-moon/SayIn"))) }
-                })
-            ArrowPreference(title = stringResource(R.string.settings_about_licenses),
-                summary = stringResource(R.string.settings_about_licenses_summary),
-                startAction = startIcon(VoiceLinkIcon.Shield), onClick = onOpenLicenses)
-            ArrowPreference(title = stringResource(R.string.settings_about_diagnostics),
-                summary = stringResource(R.string.settings_about_diagnostics_summary),
-                startAction = startIcon(VoiceLinkIcon.Settings), onClick = onOpenDiagnostics)
-        }
-    }
-}
-
-@Composable
 private fun LicensesPage(modifier: Modifier) {
     val context = LocalContext.current
     val libs = produceLibraries(R.raw.aboutlibraries).value
@@ -2255,86 +1953,6 @@ private fun LicensesPage(modifier: Modifier) {
             }
         }
     }
-}
-
-@Composable
-private fun StoragePage(session: SpeakSession, openModels: () -> Unit, modifier: Modifier, scroll: androidx.compose.foundation.ScrollState) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var sizes by remember { mutableStateOf<Pair<Long, Long>?>(null) }
-    var clearing by remember { mutableStateOf(false) }
-    var refresh by remember { mutableIntStateOf(0) }
-    LaunchedEffect(refresh) {
-        sizes = withContext(Dispatchers.IO) {
-            val data = fileSize(context.filesDir) + fileSize(context.noBackupFilesDir) +
-                fileSize(File(context.dataDir, "databases")) +
-                fileSize(File(context.dataDir, "shared_prefs"))
-            val cache = fileSize(context.cacheDir) + (context.externalCacheDir?.let(::fileSize) ?: 0L)
-            data to cache
-        }
-    }
-    Column(modifier.verticalScroll(scroll).padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SettingsCard {
-            DiagnosticRow(stringResource(R.string.settings_storage_data), sizes?.let { Formatter.formatFileSize(context, it.first) } ?: stringResource(R.string.settings_storage_calculating))
-            DiagnosticRow(stringResource(R.string.settings_storage_cache), sizes?.let { Formatter.formatFileSize(context, it.second) } ?: stringResource(R.string.settings_storage_calculating))
-            DiagnosticRow(stringResource(R.string.settings_storage_used), sizes?.let { Formatter.formatFileSize(context, it.first + it.second) } ?: stringResource(R.string.settings_storage_calculating))
-        }
-        SettingsCard {
-            ArrowPreference(
-                title = stringResource(R.string.local_model_title),
-                startAction = startIcon(VoiceLinkIcon.Computer),
-                endActions = {
-                    Text(if (session.localModels.initialized) Formatter.formatFileSize(context, session.localModels.installed.values.sum())
-                        else stringResource(R.string.settings_storage_calculating))
-                },
-                onClick = openModels,
-                modifier = Modifier.testTag("settings-local-models"),
-            )
-        }
-        NoticeText(stringResource(R.string.settings_storage_note))
-        if ((sizes?.second ?: 0L) > 0L) {
-            Button(
-                onClick = {
-                    if (clearing) return@Button
-                    clearing = true
-                    scope.launch {
-                        withContext(Dispatchers.IO) { context.cacheDir.listFiles()?.forEach { it.deleteRecursively() } }
-                        clearing = false
-                        refresh++
-                    }
-                },
-                enabled = !clearing,
-                minHeight = 48.dp,
-                cornerRadius = 16.dp,
-                colors = ButtonDefaults.buttonColorsPrimary(),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Icon(VoiceLinkIcon.Clear.vector, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.settings_storage_clear_cache))
-            }
-        } else if (sizes != null) {
-            NoticeText(stringResource(R.string.settings_storage_empty_cache))
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            TextButton(stringResource(R.string.settings_storage_refresh), onClick = { refresh++ },
-                minHeight = 44.dp, colors = plainTextButtonColors(),
-                modifier = Modifier.weight(1f))
-            TextButton(stringResource(R.string.settings_storage_open_system), onClick = {
-                runCatching {
-                    context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.parse("package:${context.packageName}")))
-                }
-            }, minHeight = 44.dp, colors = plainTextButtonColors(), modifier = Modifier.weight(1f))
-        }
-    }
-}
-
-private fun fileSize(file: File): Long {
-    if (!file.exists()) return 0L
-    if (file.isFile) return file.length()
-    return file.listFiles()?.sumOf(::fileSize) ?: 0L
 }
 
 @Composable

@@ -21,7 +21,7 @@ internal data class CloudRecognitionResult(val text: String, val usage: CloudUsa
 
 internal sealed interface CloudFrame {
     data class Json(val text: String) : CloudFrame
-    data class Audio(val bytes: ByteString) : CloudFrame
+    data class Audio(val bytes: ByteString, val pcmSamples: Int = 0) : CloudFrame
 }
 
 internal data class CloudEvent(
@@ -33,7 +33,7 @@ internal data class CloudEvent(
 
 internal interface CloudStreamingTask {
     val request: Request
-    val start: CloudFrame
+    val start: CloudFrame?
     val needsReadyEvent: Boolean
     val chunkBytes: Int
     fun audio(chunk: ByteArray): CloudFrame
@@ -50,13 +50,22 @@ internal suspend fun recognizeCloud(
     openSource: () -> PcmSource,
     onListening: () -> Unit,
     onTranscript: (String) -> Unit,
+    costs: CloudCostStore? = null,
+    probe: Boolean = false,
 ): CloudRecognitionResult {
-    val task = when (val credentials = config.credentials) {
+    val task = cloudTask(config)
+    return if (costs == null) streamCloud(task, cloudWebSocketClient, 10_000, openSource, onListening, onTranscript)
+    else costs.track(config.provider, probe) { progress ->
+        streamCloud(task, cloudWebSocketClient, 10_000, openSource, onListening, onTranscript, progress)
+    }
+}
+
+internal fun cloudTask(config: CloudConfiguration): CloudStreamingTask =
+    when (val credentials = config.credentials) {
         is DoubaoCredentials -> DoubaoRecognition().task(credentials, config.hotwords)
         is QwenCredentials -> QwenRecognition().task(credentials, config.hotwords)
+        is TencentCredentials -> TencentRecognition(checkNotNull(config.provider.tencentModel)).task(credentials, config.hotwords)
     }
-    return streamCloud(task, cloudWebSocketClient, 10_000, openSource, onListening, onTranscript)
-}
 
 internal suspend fun streamCloud(
     task: CloudStreamingTask,
@@ -65,13 +74,29 @@ internal suspend fun streamCloud(
     openSource: () -> PcmSource,
     onListening: () -> Unit,
     onTranscript: (String) -> Unit,
+    onBillingProgress: (CloudBillingProgress) -> Unit = {},
 ): CloudRecognitionResult = withContext(Dispatchers.IO) {
     val opened = CompletableDeferred<Unit>()
     val ready = CompletableDeferred<Unit>()
     val final = CompletableDeferred<CloudRecognitionResult>()
     val ending = AtomicBoolean(false)
     var transcript = ""
-    var usage: CloudUsage? = null
+    val billingLock = Any()
+    var billing = CloudBillingProgress()
+    var billingOpen = true
+    fun report(samples: Int = 0, usage: CloudUsage? = null): CloudUsage? = synchronized(billingLock) {
+        if (billingOpen) {
+            val merged = if (usage == null) billing.usage
+                else CloudUsage(usage.inputTokens ?: billing.usage?.inputTokens,
+                    usage.outputTokens ?: billing.usage?.outputTokens)
+            val next = CloudBillingProgress(billing.sentSamples + samples, merged)
+            if (next != billing) {
+                billing = next
+                onBillingProgress(next)
+            }
+        }
+        billing.usage
+    }
     fun fail(error: CloudRecognitionException) {
         opened.completeExceptionally(error)
         ready.completeExceptionally(error)
@@ -86,11 +111,12 @@ internal suspend fun streamCloud(
             try {
                 val event = task.receive(frame)
                 if (event.ready) ready.complete(Unit)
-                event.usage?.let { reported ->
-                    usage = CloudUsage(reported.inputTokens ?: usage?.inputTokens, reported.outputTokens ?: usage?.outputTokens)
-                }
                 if (event.finished && !ending.get()) throw CloudRecognitionException(CloudIssue.Protocol, "final-before-end")
-                event.transcript?.let { transcript = it; onTranscript(it) }
+                val usage = report(usage = event.usage)
+                event.transcript?.let {
+                    transcript = it
+                    if (!event.finished) onTranscript(it)
+                }
                 if (event.finished) final.complete(CloudRecognitionResult(transcript, usage))
             } catch (error: Exception) {
                 fail(error as? CloudRecognitionException ?: CloudRecognitionException(CloudIssue.Protocol, "response"))
@@ -113,7 +139,7 @@ internal suspend fun streamCloud(
             if (!final.isCompleted) fail(CloudRecognitionException(CloudIssue.Network))
         }
     })
-    fun send(frame: CloudFrame) {
+    fun send(frame: CloudFrame) = synchronized(billingLock) {
         val sent = when (frame) {
             is CloudFrame.Json -> socket.send(frame.text)
             is CloudFrame.Audio -> {
@@ -122,6 +148,7 @@ internal suspend fun streamCloud(
             }
         }
         if (!sent) throw CloudRecognitionException(CloudIssue.Network)
+        if (frame is CloudFrame.Audio && frame.pcmSamples > 0) report(samples = frame.pcmSamples)
     }
     suspend fun checkTask() {
         coroutineContext.ensureActive()
@@ -135,7 +162,7 @@ internal suspend fun streamCloud(
         val sessionReady = withTimeoutOrNull(12_000) {
             opened.await()
             checkTask()
-            send(task.start)
+            task.start?.let(::send)
             if (task.needsReadyEvent) ready.await()
             true
         }
@@ -166,6 +193,7 @@ internal suspend fun streamCloud(
         send(frames.last())
         withTimeoutOrNull(finishTimeoutMs) { final.await() } ?: throw CloudRecognitionException(CloudIssue.Timeout)
     } finally {
+        synchronized(billingLock) { billingOpen = false }
         socket.cancel()
         source?.requestStop()
         source?.close()
@@ -180,3 +208,5 @@ internal fun encodePcm16(samples: FloatArray): ByteArray = ByteArray(samples.siz
         bytes[index * 2 + 1] = (pcm shr 8).toByte()
     }
 }
+
+internal fun Char.isAsciiWord() = this in '0'..'9' || this in 'a'..'z' || this in 'A'..'Z'

@@ -47,12 +47,14 @@ internal data class PolishCatalogModel(
     val name: String,
     val providerId: String,
     val reasoning: Boolean,
-    val inputUsdPerMillion: Double?,
-    val outputUsdPerMillion: Double?,
-    val cacheReadUsdPerMillion: Double?,
-    val cacheWriteUsdPerMillion: Double? = null,
+    val inputPerMillion: Double?,
+    val outputPerMillion: Double?,
+    val cacheReadPerMillion: Double?,
+    val cacheWritePerMillion: Double? = null,
     val tiers: List<PolishPriceTier> = emptyList(),
     val schedule: PolishPriceSchedule? = null,
+    val currency: String = "USD",
+    val priceSource: String = "basellm",
 )
 
 internal data class PolishCatalog(
@@ -62,18 +64,22 @@ internal data class PolishCatalog(
     val modelsByProvider: Map<String, List<PolishCatalogModel>>,
 ) {
     fun modelsFor(provider: PolishProvider): List<PolishCatalogModel> =
-        when (provider) {
-            PolishProvider.DeepSeek -> modelsByProvider["deepseek"].orEmpty()
-            PolishProvider.Qwen -> (modelsByProvider["alibaba-cn"].orEmpty() + modelsByProvider["alibaba"].orEmpty())
-                .distinctBy { it.id }
-            PolishProvider.OpenAi -> modelsByProvider["openai"].orEmpty()
-            PolishProvider.Anthropic -> modelsByProvider["anthropic"].orEmpty()
-            PolishProvider.Custom -> emptyList()
-        }
+        provider.catalogEndpoints.values.distinct().flatMap { modelsByProvider[it].orEmpty() }.distinctBy { it.id }
 
     companion object {
-        private val providerIds = setOf("deepseek", "alibaba", "alibaba-cn", "openai", "anthropic")
+        private val providerIds = PolishProvider.entries.flatMap { it.catalogEndpoints.values }.toSet()
+        private val domesticProviders = PolishProvider.entries.flatMap { it.domesticCatalogs }.toSet()
         private val textOutput = "text"
+
+        // Mainland reference rates per million text tokens. Prefer native CNY pricing in an updated feed.
+        private val mainlandPrices = mapOf(
+            ("alibaba-cn" to "qwen3.8-flash") to (PolishPriceRates(.8, 2.7, .1, 1.25)
+                to "https://help.aliyun.com/zh/model-studio/qwen3-8-flash"),
+            ("moonshotai-cn" to "kimi-k3.1-pro") to (PolishPriceRates(13.0, 68.0, 1.3, 13.0)
+                to "https://platform.kimi.com/docs/pricing/chat"),
+            ("tencent-tokenhub" to "hy4-flash") to (PolishPriceRates(.5, 2.0, .02, null)
+                to "https://cloud.tencent.com/document/product/1823/130055"),
+        )
 
         fun parse(json: JSONObject, version: String, source: String, fetchedAt: String): PolishCatalog {
             val providers = mutableMapOf<String, List<PolishCatalogModel>>()
@@ -86,22 +92,39 @@ internal data class PolishCatalog(
                         if (model.optString("status") == "deprecated") return@forEach
                         val outputs = model.optJSONObject("modalities")?.optJSONArray("output")
                         if (outputs != null && !outputs.contains(textOutput)) return@forEach
-                        val cost = model.optJSONObject("cost")
+                        val modelId = model.optString("id").ifBlank { key }
+                        val defaultCost = model.optJSONObject("cost")
+                        val domesticCost = defaultCost?.optJSONObject("currency_options")?.optJSONObject("CNY")
+                            ?.takeIf { providerId in domesticProviders && it.has("input") && it.has("output") }
+                        val cost = domesticCost ?: defaultCost
+                        val nativeCurrency = if (domesticCost != null) "CNY" else cost?.optString("currency", "USD") ?: "USD"
+                        val direct = mainlandPrices[providerId to modelId].takeUnless { nativeCurrency == "CNY" }
+                        val directRates = direct?.first
+                        val currency = if (direct != null) "CNY" else nativeCurrency
                         add(PolishCatalogModel(
-                            id = model.optString("id").ifBlank { key },
+                            id = modelId,
                             name = model.optString("name").ifBlank { key },
                             providerId = providerId,
                             reasoning = model.optBoolean("reasoning"),
-                            inputUsdPerMillion = cost?.optDouble("input")?.takeIf { !it.isNaN() },
-                            outputUsdPerMillion = cost?.optDouble("output")?.takeIf { !it.isNaN() },
-                            cacheReadUsdPerMillion = cost?.optDouble("cache_read")?.takeIf { !it.isNaN() },
-                            cacheWriteUsdPerMillion = cost?.optDouble("cache_write")?.takeIf { !it.isNaN() },
-                            tiers = cost?.optJSONArray("tiers")?.let(::parseTiers).orEmpty(),
-                            schedule = cost?.optJSONObject("schedule")?.let(::parseSchedule),
+                            inputPerMillion = if (directRates != null) directRates.input else cost?.finiteRate("input"),
+                            outputPerMillion = if (directRates != null) directRates.output else cost?.finiteRate("output"),
+                            cacheReadPerMillion = if (directRates != null) directRates.cacheRead else cost?.finiteRate("cache_read"),
+                            cacheWritePerMillion = if (directRates != null) directRates.cacheWrite else cost?.finiteRate("cache_write"),
+                            tiers = if (direct != null) emptyList() else cost?.optJSONArray("tiers")?.let(::parseTiers).orEmpty(),
+                            schedule = if (direct != null) null else cost?.optJSONObject("schedule")?.let(::parseSchedule),
+                            currency = currency,
+                            priceSource = direct?.second ?: "basellm",
                         ))
                     }
                 }.distinctBy { it.id }.sortedBy { it.name.lowercase() }
-                providers[providerId] = list
+                val missing = mainlandPrices.filterKeys { (id, model) ->
+                    id == "tencent-tokenhub" && id == providerId && list.none { it.id == model } && !models.has(model)
+                }.map { (key, price) ->
+                    val (rates, source) = price
+                    PolishCatalogModel(key.second, key.second, providerId, false, rates.input, rates.output,
+                        rates.cacheRead, rates.cacheWrite, currency = "CNY", priceSource = source)
+                }
+                providers[providerId] = list + missing
             }
             return PolishCatalog(version, source, fetchedAt, providers)
         }
@@ -312,3 +335,5 @@ internal object PolishCatalogScheduler {
 
 private fun JSONObject.allKeys(): List<String> = buildList { val iterator = keys(); while (iterator.hasNext()) add(iterator.next()) }
 private fun JSONArray.contains(value: String): Boolean = (0 until length()).any { optString(it) == value }
+
+private fun JSONObject.finiteRate(key: String): Double? = optDouble(key).takeIf { it.isFinite() && it >= 0.0 }

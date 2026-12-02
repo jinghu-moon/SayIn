@@ -7,8 +7,10 @@ import androidx.lifecycle.ViewModelProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import seeyuer.sayin.ui.DraftTextAppearance
 import seeyuer.sayin.ui.DraftTools
 import seeyuer.sayin.ui.VoiceLinkViewModel
+import seeyuer.sayin.asr.CloudCostStore
 import seeyuer.sayin.asr.CloudSettings
 import seeyuer.sayin.data.EncryptedPhraseStorage
 import seeyuer.sayin.data.PhraseLibrary
@@ -20,6 +22,7 @@ class SayInApplication : Application(), ViewModelStoreOwner {
     private val models by lazy { ViewModelProvider(this, ViewModelProvider.AndroidViewModelFactory.getInstance(this)) }
     private var initializedModel: VoiceLinkViewModel? = null
     internal val model get() = models[VoiceLinkViewModel::class.java].also { initializedModel = it }
+    internal val cloudCosts by lazy { CloudCostStore(this) }
     internal val cloudSettings get() = models[CloudSettings::class.java]
 
     /** One encrypted quick-phrase library for the full page and the quick card. */
@@ -31,6 +34,7 @@ class SayInApplication : Application(), ViewModelStoreOwner {
         super.onCreate()
         Appearance.init(this)
         DraftTools.init(this)
+        DraftTextAppearance.init(this)
         phrases = PhraseLibrary(EncryptedPhraseStorage(this), phraseScope).apply { start() }
     }
 

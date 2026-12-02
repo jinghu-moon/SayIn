@@ -149,6 +149,7 @@ struct Shared {
     receiver: Receiver,
     identity: HostIdentity,
     computer_name: Option<String>,
+    computer_kind: Option<&'static str>,
     address: SocketAddr,
     pairing: AsyncMutex<Option<Pairing>>,
     snapshot: Mutex<NetworkSnapshot>,
@@ -264,6 +265,7 @@ impl NetworkService {
             receiver,
             identity,
             computer_name: crate::discovery::computer_name(),
+            computer_kind: crate::computer_kind::detect(),
             address,
             pairing: AsyncMutex::new(None),
             snapshot: Mutex::new(NetworkSnapshot {
@@ -882,7 +884,7 @@ async fn pair(shared: &Shared, socket: &mut Socket, value: Value, source: IpAddr
         send(
             socket,
             &json!({"v":3,"t":"pair_candidate","host_id":shared.identity.host_id,
-            "host_name":shared.computer_name,"pair_id":id,"token":encode(&token)}),
+            "host_name":shared.computer_name,"host_kind":shared.computer_kind,"pair_id":id,"token":encode(&token)}),
         )
         .await?;
         let saved = tokio::select! {
@@ -1035,7 +1037,7 @@ async fn authenticated(
     let mut display = foreground::Display::default();
     let image_binding = image_channel::ControlBinding::new(shared, &session)?;
     send(socket,&json!({"v":3,"t":"welcome","session_id":session.id(),"host_id":shared.identity.host_id,
-        "host_name":shared.computer_name,"pair_id":session.device(),"state_rev":control.state_rev,
+        "host_name":shared.computer_name,"host_kind":shared.computer_kind,"pair_id":session.device(),"state_rev":control.state_rev,
         "paused":control.paused,"pause_reason":control.pause_reason,"target":control.target,
         "image":image_binding.description(),
         "capabilities":if shared.receiver.image_store().is_some() {vec!["text","auto_text","key_enter","control","query","image"]} else {vec!["text","auto_text","key_enter","control","query"]},"limits":{"max_message_bytes":65536,"max_submit_bytes":32768,

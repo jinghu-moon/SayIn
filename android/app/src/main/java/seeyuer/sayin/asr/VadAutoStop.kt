@@ -7,15 +7,14 @@ import com.k2fsa.sherpa.onnx.VadModelConfig
 import java.io.Closeable
 
 /**
- * Streaming Silero VAD wrapper. All timing lives here; sherpa's internal
- * min-speech/min-silence settings are deliberately not used for product endpoints.
+ * Computes streaming Silero probabilities for the shared recording endpoint timer.
  */
 internal class VadAutoStop(
     context: Context,
     model: String = DEFAULT_MODEL,
     autoFinish: Boolean = true,
     private val defaultThreshold: Float = 0.45f,
-    localSilenceMillis: Int? = null,
+    silenceMillis: Int = LocalSilence.DefaultMillis,
 ) : Closeable {
     private val vad = Vad(
         assetManager = context.applicationContext.assets,
@@ -36,7 +35,7 @@ internal class VadAutoStop(
         ),
     )
     private val frame = FloatArray(WINDOW_SIZE)
-    private val timer = VadEndpointTimer(autoFinish = autoFinish, localSilenceMillis = localSilenceMillis)
+    private val timer = VadEndpointTimer(autoFinish = autoFinish, silenceMillis = silenceMillis)
     val retainedSampleEnd: Int?
         get() = timer.lastPossibleVoiceSample.takeIf { it > 0 }?.let {
             // Keep 200 ms of real context and one VAD window of boundary uncertainty.

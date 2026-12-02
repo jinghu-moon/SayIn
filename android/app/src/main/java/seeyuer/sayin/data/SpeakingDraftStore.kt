@@ -11,6 +11,9 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONObject
+import seeyuer.sayin.translation.TranslationDirection
+
+internal const val SPEAKING_DRAFT_MAX_LENGTH = 64_000
 
 /** Only text, selection and request identity survive a restart; never microphone or auto-send consent. */
 internal data class SavedSpeakingDraft(
@@ -20,6 +23,8 @@ internal data class SavedSpeakingDraft(
     val translationTemplate: String? = null, val translationShown: Boolean = false,
     val requestTranslated: Boolean = false,
     val requestHostId: String? = null, val requestPairId: String? = null,
+    val requestSelection: IntRange? = null,
+    val translationDirection: TranslationDirection? = null,
 )
 
 internal class SpeakingDraftStore(context: Context, suffix: String = "") {
@@ -64,27 +69,46 @@ internal class SpeakingDraftStore(context: Context, suffix: String = "") {
         check(value.getInt("version") == 1)
         val text = value.getString("text")
         val start = value.getInt("start"); val end = value.getInt("end")
-        require(text.length <= 64_000 && start in 0..text.length && end in 0..text.length)
+        require(text.length <= SPEAKING_DRAFT_MAX_LENGTH && start in 0..text.length && end in 0..text.length)
         val translated = value.optString("translationText").takeIf { value.has("translationText") && !value.isNull("translationText") }
         val modelHash = value.optString("translationModelSha256").takeIf { it.isNotEmpty() }
         val template = value.optString("translationTemplate").takeIf { it.isNotEmpty() }
-        require(translated == null || translated.length <= 64_000 && modelHash?.matches(Regex("[0-9a-f]{64}")) == true && !template.isNullOrBlank())
+        val direction = value.optString("translationDirection").takeIf { it.isNotEmpty() }?.let {
+            requireNotNull(TranslationDirection.decode(it))
+        }
+        require(translated == null || translated.length <= SPEAKING_DRAFT_MAX_LENGTH &&
+            modelHash?.matches(Regex("[0-9a-f]{64}")) == true && !template.isNullOrBlank())
         val hostId = value.optString("requestHostId").takeIf { it.isNotEmpty() }?.let(::validId)
         val pairId = value.optString("requestPairId").takeIf { it.isNotEmpty() }?.let(::validId)
         require((hostId == null) == (pairId == null))
+        val requestId = value.optString("requestId").takeIf { it.isNotEmpty() }?.let(::validId)
+        val requestText = value.optString("requestText").takeIf { it.isNotEmpty() }
+        val requestTranslated = value.optBoolean("requestTranslated")
+        val requestSelection = if (value.has("requestSelectionStart") || value.has("requestSelectionEnd")) {
+            val first = value.getInt("requestSelectionStart")
+            val endExclusive = value.getInt("requestSelectionEnd")
+            require(requestId != null && requestText != null &&
+                first in 0 until endExclusive && endExclusive <= SPEAKING_DRAFT_MAX_LENGTH &&
+                endExclusive - first == requestText.length)
+            first until endExclusive
+        } else null
         return SavedSpeakingDraft(validId(value.getString("id")), text, start, end,
-            value.optString("requestId").takeIf { it.isNotEmpty() }?.let(::validId),
-            value.optString("requestText").takeIf { it.isNotEmpty() }, value.optString("requestState").takeIf { it.isNotEmpty() },
-            translated, modelHash, template, value.optBoolean("translationShown"), value.optBoolean("requestTranslated"),
-            hostId, pairId)
+            requestId, requestText, value.optString("requestState").takeIf { it.isNotEmpty() },
+            translated, modelHash, template, value.optBoolean("translationShown"), requestTranslated,
+            hostId, pairId, requestSelection, direction)
     }
     fun seal(value: SavedSpeakingDraft, createKey: Boolean): ByteArray {
-        require(value.text.length <= 64_000 && (value.translationText?.length ?: 0) <= 64_000)
+        require(value.text.length <= SPEAKING_DRAFT_MAX_LENGTH &&
+            (value.translationText?.length ?: 0) <= SPEAKING_DRAFT_MAX_LENGTH)
         val json = JSONObject().put("version", 1).put("id", value.id).put("text", value.text).put("start", value.start).put("end", value.end)
             .put("requestId", value.requestId).put("requestText", value.requestText).put("requestState", value.requestState)
             .put("requestHostId", value.requestHostId).put("requestPairId", value.requestPairId)
             .put("translationText", value.translationText).put("translationModelSha256", value.translationModelSha256)
             .put("translationTemplate", value.translationTemplate).put("translationShown", value.translationShown).put("requestTranslated", value.requestTranslated)
+            .put("translationDirection", value.translationDirection?.encode())
+        value.requestSelection?.let {
+            json.put("requestSelectionStart", it.first).put("requestSelectionEnd", it.last + 1)
+        }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key(createKey))
         cipher.updateAAD("SayIn/speaking/v1".toByteArray())

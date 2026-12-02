@@ -141,11 +141,10 @@ class SpeakInformationInstrumentedTest {
                     changed.paused -> R.string.speak_computer_paused; else -> R.string.speak_computer_unknown }
                 compose.onNodeWithTag("foreground-application").assertContentDescriptionContains(context.getString(resource), substring = true)
                 compose.onNodeWithTag("foreground-application-icon").assertDoesNotExist()
-                compose.onNodeWithTag("foreground-application-fallback").assertIsDisplayed()
             }
             compose.runOnIdle { receiver = state.copy(foregroundApplication = ForegroundApplication("No icon")) }
             compose.onNodeWithTag("foreground-application-icon").assertDoesNotExist()
-            compose.onNodeWithTag("foreground-application-fallback").assertIsDisplayed()
+            compose.onNodeWithTag("foreground-application").assertContentDescriptionContains("No icon", substring = true)
         } finally { compose.runOnIdle { if (::session.isInitialized) session.close() } }
     }
 }

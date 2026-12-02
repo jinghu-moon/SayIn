@@ -365,6 +365,15 @@ internal fun ImagePreviewDialog(
         image = loaded?.asImageBitmap()
         failed = loaded == null
     }
+    FullscreenImagePreview(image, failed, onDismiss)
+}
+
+@Composable
+internal fun FullscreenImagePreview(
+    image: ImageBitmap?,
+    failed: Boolean = false,
+    onDismiss: () -> Unit,
+) {
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     Dialog(onDismissRequest = onDismiss,
@@ -372,12 +381,11 @@ internal fun ImagePreviewDialog(
         val screen = LocalConfiguration.current
         Box(Modifier.requiredSize(screen.screenWidthDp.dp, screen.screenHeightDp.dp)
             .background(Color.Black).testTag("image-preview-dialog")) {
-            val shown = image
-            if (shown == null) {
+            if (image == null) {
                 if (failed) Text(stringResource(R.string.image_preview_failed), Modifier.align(Alignment.Center),
                     color = Color.White, fontSize = 13.sp)
                 else CircularProgressIndicator(Modifier.align(Alignment.Center), size = 28.dp, strokeWidth = 2.dp)
-            } else Image(shown, stringResource(R.string.image_preview),
+            } else Image(image, stringResource(R.string.image_preview),
                 Modifier.fillMaxSize()
                     .graphicsLayer(scaleX = scale, scaleY = scale, translationX = offset.x, translationY = offset.y)
                     .pointerInput(Unit) {

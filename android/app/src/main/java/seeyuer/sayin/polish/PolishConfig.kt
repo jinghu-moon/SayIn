@@ -18,8 +18,36 @@ internal enum class PolishProtocol { Chat, Messages }
 internal enum class PolishAuth { Bearer, XApiKey }
 internal enum class PolishMaxTokensField { MaxTokens, MaxCompletionTokens }
 internal enum class PolishThinking { None, DisabledLow }
-internal enum class PolishProvider(val id: String) {
-    DeepSeek("deepseek"), Qwen("qwen"), OpenAi("openai"), Anthropic("anthropic"), Custom("custom");
+internal enum class PolishProvider(
+    val id: String,
+    val catalogEndpoints: Map<String, String> = emptyMap(),
+    val domesticCatalogs: Set<String> = emptySet(),
+    val requestStreamUsage: Boolean = false,
+) {
+    DeepSeek("deepseek", mapOf("https://api.deepseek.com" to "deepseek",
+        "https://api.deepseek.com/v1" to "deepseek"), setOf("deepseek"), true),
+    Qwen("qwen", mapOf("https://dashscope.aliyuncs.com/compatible-mode/v1" to "alibaba-cn",
+        "https://dashscope-intl.aliyuncs.com/compatible-mode/v1" to "alibaba"), setOf("alibaba-cn"), true),
+    OpenAi("openai", mapOf("https://api.openai.com/v1" to "openai"), requestStreamUsage = true),
+    Anthropic("anthropic", mapOf("https://api.anthropic.com/v1" to "anthropic")),
+    Meta("meta", mapOf("https://api.meta.ai/v1" to "meta"), requestStreamUsage = true),
+    Sub2Api("sub2api"),
+    NewApi("newapi"),
+    Mistral("mistral", mapOf("https://api.mistral.ai/v1" to "mistral",
+        "https://api.mistral.ai/openai/v1" to "mistral")),
+    Gemini("gemini", mapOf("https://generativelanguage.googleapis.com/v1beta/openai" to "google")),
+    Kimi("kimi", mapOf("https://api.moonshot.cn/v1" to "moonshotai-cn",
+        "https://api.moonshot.ai/v1" to "moonshotai"), setOf("moonshotai-cn"), true),
+    Hunyuan("hunyuan", mapOf("https://tokenhub.tencentmaas.com/v1" to "tencent-tokenhub",
+        "https://tokenhub.tencentmaas.cn/v1" to "tencent-tokenhub"), setOf("tencent-tokenhub"), true),
+    Doubao("doubao", mapOf("https://ark.cn-beijing.volces.com/api/v3" to "volcengine"),
+        setOf("volcengine"), true),
+    Zai("zai", mapOf("https://open.bigmodel.cn/api/paas/v4" to "zhipuai",
+        "https://api.z.ai/api/paas/v4" to "zai"), setOf("zhipuai")),
+    Custom("custom");
+
+    val usesGateway: Boolean get() = this == Sub2Api || this == NewApi || this == Custom
+
     companion object {
         fun from(value: String) = entries.firstOrNull { it.id == value } ?: Custom
     }
@@ -40,15 +68,14 @@ internal data class PolishConfig(
     val revision: Long = 1L,
 ) {
     val normalizedBaseUrl: String get() = baseUrl.trim().trimEnd('/')
-    val officialCatalogProvider: String? get() = when (Triple(provider, protocol, normalizedBaseUrl)) {
-        Triple(PolishProvider.DeepSeek, PolishProtocol.Chat, "https://api.deepseek.com"),
-        Triple(PolishProvider.DeepSeek, PolishProtocol.Chat, "https://api.deepseek.com/v1") -> "deepseek"
-        Triple(PolishProvider.Qwen, PolishProtocol.Chat, "https://dashscope.aliyuncs.com/compatible-mode/v1") -> "alibaba-cn"
-        Triple(PolishProvider.Qwen, PolishProtocol.Chat, "https://dashscope-intl.aliyuncs.com/compatible-mode/v1") -> "alibaba"
-        Triple(PolishProvider.OpenAi, PolishProtocol.Chat, "https://api.openai.com/v1") -> "openai"
-        Triple(PolishProvider.Anthropic, PolishProtocol.Messages, "https://api.anthropic.com/v1") -> "anthropic"
-        else -> null
+    val officialCatalogProvider: String? get() {
+        val expected = if (provider == PolishProvider.Anthropic) PolishProtocol.Messages else PolishProtocol.Chat
+        if (protocol != expected) return null
+        val path = if (protocol == PolishProtocol.Messages) "/messages" else "/chat/completions"
+        return provider.catalogEndpoints[normalizedBaseUrl.removeSuffix(path)]
     }
+    val preferredCurrency: String get() = if (officialCatalogProvider in provider.domesticCatalogs) "CNY" else "USD"
+
     val fingerprint: String get() = sha256(
         listOf(id, provider.id, protocol.name, normalizedBaseUrl, model.trim(), auth.name,
             apiVersion, maxTokensField.name, thinking.name).joinToString("\u0000")
@@ -82,6 +109,10 @@ internal data class PolishConfig(
         .put("fingerprint", fingerprint)
 
     companion object {
+        private fun chatPreset(provider: PolishProvider, model: String): PolishConfig =
+            PolishConfig(provider, PolishProtocol.Chat, provider.catalogEndpoints.keys.firstOrNull().orEmpty(),
+                model, "", PolishAuth.Bearer, "", PolishMaxTokensField.MaxTokens, PolishThinking.None)
+
         val presets: List<PolishConfig> = listOf(
             PolishConfig(PolishProvider.DeepSeek, PolishProtocol.Chat, "https://api.deepseek.com",
                 "deepseek-flash", "", PolishAuth.Bearer, "", PolishMaxTokensField.MaxTokens, PolishThinking.None),
@@ -93,6 +124,15 @@ internal data class PolishConfig(
             PolishConfig(PolishProvider.Anthropic, PolishProtocol.Messages, "https://api.anthropic.com/v1",
                 "claude-haiku-5-5", "", PolishAuth.XApiKey, "2026-10-21",
                 PolishMaxTokensField.MaxTokens, PolishThinking.DisabledLow),
+            chatPreset(PolishProvider.Meta, "muse-spark-1.3"),
+            chatPreset(PolishProvider.Sub2Api, ""),
+            chatPreset(PolishProvider.NewApi, ""),
+            chatPreset(PolishProvider.Mistral, "mistral-small-latest"),
+            chatPreset(PolishProvider.Gemini, "gemini-3.1-flash-lite"),
+            chatPreset(PolishProvider.Kimi, "kimi-k3.1-pro"),
+            chatPreset(PolishProvider.Hunyuan, "hy4-flash"),
+            chatPreset(PolishProvider.Doubao, "doubao-seed-2-0-lite-260428"),
+            chatPreset(PolishProvider.Zai, "glm-5.3-flash"),
         )
 
         fun preset(provider: PolishProvider, key: String = ""): PolishConfig =

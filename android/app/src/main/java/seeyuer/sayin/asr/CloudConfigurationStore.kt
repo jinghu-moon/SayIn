@@ -58,6 +58,9 @@ internal class CloudConfigurationStore(context: Context, private val suffix: Str
             qwen = json.optJSONObject("qwen")?.let {
                 QwenCredentials(it.getString("apiKey"), it.getString("workspaceId"))
             },
+            tencent = json.optJSONObject("tencent")?.let {
+                TencentCredentials(it.getString("appId"), it.getString("secretId"), it.getString("secretKey"))
+            },
             hotwords = List(words.length()) { words.getString(it) },
         )
     }
@@ -70,6 +73,9 @@ internal class CloudConfigurationStore(context: Context, private val suffix: Str
         }
         profiles.qwen?.let {
             json.put("qwen", JSONObject().put("apiKey", it.apiKey).put("workspaceId", it.workspaceId))
+        }
+        profiles.tencent?.let {
+            json.put("tencent", JSONObject().put("appId", it.appId).put("secretId", it.secretId).put("secretKey", it.secretKey))
         }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key(true))

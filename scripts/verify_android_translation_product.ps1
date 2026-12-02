@@ -104,7 +104,7 @@ try {
     $directory = Join-Path $projectRoot "android/local-translation/results/$DeviceSerial-product-$BuildType-import"
     New-Item -ItemType Directory -Force -Path $directory | Out-Null
     $output | Set-Content (Join-Path $directory 'instrumentation.txt') -Encoding utf8
-    $pattern = if ($BuildType -eq 'debug' -and $IncludeSessionRegression) { 'OK \(12 tests\)' } else { 'OK \(1 test\)' }
+    $pattern = if ($BuildType -eq 'debug' -and $IncludeSessionRegression) { 'OK \(15 tests\)' } else { 'OK \(1 test\)' }
     if ($LASTEXITCODE -ne 0 -or ($output -join "`n") -notmatch $pattern) { $output | Write-Output; throw 'Product JNI verification failed.' }
     Invoke-Checked { & $adb -s $DeviceSerial pull "$remoteDirectory/product-native-report.json" (Join-Path $directory 'product-native-report.json') }
     Write-Output "Isolated product ${BuildType}: real translation JNI and co-resident ASR verification passed."

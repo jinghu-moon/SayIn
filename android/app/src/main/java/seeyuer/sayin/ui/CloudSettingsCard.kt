@@ -1,17 +1,11 @@
 package seeyuer.sayin.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -21,36 +15,41 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import seeyuer.sayin.R
 import seeyuer.sayin.asr.*
-import seeyuer.sayin.designsystem.YuePalette
 import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
 import top.yukonga.miuix.kmp.basic.*
-import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
 
-internal class CloudEditorState(profiles: CloudProfiles) {
+internal class CloudEditorState(profiles: CloudProfiles, val provider: CloudProvider) {
     var auth by mutableStateOf(DoubaoAuth.AppKey)
     var appKey by mutableStateOf("")
     var appId by mutableStateOf("")
     var token by mutableStateOf("")
     var qwenKey by mutableStateOf("")
     var workspaceId by mutableStateOf("")
+    var tencentAppId by mutableStateOf("")
+    var tencentSecretId by mutableStateOf("")
+    var tencentSecretKey by mutableStateOf("")
     var reveal by mutableStateOf(false)
     private var base = profiles
 
     init { reset(profiles) }
 
-    val dirty: Boolean get() = when (base.selected) {
+    val dirty: Boolean get() = when (provider) {
         CloudProvider.Doubao -> {
             val saved = base.doubao
             auth != (saved?.auth ?: DoubaoAuth.AppKey) || appKey != saved?.appKey.orEmpty() ||
                 appId != saved?.appId.orEmpty() || token != saved?.accessToken.orEmpty()
         }
         CloudProvider.Qwen -> qwenKey != base.qwen?.apiKey.orEmpty() || workspaceId != base.qwen?.workspaceId.orEmpty()
+        CloudProvider.Tencent, CloudProvider.TencentGeneral -> tencentAppId != base.tencent?.appId.orEmpty() ||
+            tencentSecretId != base.tencent?.secretId.orEmpty() || tencentSecretKey != base.tencent?.secretKey.orEmpty()
     }
-    val filled: Boolean get() = when (base.selected) {
+    val filled: Boolean get() = when (provider) {
         CloudProvider.Doubao -> if (auth == DoubaoAuth.AppKey) appKey.isNotBlank() else appId.isNotBlank() && token.isNotBlank()
         CloudProvider.Qwen -> qwenKey.isNotBlank() && workspaceId.isNotBlank()
+        CloudProvider.Tencent, CloudProvider.TencentGeneral ->
+            tencentAppId.isNotBlank() && tencentSecretId.isNotBlank() && tencentSecretKey.isNotBlank()
     }
 
     fun reset(profiles: CloudProfiles) {
@@ -61,16 +60,21 @@ internal class CloudEditorState(profiles: CloudProfiles) {
         token = profiles.doubao?.accessToken.orEmpty()
         qwenKey = profiles.qwen?.apiKey.orEmpty()
         workspaceId = profiles.qwen?.workspaceId.orEmpty()
+        tencentAppId = profiles.tencent?.appId.orEmpty()
+        tencentSecretId = profiles.tencent?.secretId.orEmpty()
+        tencentSecretKey = profiles.tencent?.secretKey.orEmpty()
         reveal = false
     }
 
-    fun save(settings: CloudSettings) = settings.saveCredentials {
-        when (base.selected) {
+    fun save(settings: CloudSettings) = settings.saveCredentials(provider) {
+        when (provider) {
             CloudProvider.Doubao -> when (auth) {
                 DoubaoAuth.AppKey -> DoubaoCredentials(auth, appKey.trim(), "", "")
                 DoubaoAuth.AppIdToken -> DoubaoCredentials(auth, "", appId.trim(), token.trim())
             }
             CloudProvider.Qwen -> QwenCredentials(qwenKey.trim(), workspaceId.trim())
+            CloudProvider.Tencent, CloudProvider.TencentGeneral ->
+                TencentCredentials(tencentAppId.trim(), tencentSecretId.trim(), tencentSecretKey.trim())
         }
     }
 }
@@ -78,11 +82,15 @@ internal class CloudEditorState(profiles: CloudProfiles) {
 internal fun CloudProvider.titleRes() = when (this) {
     CloudProvider.Doubao -> R.string.settings_cloud_service_name
     CloudProvider.Qwen -> R.string.cloud_qwen
+    CloudProvider.Tencent -> R.string.cloud_tencent
+    CloudProvider.TencentGeneral -> R.string.cloud_tencent_general
 }
 
 internal fun CloudProvider.shortTitleRes() = when (this) {
     CloudProvider.Doubao -> R.string.settings_cloud_provider_doubao
     CloudProvider.Qwen -> R.string.cloud_qwen
+    CloudProvider.Tencent -> R.string.cloud_tencent_short
+    CloudProvider.TencentGeneral -> R.string.cloud_tencent_general_short
 }
 
 @Composable
@@ -93,27 +101,14 @@ internal fun CloudSettingsCard(
     onOpenHotwords: (() -> Unit)? = null,
     hotwordCount: Int = 0,
 ) {
-    val config = state.config
-    val provider = state.profiles.selected
-    val providers = CloudProvider.entries
+    val provider = editor.provider
+    val config = state.configFor(provider)
+    val tencentModel = provider.tencentModel
     var confirmClear by remember { mutableStateOf(false) }
     val transformation = if (editor.reveal) androidx.compose.ui.text.input.VisualTransformation.None
         else PasswordVisualTransformation()
-    val status = cloudStatus(editor, state)
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
-            WindowDropdownPreference(
-                title = stringResource(R.string.settings_cloud_service),
-                items = providers.map { stringResource(it.titleRes()) },
-                selectedIndex = provider.ordinal,
-                summary = status.first,
-                enabled = !state.busy && !editor.dirty && state.issue != CloudIssue.Storage,
-                startAction = { Icon(VoiceLinkIcon.Cloud.vector, null, Modifier.size(24.dp), tint = MiuixTheme.colorScheme.onSurfaceSecondary) },
-                modifier = Modifier.testTag("cloud-provider"),
-                onSelectedIndexChange = { settings.select(providers[it]) },
-            )
-        }
-
+        key(provider) { CloudCostCard(provider, settings.costs) }
         Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.Top) {
@@ -133,7 +128,23 @@ internal fun CloudSettingsCard(
 
         Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
             Column {
-                if (provider == CloudProvider.Qwen) {
+                if (tencentModel != null) {
+                    Text(tencentModel, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
+                    Spacer(Modifier.height(10.dp))
+                    TextField(editor.tencentAppId, { if (it.length <= 20) editor.tencentAppId = it },
+                        Modifier.fillMaxWidth().testTag("cloud-tencent-app-id"),
+                        label = stringResource(R.string.cloud_tencent_app_id), singleLine = true, enabled = !state.busy,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, autoCorrectEnabled = false))
+                    Spacer(Modifier.height(10.dp))
+                    TextField(editor.tencentSecretId, { if (it.length <= 128) editor.tencentSecretId = it },
+                        Modifier.fillMaxWidth().testTag("cloud-tencent-secret-id"),
+                        label = stringResource(R.string.cloud_tencent_secret_id), singleLine = true, enabled = !state.busy,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                        visualTransformation = transformation)
+                    Spacer(Modifier.height(10.dp))
+                    SecretField(editor.tencentSecretKey, { if (it.length <= 128) editor.tencentSecretKey = it },
+                        editor, !state.busy, R.string.cloud_tencent_secret_key, "cloud-tencent-secret-key")
+                } else if (provider == CloudProvider.Qwen) {
                     Text(QwenRecognition.MODEL, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
                     Spacer(Modifier.height(10.dp))
                     TextField(editor.workspaceId, { if (it.length <= 63) editor.workspaceId = it },
@@ -180,19 +191,25 @@ internal fun CloudSettingsCard(
                             R.string.cloud_token, "cloud-token")
                     }
                 }
-                val message = state.issue?.let { cloudIssueText(it, provider) } ?: when (state.status) {
-                    CloudSettingsStatus.Loading -> R.string.cloud_loading
-                    CloudSettingsStatus.Saving -> R.string.cloud_saving
-                    CloudSettingsStatus.Clearing -> R.string.cloud_clearing
-                    CloudSettingsStatus.Testing -> R.string.cloud_testing
-                    CloudSettingsStatus.Tested -> R.string.cloud_tested
-                    CloudSettingsStatus.Saved -> R.string.cloud_saved
-                    CloudSettingsStatus.Ready -> null
+                val issue = state.issue.takeIf { it == CloudIssue.Storage || state.actionProvider == provider }
+                val message = issue?.let { cloudIssueText(it, provider) } ?: when {
+                    editor.dirty && !state.busy -> R.string.settings_cloud_dirty
+                    state.status == CloudSettingsStatus.Loading -> R.string.cloud_loading
+                    state.actionProvider != provider -> null
+                    else -> when (state.status) {
+                        CloudSettingsStatus.Loading -> R.string.cloud_loading
+                        CloudSettingsStatus.Saving -> R.string.cloud_saving
+                        CloudSettingsStatus.Clearing -> R.string.cloud_clearing
+                        CloudSettingsStatus.Testing -> R.string.cloud_testing
+                        CloudSettingsStatus.Tested -> R.string.cloud_tested
+                        CloudSettingsStatus.Saved -> R.string.cloud_saved
+                        CloudSettingsStatus.Ready -> null
+                    }
                 }
                 message?.let {
                     Spacer(Modifier.height(8.dp))
                     Text(stringResource(it), fontSize = 11.5.sp,
-                        color = if (state.issue != null) MiuixTheme.colorScheme.error else MiuixTheme.colorScheme.onSurfaceSecondary)
+                        color = if (issue != null) MiuixTheme.colorScheme.error else MiuixTheme.colorScheme.onSurfaceSecondary)
                 }
             }
         }
@@ -202,8 +219,8 @@ internal fun CloudSettingsCard(
                 title = stringResource(R.string.settings_verify_title),
                 summary = stringResource(R.string.settings_verify_sub),
                 endActions = {
-                    TextButton(stringResource(R.string.settings_verify_action), onClick = { settings.test() },
-                        enabled = config != null && !state.busy && !editor.dirty, minHeight = 40.dp,
+                    TextButton(stringResource(R.string.settings_verify_action), onClick = { settings.test(provider) },
+                        enabled = config != null && !state.busy && !editor.dirty && state.issue != CloudIssue.Storage, minHeight = 40.dp,
                         colors = plainTextButtonColors(), modifier = Modifier.testTag("cloud-test"))
                 },
             )
@@ -216,8 +233,7 @@ internal fun CloudSettingsCard(
                     startAction = { Icon(VoiceLinkIcon.Input.vector, null, Modifier.size(24.dp), tint = MiuixTheme.colorScheme.onSurfaceSecondary) },
                     endActions = {
                         Text(
-                            if (config != null) stringResource(R.string.settings_hotwords_count_only, hotwordCount)
-                            else stringResource(R.string.settings_engine_cloud_missing_short),
+                            stringResource(R.string.settings_hotwords_count_only, hotwordCount),
                             fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary,
                         )
                         Spacer(Modifier.width(4.dp))
@@ -235,6 +251,7 @@ internal fun CloudSettingsCard(
                     title = stringResource(R.string.cloud_clear),
                     startAction = { Icon(VoiceLinkIcon.Clear.vector, null, Modifier.size(22.dp), tint = MiuixTheme.colorScheme.error) },
                     titleColor = BasicComponentColors(color = MiuixTheme.colorScheme.error, disabledColor = MiuixTheme.colorScheme.error),
+                    enabled = !state.busy,
                     onClick = { confirmClear = true },
                 )
             }
@@ -242,7 +259,11 @@ internal fun CloudSettingsCard(
     }
     WindowDialog(
         title = stringResource(R.string.cloud_clear_confirm_title),
-        summary = stringResource(if (state.issue == CloudIssue.Storage) R.string.cloud_reset_all_summary else R.string.cloud_clear_confirm_message),
+        summary = stringResource(when {
+            state.issue == CloudIssue.Storage -> R.string.cloud_reset_all_summary
+            tencentModel != null -> R.string.cloud_tencent_clear_confirm_message
+            else -> R.string.cloud_clear_confirm_message
+        }),
         show = confirmClear,
         onDismissRequest = { confirmClear = false },
     ) {
@@ -250,7 +271,7 @@ internal fun CloudSettingsCard(
             TextButton(stringResource(R.string.asr_cancel), onClick = { confirmClear = false },
                 modifier = Modifier.weight(1f).testTag("cloud-clear-cancel"))
             TextButton(stringResource(R.string.cloud_clear_confirm), onClick = {
-                confirmClear = false; settings.clear()
+                confirmClear = false; settings.clear(provider)
             }, modifier = Modifier.weight(1f).testTag("cloud-clear-confirm"))
         }
     }
@@ -277,27 +298,6 @@ private fun SecretField(value: String, update: (String) -> Unit, editor: CloudEd
         })
 }
 
-@Composable
-private fun cloudStatus(editor: CloudEditorState, state: CloudSettingsState): Pair<String, Color> {
-    val blank = !editor.dirty
-    return when {
-        state.issue == CloudIssue.Storage -> stringResource(R.string.settings_engine_cloud_read_error) to MiuixTheme.colorScheme.error
-        state.busy && state.status == CloudSettingsStatus.Saving -> stringResource(R.string.cloud_saving) to MiuixTheme.colorScheme.primary
-        state.busy && state.status == CloudSettingsStatus.Testing -> stringResource(R.string.cloud_testing) to MiuixTheme.colorScheme.primary
-        state.busy -> stringResource(R.string.cloud_loading) to MiuixTheme.colorScheme.primary
-        state.config == null && blank -> stringResource(R.string.settings_engine_cloud_missing_short) to warningColor()
-        editor.dirty -> stringResource(R.string.settings_cloud_dirty) to warningColor()
-        state.config != null -> stringResource(R.string.settings_engine_cloud_configured_short) to successColor()
-        else -> stringResource(R.string.settings_engine_cloud_missing_short) to warningColor()
-    }
-}
-
-@Composable
-private fun warningColor(): Color = if (MiuixTheme.colorScheme.background.luminance() < .5f) YuePalette.WarningDark else YuePalette.WarningLight
-
-@Composable
-private fun successColor(): Color = if (MiuixTheme.colorScheme.background.luminance() < .5f) YuePalette.SuccessDark else YuePalette.SuccessLight
-
 private fun cloudIssueText(issue: CloudIssue, provider: CloudProvider): Int = when (issue) {
     CloudIssue.Configuration -> R.string.cloud_error_configuration
     CloudIssue.Storage -> R.string.cloud_error_storage
@@ -306,6 +306,7 @@ private fun cloudIssueText(issue: CloudIssue, provider: CloudProvider): Int = wh
     CloudIssue.AccessDenied -> when (provider) {
         CloudProvider.Doubao -> R.string.cloud_error_doubao_access_denied
         CloudProvider.Qwen -> R.string.cloud_error_qwen_access_denied
+        CloudProvider.Tencent, CloudProvider.TencentGeneral -> R.string.cloud_error_tencent_access_denied
     }
     CloudIssue.Quota -> R.string.cloud_error_quota
     CloudIssue.Timeout -> R.string.cloud_test_error_timeout

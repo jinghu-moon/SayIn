@@ -77,9 +77,26 @@ class TranslationNativeInstrumentedTest {
                 assertEquals("${model.id} did not complete", TranslationEnd.Complete, result.end)
                 assertTrue("${model.id} returned empty text", result.text.isNotBlank())
                 assertFalse("${model.id} returned invalid UTF-8", result.text.contains('\uFFFD'))
-                if (model.id in setOf("hy-mt2-1.8b-q4", "hy-mt3-1.8b-q4")) {
+                if (model.template == TranslationTemplate.Hunyuan) {
                     assertTrue("${model.id} lost the product name", result.text.contains("SayIn"))
                     assertTrue("${model.id} lost the emoji", result.text.contains("😊"))
+                }
+                if (model.template == TranslationTemplate.Index) {
+                    assertTrue("Expected English meeting time, got ${result.text}",
+                        result.text.contains("meeting", ignoreCase = true) && result.text.contains("3:05"))
+                    assertFalse("Index output included a thinking marker", result.text.contains("think>"))
+                }
+                val directions = listOf(
+                    Triple(TranslationDirection("en", "zh-Hans"), "I like apples.", "苹果"),
+                    Triple(TranslationDirection("fr", "ja"), "Bonjour.", "こんにちは"),
+                    Triple(TranslationDirection("auto", "ja"), "Bonjour.", "こんにちは"),
+                )
+                for ((direction, text, expected) in directions) {
+                    val translated = if (imported) translator.translate(store.file, model, text, direction = direction)
+                        else translator.translate(store.openBundled()!!, model, text, direction = direction)
+                    assertEquals("${model.id} ${direction.encode()} did not complete", TranslationEnd.Complete, translated.end)
+                    assertTrue("${model.id} ${direction.encode()} expected $expected, got ${translated.text}",
+                        expected in translated.text)
                 }
                 results.put(JSONObject().put("id", model.id).put("sha256", model.sha256)
                     .put("bundled", bundled)

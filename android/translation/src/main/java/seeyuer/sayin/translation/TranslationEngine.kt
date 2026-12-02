@@ -14,14 +14,17 @@ import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONObject
 
+enum class TranslationTemplate { Hunyuan, Index }
+
 data class TranslationModel(
     val id: String, val fileName: String, val bytes: Long, val sha256: String,
-    val architecture: String, val templateKind: Int, val templateRevision: String,
+    val architecture: String, val template: TranslationTemplate, val templateRevision: String,
+    val languageProfile: TranslationLanguageProfile,
     val repository: String = "", val revision: String = "", val bundled: Boolean = false,
     val displayName: String = fileName, val quantization: String = "", val modelScope: String? = null,
 )
 
-class TranslationCatalog private constructor(val models: List<TranslationModel>, val defaultId: String?) {
+class TranslationCatalog private constructor(val models: List<TranslationModel>, val defaultId: String) {
     val defaultModel get() = models.single { it.id == defaultId }
     companion object {
         fun read(context: Context): TranslationCatalog {
@@ -30,11 +33,12 @@ class TranslationCatalog private constructor(val models: List<TranslationModel>,
             return TranslationCatalog((0 until array.length()).map { index ->
                 val m = array.getJSONObject(index)
                 TranslationModel(m.getString("id"), m.getString("file"), m.getLong("bytes"), m.getString("sha256"),
-                    m.getString("architecture"), m.getInt("templateKind"), m.getString("templateRevision"),
+                    m.getString("architecture"), TranslationTemplate.valueOf(m.getString("template")),
+                    m.getString("templateRevision"), TranslationLanguageProfile.valueOf(m.getString("languageProfile")),
                     m.getString("repository"), m.getString("revision"), m.optBoolean("bundled", false),
                     m.getString("displayName"), m.getString("quantization"),
                     m.optString("modelScope").takeUnless { m.isNull("modelScope") })
-            }, root.optString("defaultModel").takeIf { it.isNotBlank() && it != "null" })
+            }, root.getString("defaultModel"))
         }
     }
 }
@@ -58,9 +62,10 @@ internal class NativeBindings {
     external fun create(): Long
     external fun reset(handle: Long)
     external fun cancel(handle: Long)
-    external fun load(handle: Long, path: ByteArray, kind: Int, threads: Int, events: NativeEvents): Int
-    external fun loadFd(handle: Long, fd: Int, offset: Long, length: Long, kind: Int, threads: Int, events: NativeEvents): Int
-    external fun run(handle: Long, source: ByteArray, limit: Int, timeoutMillis: Int, events: NativeEvents): NativeResult
+    external fun load(handle: Long, path: ByteArray, architecture: ByteArray, threads: Int, events: NativeEvents): Int
+    external fun loadFd(handle: Long, fd: Int, offset: Long, length: Long, architecture: ByteArray, threads: Int, events: NativeEvents): Int
+    external fun run(handle: Long, source: ByteArray, prefix: ByteArray, suffix: ByteArray,
+        limit: Int, timeoutMillis: Int, events: NativeEvents): NativeResult
     external fun destroy(handle: Long)
 }
 
@@ -72,6 +77,7 @@ interface Translator : Closeable {
     suspend fun translate(
         file: File, model: TranslationModel, source: String, threads: Int = 4,
         outputLimit: Int = 2048, timeoutMillis: Int = 120_000,
+        direction: TranslationDirection = TranslationDirection.Default,
         onProgress: (TranslationProgress) -> Unit = {}, onPartial: (String) -> Unit = {},
     ): TranslationResult
     fun cancel()
@@ -85,6 +91,7 @@ interface BundledTranslator : Translator {
     suspend fun translate(
         asset: AssetFileDescriptor, model: TranslationModel, source: String, threads: Int = 4,
         outputLimit: Int = 2048, timeoutMillis: Int = 120_000,
+        direction: TranslationDirection = TranslationDirection.Default,
         onProgress: (TranslationProgress) -> Unit = {}, onPartial: (String) -> Unit = {},
     ): TranslationResult
 }
@@ -105,20 +112,20 @@ class SerialTranslator : BundledTranslator {
 
     override suspend fun translate(
         file: File, model: TranslationModel, source: String, threads: Int,
-        outputLimit: Int, timeoutMillis: Int,
+        outputLimit: Int, timeoutMillis: Int, direction: TranslationDirection,
         onProgress: (TranslationProgress) -> Unit, onPartial: (String) -> Unit,
-    ): TranslationResult = submit(Input.Local(file), model, source, threads, outputLimit, timeoutMillis, onProgress, onPartial)
+    ): TranslationResult = submit(Input.Local(file), model, source, threads, outputLimit, timeoutMillis, direction, onProgress, onPartial)
 
     override suspend fun translate(
         asset: AssetFileDescriptor, model: TranslationModel, source: String, threads: Int,
-        outputLimit: Int, timeoutMillis: Int,
+        outputLimit: Int, timeoutMillis: Int, direction: TranslationDirection,
         onProgress: (TranslationProgress) -> Unit, onPartial: (String) -> Unit,
     ): TranslationResult =
-        submit(Input.Asset(asset), model, source, threads, outputLimit, timeoutMillis, onProgress, onPartial)
+        submit(Input.Asset(asset), model, source, threads, outputLimit, timeoutMillis, direction, onProgress, onPartial)
 
     private suspend fun submit(
         input: Input, model: TranslationModel, source: String, threads: Int,
-        outputLimit: Int, timeoutMillis: Int,
+        outputLimit: Int, timeoutMillis: Int, direction: TranslationDirection,
         onProgress: (TranslationProgress) -> Unit, onPartial: (String) -> Unit,
     ): TranslationResult = suspendCancellableCoroutine { continuation ->
         val request = Request()
@@ -127,6 +134,11 @@ class SerialTranslator : BundledTranslator {
             try {
                 if (request.cancelled.get()) return@execute
                 val result = try {
+                    val prompt = model.prompt(direction)
+                    if (prompt == null) {
+                        if (continuation.isActive) continuation.resume(TranslationResult(TranslationEnd.Error))
+                        return@execute
+                    }
                     synchronized(lock) {
                         check(!closed)
                         if (request.cancelled.get()) return@execute
@@ -140,7 +152,7 @@ class SerialTranslator : BundledTranslator {
                     }
                     synchronized(lock) { if (!request.cancelled.get()) api.reset(handle) }
                     if (request.cancelled.get()) TranslationResult(TranslationEnd.Cancelled)
-                    else infer(request, input, model, source, threads, outputLimit, timeoutMillis, onProgress, onPartial)
+                    else infer(request, input, model, source, prompt, threads, outputLimit, timeoutMillis, onProgress, onPartial)
                 } catch (_: Exception) { TranslationResult(if (request.cancelled.get()) TranslationEnd.Cancelled else TranslationEnd.Error) }
                   catch (_: LinkageError) { TranslationResult(TranslationEnd.Error) }
                 finally { synchronized(lock) { if (active === request) active = null } }
@@ -162,7 +174,7 @@ class SerialTranslator : BundledTranslator {
     }
 
     private fun infer(
-        request: Request, input: Input, model: TranslationModel, source: String, threads: Int,
+        request: Request, input: Input, model: TranslationModel, source: String, prompt: TranslationPrompt, threads: Int,
         limit: Int, timeout: Int, progress: (TranslationProgress) -> Unit, partial: (String) -> Unit,
     ): TranslationResult {
         val api = checkNotNull(native)
@@ -216,10 +228,11 @@ class SerialTranslator : BundledTranslator {
             }
             if (request.cancelled.get()) return TranslationResult(TranslationEnd.Cancelled)
             val loadStart = SystemClock.elapsedRealtime()
+            val architecture = model.architecture.toByteArray()
             val status = when (input) {
-                is Input.Local -> api.load(handle, input.file.path.toByteArray(Charsets.UTF_8), model.templateKind, threads, events)
+                is Input.Local -> api.load(handle, input.file.path.toByteArray(Charsets.UTF_8), architecture, threads, events)
                 is Input.Asset -> api.loadFd(handle, input.descriptor.parcelFileDescriptor.fd,
-                    input.descriptor.startOffset, input.descriptor.length, model.templateKind, threads, events)
+                    input.descriptor.startOffset, input.descriptor.length, architecture, threads, events)
             }
             loading = SystemClock.elapsedRealtime() - loadStart
             if (status != 0) return TranslationResult(if (status == 1) TranslationEnd.Cancelled else TranslationEnd.Error,
@@ -230,7 +243,7 @@ class SerialTranslator : BundledTranslator {
         progress(TranslationProgress(TranslationStage.Generating))
         val encoded = Charsets.UTF_8.newEncoder().encode(java.nio.CharBuffer.wrap(source))
         val sourceBytes = ByteArray(encoded.remaining()).also { encoded.get(it) }
-        val result = api.run(handle, sourceBytes, limit, timeout, events)
+        val result = api.run(handle, sourceBytes, prompt.prefix.toByteArray(), prompt.suffix.toByteArray(), limit, timeout, events)
         val end = TranslationEnd.entries.getOrNull(result.status)?.takeIf { result.status <= 5 } ?: TranslationEnd.Error
         val text = runCatching { Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(result.output)).toString() }.getOrNull()
         return TranslationResult(if (text == null && end == TranslationEnd.Complete) TranslationEnd.Error else end,

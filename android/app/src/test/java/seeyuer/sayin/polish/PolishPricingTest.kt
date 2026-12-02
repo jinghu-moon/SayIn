@@ -71,11 +71,43 @@ class PolishPricingTest {
         assertEquals("alibaba", international.officialCatalogProvider)
         assertNull(relay.officialCatalogProvider)
         val mainland = PolishCatalogModel("qwen", "Qwen", "alibaba-cn", false, 0.1, 0.2, null)
-        val global = mainland.copy(providerId = "alibaba", inputUsdPerMillion = 0.4, outputUsdPerMillion = 0.8)
+        val global = mainland.copy(providerId = "alibaba", inputPerMillion = 0.4, outputPerMillion = 0.8)
         val regional = catalog.copy(modelsByProvider = mapOf("alibaba-cn" to listOf(mainland), "alibaba" to listOf(global)))
         val usage = PolishUsage(100, outputTotal = 50)
         assertEquals(20L, PolishPricing.estimate(regional, usage, config.officialCatalogProvider, "qwen", PolishCallPurpose.Polish)?.micros)
         assertEquals(80L, PolishPricing.estimate(regional, usage, international.officialCatalogProvider, "qwen", PolishCallPurpose.Polish)?.micros)
         assertNull(PolishPricing.estimate(regional, usage.copy(cacheRead = 10), config.officialCatalogProvider, "qwen", PolishCallPurpose.Polish))
+    }
+
+    @Test fun `native RMB feeds and published domestic rates are recorded in RMB`() {
+        val json = org.json.JSONObject("""
+            {
+              "deepseek":{"models":{"ds":{"cost":{"input":0.15,"output":0.6,"currency_options":{
+                "CNY":{"input":1,"output":4,"cache_read":0.02}}}}}},
+              "alibaba-cn":{"models":{"qwen3.8-flash":{"cost":{"input":0.11875,"output":0.40073}}}},
+              "volcengine":{"models":{"seed":{"cost":{"currency":"CNY","input":0.6,"output":3.6}}}}
+            }
+        """.trimIndent())
+        val parsed = PolishCatalog.parse(json, "version", "fixture", "now")
+        val usage = PolishUsage(100, outputTotal = 50)
+        listOf(Triple("deepseek", "ds", 300L), Triple("alibaba-cn", "qwen3.8-flash", 215L),
+            Triple("volcengine", "seed", 240L)).forEach { (provider, model, expected) ->
+            val price = PolishPricing.estimate(parsed, usage, provider, model, PolishCallPurpose.Polish)!!
+            assertEquals("CNY", price.currency)
+            assertEquals(expected, price.micros)
+        }
+    }
+
+    @Test fun `currency conversion is bidirectional and preserves original on missing rate`() {
+        val usd = PolishUsageAmount("USD", "Estimated", 1_000_000)
+        val cny = PolishUsageAmount("CNY", "Estimated", 7_000_000)
+        val rate = PolishExchangeRate(java.math.BigDecimal("7"), 1L)
+        val (usdInCny, cnyCode) = convertPolishCost(usd, "CNY", rate)
+        val (cnyInUsd, usdCode) = convertPolishCost(cny, "USD", rate)
+        assertEquals("CNY", cnyCode)
+        assertEquals("USD", usdCode)
+        assertEquals(0, usdInCny.compareTo(java.math.BigDecimal("7")))
+        assertEquals(0, cnyInUsd.compareTo(java.math.BigDecimal("1")))
+        assertEquals("CNY", convertPolishCost(cny, "USD", null).second)
     }
 }

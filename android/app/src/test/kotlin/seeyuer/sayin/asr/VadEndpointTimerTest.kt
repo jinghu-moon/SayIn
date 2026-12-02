@@ -17,28 +17,23 @@ class VadEndpointTimerTest {
     }
 
     @Test
-    fun shortCommandUsesShortFinalize() {
-        val timer = VadEndpointTimer()
-        timer.feed(speech = true, milliseconds = 300)
-        assertFalse(timer.feed(speech = false, milliseconds = 700).ended)
-        assertTrue(timer.feed(speech = false, milliseconds = 150).ended)
-    }
-
-    @Test
-    fun longSpeechUsesLongerFinalize() {
-        val timer = VadEndpointTimer()
-        timer.feed(speech = true, milliseconds = 2_000)
-        assertFalse(timer.feed(speech = false, milliseconds = 1_000).ended)
-        assertTrue(timer.feed(speech = false, milliseconds = 300).ended)
+    fun shortAndLongSpeechUseTheSameSelectedStopDelay() {
+        for (speechDuration in listOf(300, 2_000, 6_000)) {
+            val timer = VadEndpointTimer()
+            timer.feed(speech = true, milliseconds = speechDuration)
+            assertFalse(timer.feed(speech = false, milliseconds = 2_496).ended)
+            assertTrue(timer.feed(speech = false, milliseconds = 32).ended)
+        }
     }
 
     @Test
     fun resumedSpeechCancelsTrailing() {
         val timer = VadEndpointTimer()
         timer.feed(speech = true, milliseconds = 300)
-        assertFalse(timer.feed(speech = false, milliseconds = 500).ended)
+        assertFalse(timer.feed(speech = false, milliseconds = 2_400).ended)
         timer.feed(speech = true, milliseconds = 300)
-        assertFalse(timer.feed(speech = false, milliseconds = 500).ended)
+        assertFalse(timer.feed(speech = false, milliseconds = 2_496).ended)
+        assertTrue(timer.feed(speech = false, milliseconds = 32).ended)
     }
 
     @Test
@@ -81,9 +76,9 @@ class VadEndpointTimerTest {
     }
 
     @Test
-    fun localSegmentDoesNotResetAnyOfTheThreeStopDelays() {
+    fun segmentBoundaryDoesNotResetAnyOfTheThreeStopDelays() {
         for (millis in LocalSilence.options) {
-            val timer = VadEndpointTimer(localSilenceMillis = millis)
+            val timer = VadEndpointTimer(silenceMillis = millis)
             repeat(10) { timer.accept(1f, threshold, frame) }
             val framesUntilStop = (millis * 16 + frame - 1) / frame
             var boundaries = 0
@@ -99,8 +94,8 @@ class VadEndpointTimerTest {
     }
 
     @Test
-    fun localShortSpeechWithAnUnvoicedFrameArmsBothClocks() {
-        val timer = VadEndpointTimer(localSilenceMillis = 2_500)
+    fun shortSpeechWithAnUnvoicedFrameArmsBothClocks() {
+        val timer = VadEndpointTimer(silenceMillis = 2_500)
         for (voiced in listOf(true, true, false, true, true)) {
             timer.accept(if (voiced) 1f else 0f, threshold, frame)
         }
@@ -111,8 +106,8 @@ class VadEndpointTimerTest {
     }
 
     @Test
-    fun localIsolatedTapDoesNotExtendSilenceDeadline() {
-        val timer = VadEndpointTimer(localSilenceMillis = 2_500)
+    fun isolatedTapDoesNotExtendSilenceDeadline() {
+        val timer = VadEndpointTimer(silenceMillis = 2_500)
         timer.feed(true, 300)
         repeat(78) { index ->
             assertFalse(timer.accept(if (index == 73) 1f else 0f, threshold, frame).ended)
@@ -121,9 +116,9 @@ class VadEndpointTimerTest {
     }
 
     @Test
-    fun localCandidateBeforeDeadlineEitherConfirmsOrStopsWithoutResettingClock() {
+    fun candidateBeforeDeadlineEitherConfirmsOrStopsWithoutResettingClock() {
         for (confirm in listOf(false, true)) {
-            val timer = VadEndpointTimer(localSilenceMillis = 2_000)
+            val timer = VadEndpointTimer(silenceMillis = 2_000)
             timer.feed(true, 320)
             timer.feed(false, 1_952)
             assertFalse(timer.accept(1f, threshold, frame).ended)

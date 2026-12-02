@@ -6,8 +6,8 @@ import android.content.Context
 import android.os.Build
 
 /**
- * One-shot adapter for the visible clipboard tab. It never registers a listener, polls, reads in
- * the background, resolves a URI or calls `coerceToText()`.
+ * One-shot reader for the clipboard tab and the draft's paste action. It reads only from a
+ * focused window and treats URI and intent items as non-text.
  *
  * [focused] must be the caller's verified window/panel focus; a background process returns
  * [ClipboardRead.Unavailable] instead of pretending the clipboard is empty or asking for a fake

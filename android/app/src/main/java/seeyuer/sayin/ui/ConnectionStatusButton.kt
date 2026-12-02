@@ -119,6 +119,8 @@ internal fun ConnectionStatusBadge(state: ClientState, modifier: Modifier = Modi
     }
 }
 
+internal fun connectionStatusLabel(state: ClientState): Int = connectionStatusVisual(state).label
+
 private fun connectionStatusVisual(state: ClientState): StatusVisual = when {
     state.connectionPresentation == ConnectionPresentation.Storage ->
         StatusVisual(VoiceLinkIcon.DeviceDesktopExclamation, R.string.connection_status_storage, StatusTone.Error)

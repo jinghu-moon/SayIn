@@ -7,8 +7,13 @@ SayIn's own source code and documentation are licensed under the root [MIT licen
 - Upstream: <https://github.com/tabler/tabler-icons>, v3.51.0.
 - License: MIT, copyright Paweł Kuna.
 - Android SVGs and generated vectors: [license](android/design/tabler/LICENSE), [source hashes](android/design/tabler/provenance.json).
+- The Android `sayin-broom.svg` and `sayin-text-send.svg` are SayIn icons distributed under the root [MIT license](LICENSE).
 - HTML prototype icons: [license](docs/demos/Tabler-LICENSE), [source hashes](docs/demos/voicelink-desktop.assets.json).
 - Desktop attribution: [license](desktop/assets/LICENSE.tabler). Runtime component icons are provided by Yue.
+
+## Lobe Icons
+
+The Doubao, Qwen, Hunyuan, Tencent Cloud, Meta, Sub2API, New API, Mistral, Gemini, Kimi, Z.ai, and Bilibili Index brand marks in Android settings use artwork from <https://github.com/lobehub/lobe-icons>. [MIT license and copyright](android/app/src/main/assets/licenses/lobe-icons/LICENSE.txt).
 
 ## Gradle Wrapper
 
@@ -16,7 +21,7 @@ The wrapper scripts and JAR in `android/` originate from Gradle and retain the A
 
 ## Local translation
 
-llama.cpp / ggml is pinned to `32bdc3a89e6528d3e419024c833c5dabf32c7541` under MIT. The selected Hy-MT2-1.8B Q4_K_M weight is Apache-2.0 at the revision in `android/translation-artifacts.json`; no weight is bundled in the APK. PLaMo's Community License applies to the separately evaluated PLaMo files, not the selected product download. Full license texts and contribution/runtime notices are in [translation notices](docs/licenses/translation/THIRD-PARTY-NOTICES.txt) and included in generated Android assets. Model evaluation evidence is in [implementation record](docs/50-android-local-translation-implementation.md).
+llama.cpp / ggml is pinned to `32bdc3a89e6528d3e419024c833c5dabf32c7541` under MIT. The Hy-MT3 and Index-Translate weights are licensed under Apache-2.0 at the revisions in `android/translation-artifacts.json`. Verification APKs bundle the pinned Hy-MT3 1.8B weights. Full license texts and runtime notices are in the generated Android assets. [Translation notices](docs/licenses/translation/THIRD-PARTY-NOTICES.txt)
 
 ## Build dependencies
 

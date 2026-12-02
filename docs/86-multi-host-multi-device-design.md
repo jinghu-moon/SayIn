@@ -190,6 +190,7 @@
 
 - `hello`：`pair_id`、`token`、`name`（设备显示名）。
 - `welcome`：`host_id`、`pair_id`、`session_id`、`state_rev`、`paused`、`pause_reason`、可空 `target`、`capabilities`、`limits`、`image`（图片通道信息）。`limits` 至少包含 `max_message_bytes`、`max_submit_bytes`、`max_text_scalars`、`max_text_bytes`、`pending_ops`、`pending_bytes`、`foreground_ttl_ms`。
+- `pair_candidate` 和 `welcome` 可携带 `host_kind`。Windows 从 SMBIOS 机箱类型映射为 `desktop`、`laptop` 或 `tablet`，无法识别时发送空值。手机仅在固定证书配对或通过身份校验的 `welcome` 中接收该字段，并随配对记录加密保存，用于显示设备图标。没有可用值时用通用电脑图标。
 - `target` 是**主机级**接收范围，所有已认证配对看到同一值；v3 不提供 v2 的 `active_device_id`。执行时能否输入由执行器按当前前台窗口重新判断，不按配对区分。
 - 设备名只在认证成功后更新；更新不推进 `state_rev`。
 - 同一 pair 的新 `hello` fencing 旧 session：旧 session 收到 `STALE_SESSION` 后关闭，不得继续提交。

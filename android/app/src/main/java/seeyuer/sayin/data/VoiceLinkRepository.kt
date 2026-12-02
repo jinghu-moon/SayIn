@@ -872,11 +872,15 @@ internal class VoiceLinkRepository(context: Context, private val discovery: Host
                 // Full pinned TLS + authenticated host/device welcome precede route commit.
                 val previous = checkNotNull(peer.host)
                 val savedName = (value.opt("host_name") as? String)?.takeIf { it.isNotBlank() && it.length <= 128 && it.none(Char::isISOControl) }
-                if (authenticated.address != previous.address || authenticated.port != previous.port || savedName != null && savedName != previous.systemName) {
+                val savedKind = ComputerKind.fromWire(value.opt("host_kind"))
+                if (authenticated.address != previous.address || authenticated.port != previous.port ||
+                    savedName != null && savedName != previous.systemName || savedKind != null && savedKind != previous.kind
+                ) {
                     val updated = PairedHost(JSONObject(previous.json.toString()).apply {
                         put("address", authenticated.address)
                         put("port", authenticated.port)
                         if (savedName != null) put("host_name", savedName)
+                        if (savedKind != null) put("host_kind", savedKind.wire)
                     })
                     try { store.save(updated.json, select = false) } catch (_: Exception) { storageFailed(); return }
                     peer.host = updated

@@ -1,5 +1,6 @@
 package seeyuer.sayin.data
 
+import android.content.Context
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -14,6 +15,12 @@ import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
+internal fun imageStorageDirectory(context: Context, databaseName: String = "outbox.db"): File =
+    File(context.noBackupFilesDir, "images/${context.getDatabasePath(databaseName).nameWithoutExtension}")
+
+internal fun imageStorageFile(directory: File, id: String): File =
+    File(directory, "${validId(id)}.image")
+
 /** Private encrypted files; callers run all methods on IO, never the UI thread. */
 internal class ImageFiles(
     private val directory: File,
@@ -24,7 +31,7 @@ internal class ImageFiles(
     constructor(directory: File, store: ProtectedStore) :
         this(directory, store::wrapImageKey, store::unwrapImageKey, store::decryptImage)
     init { check(directory.isDirectory || directory.mkdirs()) }
-    private fun path(id: String) = File(directory, "${validId(id)}.image")
+    private fun path(id: String) = imageStorageFile(directory, id)
 
     fun write(
         hostId: String, deviceId: String, metadata: ImageMetadata, bytes: ByteArray,

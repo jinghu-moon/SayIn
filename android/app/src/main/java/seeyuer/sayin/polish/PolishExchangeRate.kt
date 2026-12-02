@@ -14,6 +14,20 @@ internal data class PolishExchangeRate(
     val valid: Boolean get() = cnyPerUsd > BigDecimal.ZERO
 }
 
+internal fun convertPolishCurrency(
+    value: BigDecimal, original: String, target: String?, rate: PolishExchangeRate?,
+): Pair<BigDecimal, String> {
+    if (target == null || target == original || rate?.valid != true) return value to original
+    return when (original to target) {
+        "USD" to "CNY" -> value.multiply(rate.cnyPerUsd) to target
+        "CNY" to "USD" -> value.divide(rate.cnyPerUsd, java.math.MathContext.DECIMAL128) to target
+        else -> value to original
+    }
+}
+
+internal fun convertPolishCost(amount: PolishUsageAmount, target: String?, rate: PolishExchangeRate?) =
+    convertPolishCurrency(BigDecimal.valueOf(amount.micros, 6), amount.currency, target, rate)
+
 internal object PolishExchangeRateClient {
     private const val URL = "https://api.coinbase.com/v2/exchange-rates?currency=USD"
     private val client = OkHttpClient.Builder()

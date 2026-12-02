@@ -59,7 +59,7 @@ class DoubaoRecognitionTest {
             val microphone = Samples(5)
             val seen = mutableListOf<String>()
             val text = engine.recognize(config().credentials as DoubaoCredentials, { microphone }, {}, { seen += it })
-            assertEquals(listOf("你", "你好", "你好，SayIn。"), seen)
+            assertEquals(listOf("你", "你好"), seen)
             assertEquals("你好，SayIn。", text)
             assertTrue(microphone.closed)
             assertTrue(microphone.stopped)

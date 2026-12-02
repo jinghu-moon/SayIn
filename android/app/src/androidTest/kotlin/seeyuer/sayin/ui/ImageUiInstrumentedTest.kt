@@ -74,11 +74,13 @@ class ImageUiInstrumentedTest {
         compose.setContent { VoiceLinkTheme { Scaffold { androidx.compose.foundation.layout.Column { MobileHistoryPage(state, action = { _,action -> assertNotEquals("release",action) }) } } } }
         compose.onNodeWithText(context.getString(R.string.image_history)).assertExists()
         compose.onNodeWithText(context.getString(R.string.release_request)).assertDoesNotExist()
-        compose.onNodeWithText(context.getString(R.string.image_held)).assertExists()
+        compose.onNodeWithTag("history-image-${item.id}").performClick()
+        compose.onNodeWithText(context.getString(R.string.image_held)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription(context.getString(R.string.history_close_details)).performClick()
         compose.runOnIdle { state=state.copy(history=listOf(item.copy(state="injected"))) }
         compose.onNodeWithTag("history-more-${item.id}").performClick()
         compose.onNodeWithText(context.getString(R.string.history_details)).performClick()
-        compose.onNodeWithText(context.getString(R.string.history_submitted_help)).assertExists()
+        compose.onNodeWithText(context.getString(R.string.history_image_submitted_help)).assertExists()
     }
 
     @Test fun imageSheetSupportsLanguagesThemesAndLargeText() {

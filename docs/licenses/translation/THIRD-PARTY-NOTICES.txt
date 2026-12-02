@@ -15,21 +15,20 @@ Additional attributions retained in the pinned CPU inference source:
 - src/llama-vocab.cpp: BPE tokenizer adapted from cmp-nct/ggllm.cpp, MIT.
   https://github.com/cmp-nct/ggllm.cpp
 
-Bundled default weights: tencent/Hy-MT2-1.8B-GGUF
-Revision: a0c709d9fac510f2c807aa3af52872340dc37a4a
-File: Hy-MT2-1.8B-Q4_K_M.gguf
-SHA-256: dc5f44fcf1fa496ee7ad725982c0c8c553a4de00259b53af84c4b89fb0c06699
-License: Apache-2.0; see Hy-MT2-Apache-2.0.txt.
-Weights are unmodified and are stored uncompressed in the APK.
+Recommended weights: tencent/Hy-MT3-1.8B-GGUF
+Revision: 4c4370b31f13ccac4ac71133e3a0967c88cc792c
+File: Hy-MT3-1.8B-Q4_K_M.gguf
+SHA-256: bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942
+License: Apache-2.0; see Hy-MT3-Apache-2.0.txt.
+Verification APKs store the unmodified weights uncompressed.
 Tencent does not endorse SayIn.
 
-Bundled optional weights: pfnet/plamo-3-translate-0.8b-GGUF
-Revision: 1cf96ae02133958a20074bfdfab76517bb737d00
-File: plamo-3-translate-0.8b-Q4_K_M.gguf
-SHA-256: 70891ec70dc7ab4205745a38307867c2881b99239f20327927633abfe4bc9ec6
-License: PLaMo Community License; see PLaMo-Community-License.txt.
-Weights are unmodified and are stored uncompressed in the APK.
-The PLaMo 2B GGUF was evaluated separately and is not distributed.
+Optional weights: IndexTeam/Index-Translate-2B-GGUF
+Revision: 3a0eca6ce931d88d00614d427ab3ed8ff0743902
+File: Index-Translate-2B.Q4_K_M.gguf
+SHA-256: 044b313d29342bd3b2c77cbb64023ca0d209bd9b3247763f9d162767ef2d746a
+License: Apache-2.0; see Index-Translate-Apache-2.0.txt.
+The model is imported separately.
 
 Native C++ runtime: libc++_shared.so from Android NDK 29.0.14206865.
 The complete, unmodified Android SDK toolchain notice is included as

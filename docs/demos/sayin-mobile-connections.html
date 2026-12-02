@@ -5,23 +5,21 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>SayIn · 手机连接页 Demo</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="../../refer/sayin-demo-tokens.css" onerror="this.onerror = null; this.href = 'sayin-demo-tokens.css'">
+<link rel="stylesheet" href="sayin-demo-tokens.css">
 <style>
   :root {
     color-scheme: light;
-    --page: var(--neutral-100);
+    --page: color-mix(in srgb, var(--neutral-100) 60%, var(--neutral-200));
     --card: var(--neutral-0);
     --text: var(--neutral-900);
     --muted: var(--neutral-600);
-    --line: var(--neutral-300);
+    --line: var(--neutral-200);
     --chip: var(--neutral-200);
-    --field: var(--neutral-50);
-    --accent: color-mix(in srgb, var(--brand) 88%, var(--neutral-1000));
-    --accent-bg: color-mix(in srgb, var(--brand) 10%, var(--card));
-    --selected-line: var(--brand);
-    --primary: var(--brand);
+    --field: var(--page);
+    --accent: color-mix(in srgb, var(--brand) 73%, #08254c);
+    --accent-bg: color-mix(in srgb, var(--brand) 11%, var(--card));
+    --primary: color-mix(in srgb, var(--brand) 95%, #08254c);
     --on-primary: var(--neutral-0);
-    --primary-hover: color-mix(in srgb, var(--brand) 88%, var(--neutral-1000));
   }
   :root[data-theme="dark"] {
     color-scheme: dark;
@@ -32,14 +30,15 @@
     --line: var(--neutral-800);
     --chip: var(--neutral-850);
     --field: var(--neutral-925);
-    --accent: color-mix(in srgb, var(--brand) 65%, var(--neutral-0));
-    --accent-bg: color-mix(in srgb, var(--brand) 22%, var(--card));
+    --accent: color-mix(in srgb, var(--brand) 50%, var(--neutral-0));
+    --accent-bg: color-mix(in srgb, var(--brand) 24%, var(--card));
   }
   * { box-sizing: border-box }
   body {
-    margin: 0; padding: 28px 20px; background: var(--page); color: var(--text);
-    font: 14px/1.5 "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    margin: 0; padding: 24px 20px; background: var(--page); color: var(--text);
+    font: 14px/1.45 "Inter", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
   }
+  h1, h2, h3, p, dl, dd { margin: 0 }
   button, input { font: inherit }
   button { cursor: pointer }
   button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
@@ -47,141 +46,178 @@
   svg { width: 22px; height: 22px; flex: none }
   svg use { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
   [hidden] { display: none !important }
-  .layout { max-width: 746px; margin: auto; display: grid; grid-template-columns: minmax(0, 390px) minmax(0, 320px); gap: 32px; align-items: start }
-  .phone { height: clamp(450px, calc(100dvh - 56px), 780px); padding: 8px; border-radius: 40px; background: var(--neutral-900); box-shadow: 0 24px 60px #0003 }
-  .screen { position: relative; height: 100%; border-radius: 33px; overflow: hidden; background: var(--page); display: flex; flex-direction: column }
-  .statusbar { height: 42px; padding: 0 23px; display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: 650; flex: none }
-  .statusbar span { display: flex; gap: 6px }
-  .statusbar svg { width: 15px; height: 15px }
-  .content { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; padding: 9px 20px 92px }
-  h1, h2, h3, p { margin: 0 }
-  h1 { font-size: 25px; line-height: 1.25; margin-bottom: 22px }
-  .list-heading { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 9px; padding: 0 2px }
-  .list-heading h2, .notes h2 { font-size: 15px }
-  .count { color: var(--muted); font-size: 12px }
-  #choose-target { margin: 10px 2px 0 }
-  .devices { display: grid; gap: 10px }
-  .device {
-    position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto;
-    align-items: stretch; min-height: 100px; padding: 5px 8px 5px 5px;
-    background: var(--card); border: 1px solid var(--line); border-radius: 18px;
+  .layout { max-width: 706px; margin: auto; display: grid; grid-template-columns: minmax(0, 406px) minmax(0, 268px); gap: 24px; align-items: start }
+  .phone { height: clamp(480px, calc(100dvh - 48px), 896px); padding: 8px; border-radius: 38px; background: var(--neutral-900); box-shadow: 0 18px 44px #0002 }
+  .screen { position: relative; height: 100%; border-radius: 30px; overflow: hidden; background: var(--page); display: flex; flex-direction: column }
+  .content { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; padding: 19px 16px 24px }
+  h1 { margin: 0 4px 30px; font-size: 30px; font-weight: 750; line-height: 1.3 }
+
+  .devices-section:not([hidden]) + .devices-section { margin-top: 16px }
+  .list-heading { margin: 0 8px 8px; color: var(--muted); font-size: 13px; font-weight: 700 }
+  .devices-panel { background: var(--card); border-radius: 24px; padding: 0 16px }
+  #current-device {
+    --current-outline: var(--brand);
+    --current-icon: var(--brand);
+    --current-icon-bg: var(--accent-bg);
+    box-shadow: inset 0 0 0 1px var(--current-outline);
   }
-  .device.is-target { border-color: var(--selected-line) }
-  .device-main {
-    appearance: none; display: flex; align-items: center; gap: 10px; min-width: 0;
-    padding: 8px; border: 0; border-radius: 12px; background: transparent; color: var(--text); text-align: left;
+  :root[data-theme="dark"] #current-device { --current-icon: var(--accent) }
+  #current-device:has(.status[data-state="connected"]) { --current-status-dot: var(--green-500) }
+  #current-device:has(.status[data-state="offline"]) {
+    --current-outline: color-mix(in srgb, var(--warning) 48%, var(--card));
+    --current-icon: var(--warning);
+    --current-icon-bg: var(--warning-bg);
+    --current-status-dot: var(--amber-500);
   }
-  .device-main:hover { background: var(--field) }
-  .tile { width: 40px; height: 40px; border-radius: 12px; flex: none; display: grid; place-items: center; background: var(--field); color: var(--muted) }
-  .is-target .tile { background: var(--accent-bg); color: var(--accent) }
+  .device { position: relative; min-height: 65px; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 3px }
+  .device + .device { border-top: 1px solid var(--line) }
+  .device > .more { grid-column: 3 }
+  .device-main { display: flex; gap: 12px; align-items: center; min-width: 0; min-height: 64px; padding: 6px 0; border-radius: 12px }
+  button.device-main { color: inherit; background: transparent; border: 0; text-align: start }
+  .tile { width: 36px; height: 36px; border-radius: 50%; flex: none; display: grid; place-items: center; background: var(--chip); color: var(--muted) }
+  #current-device .tile { position: relative; border-radius: 12px; background: var(--current-icon-bg); color: var(--current-icon) }
+  #current-device .tile::after {
+    content: ""; position: absolute; inset-inline-end: -1px; inset-block-end: -1px;
+    width: 10px; height: 10px; border: 2px solid var(--card); border-radius: 50%;
+    background: var(--current-status-dot, var(--neutral-500));
+  }
+  .tile svg { width: 19px; height: 19px }
   .device-text { min-width: 0 }
-  .device-name { display: block; font-size: 15px; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere }
-  .device-identity { display: flex; flex-wrap: wrap; gap: 0 8px; margin-top: 3px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere }
-  .device-id, .full-id { font-family: ui-monospace, Consolas, monospace; font-size: 11px }
-  .device-id { white-space: nowrap }
-  .device-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 9px; margin-top: 4px; font-size: 12px }
-  .status { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); white-space: nowrap }
-  .status::before { content: ""; height: 7px; width: 7px; border-radius: 50%; background: currentColor }
-  .status[data-state="connected"] { color: var(--success) }
-  .target-badge { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; background: var(--accent-bg); color: var(--accent) }
-  .target-badge svg { width: 14px; height: 14px }
-  .icon-button { width: 44px; height: 44px; display: grid; place-items: center; background: transparent; border: 0; border-radius: 50%; color: var(--muted) }
+  .device-name { display: block; font-size: 15px; font-weight: 650; overflow-wrap: anywhere }
+  .device-meta { display: flex; flex-wrap: wrap; gap: 0 6px; align-items: center; color: var(--muted); font-size: 12px }
+  .full-id { font-family: ui-monospace, Consolas, monospace; font-size: 11px }
+  .status { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); white-space: nowrap }
+  .status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--neutral-500) }
+  .status[data-state="connected"]::before { background: var(--success) }
+  .status[data-state="offline"]::before { background: var(--warning) }
+  #current-device .status::before { content: none }
+  #current-device .status[data-state="connected"] { color: var(--success) }
+  #current-device .status[data-state="offline"] { color: var(--warning) }
+  .icon-button { width: 40px; height: 44px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 50%; background: transparent; color: var(--muted) }
   .icon-button:hover, .icon-button[aria-expanded="true"] { background: var(--chip); color: var(--text) }
-  .device-controls { display: grid; grid-template-rows: 44px 44px; justify-items: end }
-  .device-connect { min-width: 44px; min-height: 44px; padding: 0 4px; border: 0; background: transparent; color: var(--accent); font-size: 12px; font-weight: 650; white-space: nowrap }
-  .device-connect span { display: inline-flex; align-items: center; min-height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px }
-  .device-connect:hover span { background: var(--accent-bg) }
-  .device-actions { position: absolute; z-index: 2; inset: 53px 9px auto auto; width: 168px; padding: 4px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 10px 25px #0002 }
-  .device-actions button { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 44px; padding: 0 9px; border: 0; border-radius: 9px; background: transparent; color: var(--text); text-align: left }
+  .icon-button svg { width: 18px; height: 18px }
+  .device-primary-action { min-height: 44px; padding: 0; border: 0; border-radius: 99px; background: transparent; color: var(--accent); font-size: 13px; font-weight: 700; white-space: nowrap }
+  .device-primary-action span { display: inline-flex; align-items: center; min-height: 34px; padding: 0 12px; border: 1px solid var(--brand); border-radius: 99px }
+  .device-primary-action:hover span { background: var(--accent-bg) }
+  #devices .device-primary-action { --action-bg: var(--accent-bg) }
+  #current-device:has(.status[data-state="offline"]) .device-primary-action {
+    --action-bg: var(--warning-bg); color: var(--warning);
+  }
+  #devices .device-primary-action span,
+  #current-device:has(.status[data-state="offline"]) .device-primary-action span {
+    justify-content: center;
+    min-width: 54px; min-height: 32px; border: 0; background: var(--action-bg);
+  }
+  #devices .device-primary-action[data-action="connect"] { --action-bg: var(--chip); color: var(--text) }
+  #devices .device-primary-action:hover span,
+  #current-device:has(.status[data-state="offline"]) .device-primary-action:hover span {
+    background: color-mix(in srgb, var(--action-bg) 90%, currentColor);
+  }
+  .device-actions { position: absolute; z-index: 2; top: calc(100% - 8px); right: 0; width: 154px; padding: 4px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--text); box-shadow: 0 8px 24px #0003 }
+  .device-actions button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 10px; border: 0; border-radius: 9px; background: transparent; color: inherit; text-align: start }
   .device-actions button:hover { background: var(--chip) }
   .device-actions .danger { color: var(--error) }
-  .device-actions svg { width: 18px; height: 18px }
-  .empty, .notes { padding: 18px; background: var(--card); border: 1px solid var(--line); border-radius: 18px }
-  .empty { padding: 30px 16px; text-align: center }
-  .empty .tile { margin: 0 auto 10px }
-  .empty p, .notes p { margin-top: 5px; color: var(--muted); font-size: 13px }
-  .nav { display: flex; height: 66px; flex: none; align-items: center; background: var(--card); border-top: 1px solid var(--line); padding: 0 8px 6px }
-  .nav span { flex: 1; display: grid; justify-items: center; gap: 3px; color: var(--muted); font-size: 11px }
-  .nav [aria-current="page"] { color: var(--accent); font-weight: 650 }
-  .add {
-    position: absolute; z-index: 3; right: 20px; bottom: 86px; width: 64px; height: 64px;
-    border: 0; border-radius: 22px; background: var(--primary); color: var(--on-primary);
-    display: grid; place-items: center; box-shadow: 0 6px 16px color-mix(in srgb, var(--brand) 24%, transparent);
+  .device-actions svg { width: 17px; height: 17px }
+  .pair-button {
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    width: 100%; min-height: 48px; padding: 6px 16px;
+    border: 1px solid var(--brand); border-radius: 999px; background: transparent;
+    color: var(--accent); font-size: 15px; font-weight: 650;
   }
-  .add:hover, .primary:hover { background: var(--primary-hover) }
-  .add svg { width: 32px; height: 32px }
-  dialog {
-    position: fixed; top: auto; bottom: 0;
-    left: var(--sheet-left); right: auto; width: var(--sheet-width); max-width: none;
-    max-height: min(75dvh, 570px); margin: 0; padding: 17px 20px 24px;
-    border: 1px solid var(--line); border-radius: 24px 24px 32px 32px; background: var(--card); color: var(--text);
-  }
-  dialog::backdrop { background: #0006 }
-  .sheet-heading { display: flex; gap: 10px; align-items: center; justify-content: space-between; margin-bottom: 8px }
-  .sheet-heading h2 { font-size: 19px; overflow-wrap: anywhere }
+  .devices-section:not([hidden]) ~ .pair-button { margin-top: 12px }
+  .pair-button:hover:not(:disabled) { background: var(--accent-bg) }
+  .pair-button svg { width: 18px; height: 18px }
+  .empty, #choose-target { margin: 0 0 12px; color: var(--muted) }
+  .nav { display: flex; min-height: calc(74px + env(safe-area-inset-bottom)); flex: none; align-items: center; background: var(--card); border-top: 1px solid var(--line); padding: 0 8px env(safe-area-inset-bottom) }
+  .nav > span { flex: 1; display: grid; justify-items: center; gap: 3px; color: var(--muted); font-size: 12px }
+  .nav-icon { display: grid; place-items: center; width: 56px; height: 30px; border-radius: 99px }
+  .nav [aria-current="page"] { color: var(--accent); font-weight: 700 }
+  .nav [aria-current="page"] .nav-icon { background: var(--accent-bg) }
+
+  dialog { position: fixed; top: auto; bottom: 0; left: var(--sheet-left); right: auto; width: var(--sheet-width); max-width: none; max-height: var(--sheet-height, 100dvh); margin: 0; padding: 10px 20px calc(24px + env(safe-area-inset-bottom)); border: 0; border-radius: 28px 28px 0 0; background: var(--card); color: var(--text); overscroll-behavior: contain }
+  dialog::backdrop { background: #11182085; clip-path: inset(var(--screen-top, 0px) var(--screen-right, 0px) var(--screen-bottom, 0px) var(--sheet-left, 0px) round var(--screen-radius, 0px)) }
+  .sheet-handle { width: 36px; height: 4px; margin: 0 auto; border-radius: 99px; background: var(--neutral-400) }
+  .sheet-heading { position: relative; margin: 15px 0 17px; text-align: center }
+  .sheet-heading h2 { font-size: 18px; line-height: 1.25 }
+  .sheet-close { position: absolute; top: -10px; right: 0 }
   .sheet-copy { color: var(--muted); margin-bottom: 14px; overflow-wrap: anywhere }
-  .sheet-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px }
-  .sheet-buttons > button { flex: 1 }
-  .primary, .secondary, .danger-button {
-    min-height: 44px; border: 0; border-radius: 24px; padding: 0 14px;
-    font-weight: 650; display: inline-flex; justify-content: center; align-items: center; gap: 7px;
-  }
+  .sheet-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 16px }
+  .primary, .secondary, .danger-button { min-height: 48px; padding: 0 13px; border: 0; border-radius: 32px; font-size: 15px; font-weight: 700; display: inline-flex; justify-content: center; align-items: center; gap: 7px }
   .primary { background: var(--primary); color: var(--on-primary) }
+  .primary:hover { background: color-mix(in srgb, var(--primary) 88%, black) }
   .secondary { background: var(--chip); color: var(--text) }
   .danger-button { background: var(--error-bg); color: var(--error) }
   .pair-methods { display: grid; gap: 8px }
-  .pair-methods button { width: 100%; min-height: 48px }
-  .field { display: grid; gap: 6px; font-size: 13px; font-weight: 600 }
-  .field input { min-width: 0; width: 100%; min-height: 48px; border: 1px solid var(--line); border-radius: 12px; background: var(--field); color: var(--text); padding: 0 12px; letter-spacing: .16em }
-  .field #computer-alias { letter-spacing: normal }
-  .editor { display: grid; gap: 14px }
-  .editor p { font-size: 13px; color: var(--muted); overflow-wrap: anywhere }
-  .editor-identity { padding: 12px; border-radius: 12px; background: var(--field) }
-  .editor-identity .detail-list div { display: grid; gap: 2px }
-  .target-option { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 600; cursor: pointer }
-  .target-option input { width: 18px; height: 18px; margin: 0; accent-color: var(--primary); flex: none }
+  .field { display: grid; gap: 7px; font-weight: 650 }
+  .field .optional { color: var(--muted); font-weight: 400 }
+  .field input { min-width: 0; width: 100%; min-height: 52px; padding: 0 16px; border: 2px solid var(--brand); border-radius: 16px; background: var(--card); color: var(--text); font-size: 16px; font-weight: 400 }
+  .editor { display: grid; gap: 16px }
+  .editor p { color: var(--muted); font-size: 12px; overflow-wrap: anywhere }
+  .editor-identity { padding: 15px 16px; border-radius: 21px; background: var(--field) }
+  .identity-name { padding-bottom: 11px; border-bottom: 1px solid var(--line) }
+  .identity-name dd { margin-top: 3px; font-size: 18px; font-weight: 750; overflow-wrap: anywhere }
+  .identity-id { display: flex; align-items: center; gap: 9px; padding-top: 12px }
+  .identity-id dl { min-width: 0; flex: 1 }
+  .editor-identity dt { color: var(--muted); font-size: 12px }
+  .identity-id dd { margin-top: 4px; font-size: 12px; overflow-wrap: anywhere; user-select: all }
+  .copy-id { background: var(--card); color: var(--text); width: 44px }
+  .copy-feedback { margin-top: 3px; font-size: 11px; color: var(--muted) }
+  .editor-alias { display: grid; gap: 8px }
+  .target-option { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 52px; margin: 4px 0 3px; cursor: pointer }
+  .target-option strong { display: block; font-size: 15px; font-weight: 650 }
+  .target-option small { display: block; margin-top: 3px; color: var(--muted); font-size: 12px }
+  .target-option input { appearance: none; position: relative; flex: 0 0 52px; height: 32px; margin: 0; border-radius: 99px; background: var(--neutral-500); cursor: pointer }
+  .target-option input:checked { background: var(--primary) }
+  .target-option input::before { content: ""; position: absolute; inset: 4px auto auto 4px; width: 24px; height: 24px; border-radius: 50%; background: white; box-shadow: 0 1px 3px #0003; transition: transform .18s ease }
+  .target-option input:checked::before { transform: translateX(20px) }
   .editor .sheet-buttons { margin-top: 0 }
+  .editor .sheet-buttons > button { min-height: 52px }
   .paired-status { color: var(--success); font-weight: 650 }
-  .detail-list { margin: 0; display: grid; gap: 8px }
-  .detail-list div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px }
+  .detail-list { display: grid; gap: 10px }
+  .detail-list > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px }
   .detail-list dt { color: var(--muted) }
-  .detail-list dd { margin: 0; overflow-wrap: anywhere }
-  .toast { position: absolute; z-index: 4; left: 20px; right: 96px; bottom: 96px; border-radius: 14px; padding: 10px 12px; background: var(--text); color: var(--card); font-size: 12px; overflow-wrap: anywhere }
+  .detail-list dd { overflow-wrap: anywhere }
+  .toast { position: absolute; z-index: 4; left: 16px; right: 16px; bottom: 83px; border-radius: 12px; padding: 10px 12px; background: var(--text); color: var(--card); font-size: 12px; overflow-wrap: anywhere; pointer-events: none }
   .toast:empty { display: none }
-  .notes { margin-top: 8px }
-  .demo-controls { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 15px }
+  .notes { margin-top: 8px; padding: 16px; background: var(--card); border-radius: 16px }
+  .notes h2 { font-size: 14px }
+  .demo-controls { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px }
   .demo-controls button { min-height: 36px; font-size: 12px }
-  @media (max-width: 680px) {
-    .layout { grid-template-columns: minmax(0, 390px); justify-content: center; gap: 22px }
-    .notes { margin-top: 0 }
+  @media (max-width: 660px) {
+    .layout { display: block; max-width: 406px }
+    .notes { margin-top: 16px }
   }
   @media (max-width: 440px) {
     body { padding: 0 }
-    .layout { display: block }
-    .phone { height: 100dvh; min-height: 320px; padding: 0; border-radius: 0; box-shadow: none }
+    .layout { max-width: none }
+    .phone { height: 100dvh; padding: 0; border-radius: 0; box-shadow: none }
     .screen { border-radius: 0 }
-    .notes { margin: 12px }
-    dialog { bottom: 0; border-radius: 24px 24px 0 0 }
+    .notes { display: none }
   }
-  @media (max-width: 340px) {
-    .content { padding-inline: 14px }
-    .device { min-height: 108px }
-    .device-main { gap: 9px }
-    .add { right: 14px }
+  @media (max-width: 350px) {
+    .content { padding-inline: 12px }
+    .devices-panel { padding-inline: 12px }
+    .device-main { gap: 8px }
+    .device-primary-action span { padding-inline: 8px }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .target-option input::before { transition: none }
   }
 </style>
 </head>
 <body>
 <svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="position:absolute;width:0;height:0">
-  <symbol id="monitor" viewBox="0 0 24 24"><path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM7 21h10m-5-4v4"/></symbol>
+  <!-- Device icons from Tabler Icons (MIT). -->
+  <symbol id="device-desktop" viewBox="0 0 24 24"><path d="M3 5a1 1 0 0 1 1 -1h16a1 1 0 0 1 1 1v10a1 1 0 0 1 -1 1h-16a1 1 0 0 1 -1 -1v-10M7 20h10M9 16v4M15 16v4"/></symbol>
+  <symbol id="device-laptop" viewBox="0 0 24 24"><path d="M3 19l18 0M5 7a1 1 0 0 1 1 -1h12a1 1 0 0 1 1 1v8a1 1 0 0 1 -1 1h-12a1 1 0 0 1 -1 -1l0 -8"/></symbol>
+  <symbol id="device-tablet" viewBox="0 0 24 24"><path d="M5 4a1 1 0 0 1 1 -1h12a1 1 0 0 1 1 1v16a1 1 0 0 1 -1 1h-12a1 1 0 0 1 -1 -1v-16M11 17a1 1 0 1 0 2 0a1 1 0 0 0 -2 0"/></symbol>
   <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
-  <symbol id="send" viewBox="0 0 24 24"><path d="m10 14 11-11M21 3l-6.5 18a.55.55 0 0 1-1 0L10 14l-7-3.5a.55.55 0 0 1 0-1L21 3"/></symbol>
-  <symbol id="dots" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+  <symbol id="receive-computer" viewBox="0 0 24 24"><path d="M9 5h11a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1v-2m0-7V6a1 1 0 0 1 1-1m2 16h7m-3.5-4v4M2 11h12m-3-3 3 3-3 3"/></symbol>
+  <symbol id="dots-vertical" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></symbol>
   <symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v4M9 22h6"/></symbol>
   <symbol id="history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7M3 4v5h5m4-1v5l3 2"/></symbol>
   <symbol id="settings" viewBox="0 0 24 24"><path d="M10 4.5a2 2 0 0 1 4 0 2 2 0 0 0 2.8 1.6 2 2 0 0 1 2 3.5 2 2 0 0 0 0 3.3 2 2 0 0 1-2 3.5 2 2 0 0 0-2.8 1.7 2 2 0 0 1-4 0 2 2 0 0 0-2.8-1.7 2 2 0 0 1-2-3.5 2 2 0 0 0 0-3.3 2 2 0 0 1 2-3.5A2 2 0 0 0 10 4.5z"/><circle cx="12" cy="11.3" r="3"/></symbol>
-  <symbol id="wifi" viewBox="0 0 24 24"><path d="M3 8a15 15 0 0 1 18 0M6 12a10 10 0 0 1 12 0m-9 4a5 5 0 0 1 6 0m-3 4h.01"/></symbol>
-  <symbol id="battery" viewBox="0 0 24 24"><rect x="2" y="7" width="17" height="10" rx="2"/><path d="M22 10v4M6 12h9"/></symbol>
+  <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
   <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
   <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11h.01v5m0-8h.01"/></symbol>
   <symbol id="edit" viewBox="0 0 24 24"><path d="m4 15 11-11a2.8 2.8 0 0 1 4 4L8 19H4zM13.5 5.5l5 5"/></symbol>
@@ -192,39 +228,34 @@
 <div class="layout">
   <div class="phone">
     <div class="screen" id="screen">
-      <div class="statusbar" aria-hidden="true">
-        <time>9:41</time>
-        <span><svg><use href="#wifi"></use></svg><svg><use href="#battery"></use></svg></span>
-      </div>
       <main class="content" id="content">
         <h1>连接</h1>
-        <section aria-labelledby="device-list-title">
-          <div class="list-heading">
-            <h2 id="device-list-title">已配对电脑</h2>
-            <span class="count" id="count"></span>
-          </div>
-          <div class="devices" id="devices"></div>
-          <p class="sheet-copy" id="choose-target" hidden>点选一台电脑作为发送目标。</p>
-          <div class="empty" id="empty" hidden>
-            <div class="tile"><svg aria-hidden="true"><use href="#monitor"></use></svg></div>
-            <h3>还没有配对电脑</h3>
-            <p>点右下角的「＋」添加电脑。</p>
-          </div>
+        <p class="empty" id="empty" hidden>还没有配对电脑</p>
+        <p id="choose-target" hidden>选择要发送到的电脑。</p>
+        <section class="devices-section" id="current-computer" aria-labelledby="current-computer-title" hidden>
+          <h2 class="list-heading" id="current-computer-title">使用中</h2>
+          <div class="devices-panel" id="current-device"></div>
         </section>
+        <section class="devices-section" id="other-computers" aria-labelledby="device-list-title">
+          <h2 class="list-heading" id="device-list-title">其他电脑</h2>
+          <div class="devices-panel" id="devices"></div>
+        </section>
+        <button class="pair-button" id="add" type="button" aria-haspopup="dialog">
+          <svg aria-hidden="true"><use href="#plus"></use></svg>
+          <span>配对新电脑</span>
+        </button>
       </main>
       <div class="toast" role="status" id="toast"></div>
-      <button class="add" id="add" type="button" aria-label="添加电脑" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#plus"></use></svg></button>
-      <div class="nav" aria-label="手机导航预览">
-        <span><svg aria-hidden="true"><use href="#mic"></use></svg>说话</span>
-        <span><svg aria-hidden="true"><use href="#history"></use></svg>记录</span>
-        <span aria-current="page"><svg aria-hidden="true"><use href="#monitor"></use></svg>连接</span>
-        <span><svg aria-hidden="true"><use href="#settings"></use></svg>设置</span>
-      </div>
+      <nav class="nav" aria-label="手机导航预览">
+        <span><span class="nav-icon"><svg aria-hidden="true"><use href="#mic"></use></svg></span>首页</span>
+        <span><span class="nav-icon"><svg aria-hidden="true"><use href="#history"></use></svg></span>记录</span>
+        <span aria-current="page"><span class="nav-icon"><svg aria-hidden="true"><use href="#device-desktop"></use></svg></span>连接</span>
+        <span><span class="nav-icon"><svg aria-hidden="true"><use href="#settings"></use></svg></span>设置</span>
+      </nav>
     </div>
   </div>
   <aside class="notes">
     <h2>演示控制</h2>
-    <p>第一台电脑自动成为发送目标。配对多台后，记住上次主动选择的电脑。点卡片可切换，目标离线时仍保留选择。</p>
     <div class="demo-controls">
       <button class="secondary" type="button" id="toggle-online"></button>
       <button class="secondary" type="button" id="theme" aria-pressed="false">深色</button>
@@ -233,50 +264,58 @@
   </aside>
 </div>
 <dialog id="sheet" aria-labelledby="sheet-title">
-  <div class="sheet-heading">
-    <h2 id="sheet-title"></h2>
-    <button class="icon-button" type="button" id="close-sheet" aria-label="关闭"><svg aria-hidden="true"><use href="#close"></use></svg></button>
-  </div>
+  <div class="sheet-handle" aria-hidden="true"></div>
+  <header class="sheet-heading">
+    <h2 id="sheet-title" tabindex="-1"></h2>
+    <button class="icon-button sheet-close" id="close-sheet" type="button" aria-label="关闭"><svg aria-hidden="true"><use href="#close"></use></svg></button>
+  </header>
   <div id="sheet-body"></div>
 </dialog>
 <template id="device-template">
   <article class="device">
-    <button class="device-main" type="button" aria-pressed="false">
-      <span class="tile"><svg aria-hidden="true"><use href="#monitor"></use></svg></span>
+    <div class="device-main">
+      <span class="tile"><svg aria-hidden="true"><use class="device-type-icon" href="#device-desktop"></use></svg></span>
       <span class="device-text">
         <span class="device-name"></span>
-        <span class="device-identity"><span class="system-name"></span><span class="device-id"></span></span>
-        <span class="device-meta"><span class="status"></span><span class="target-badge" role="img" aria-label="当前发送目标" title="当前发送目标" hidden><svg aria-hidden="true"><use href="#send"></use></svg></span></span>
+        <span class="device-meta"><span class="status"></span></span>
       </span>
-    </button>
-    <div class="device-controls">
-      <button class="icon-button more" type="button" aria-expanded="false"><svg aria-hidden="true"><use href="#dots"></use></svg></button>
-      <button class="device-connect" type="button" hidden><span></span></button>
-    </div>
-    <div class="device-actions" hidden>
-      <button type="button" data-action="edit"><svg aria-hidden="true"><use href="#edit"></use></svg>编辑电脑</button>
-      <button type="button" data-action="details"><svg aria-hidden="true"><use href="#info"></use></svg>连接详情</button>
-      <button type="button" data-action="unpair" class="danger"><svg aria-hidden="true"><use href="#unlink"></use></svg>解除配对</button>
     </div>
   </article>
+</template>
+<template id="actions-template">
+  <button class="device-primary-action" type="button" hidden><span></span></button>
+  <button class="icon-button more" type="button" aria-expanded="false"><svg aria-hidden="true"><use href="#dots-vertical"></use></svg></button>
+  <div class="device-actions" hidden>
+    <button type="button" data-action="send-to"><svg aria-hidden="true"><use href="#receive-computer"></use></svg>发送到这台电脑</button>
+    <button type="button" data-action="edit"><svg aria-hidden="true"><use href="#edit"></use></svg>编辑电脑</button>
+    <button type="button" data-action="details"><svg aria-hidden="true"><use href="#info"></use></svg>连接详情</button>
+    <button type="button" data-action="unpair" class="danger"><svg aria-hidden="true"><use href="#unlink"></use></svg>解除配对</button>
+  </div>
 </template>
 <template id="editor-template">
   <form class="editor" id="edit-computer">
     <span class="paired-status" id="paired-status" hidden>✓ 配对成功</span>
     <div class="editor-identity">
-      <dl class="detail-list">
-        <div><dt>电脑系统名称</dt><dd id="editor-system-name"></dd></div>
-        <div><dt>电脑 ID</dt><dd class="full-id" id="editor-host-id"></dd></div>
-      </dl>
+      <dl class="identity-name"><dt>电脑系统名称</dt><dd id="editor-system-name"></dd></dl>
+      <div class="identity-id">
+        <dl><dt>电脑 ID</dt><dd class="full-id" id="editor-host-id"></dd></dl>
+        <button class="icon-button copy-id" id="copy-id" type="button" aria-label="复制电脑 ID">
+          <svg aria-hidden="true"><use href="#copy"></use></svg>
+        </button>
+      </div>
+      <p class="copy-feedback" id="copy-feedback" role="status"></p>
     </div>
-    <label class="field">手机备注名（可选）
-      <input id="computer-alias" type="text" autocomplete="off" maxlength="40" aria-describedby="alias-hint">
+    <div class="editor-alias">
+      <label class="field">
+        <span>手机备注名 <span class="optional">（可选）</span></span>
+        <input id="computer-alias" type="text" autocomplete="off" maxlength="40" placeholder="例如：书房电脑" aria-describedby="alias-hint">
+      </label>
+      <p id="alias-hint">备注只在这部手机上显示，留空时使用电脑系统名称。</p>
+    </div>
+    <label class="target-option">
+      <span><strong>发送到此电脑</strong><small id="target-hint">发送语音文字或图片时，会发到这台电脑。</small></span>
+      <input type="checkbox" id="make-target" role="switch" aria-label="发送到此电脑" aria-describedby="target-hint">
     </label>
-    <p id="alias-hint">备注只显示在这部手机上。留空则使用电脑系统名称。</p>
-    <div>
-      <label class="target-option" id="target-option"><input type="checkbox" id="make-target">设为发送目标</label>
-      <p id="editor-target"></p>
-    </div>
     <div class="sheet-buttons">
       <button class="secondary" id="leave-editor" type="button">取消</button>
       <button class="primary" type="submit">保存</button>
@@ -285,11 +324,17 @@
 </template>
 <script>
   const initialDevices = [
-    { id: "9e8ac193-4501-44ed-94c2-3c191372e201", systemName: "DESKTOP-7F3K9A", alias: "书房台式机", address: "192.168.71.6:61885", state: "connected" },
-    { id: "38c105be-4a12-439b-b9bd-665d118e1245", systemName: "LAPTOP-M4X2Z8", alias: "工作笔记本", address: "192.168.71.83:7788", state: "connected" },
+    { id: "22c32a1e-e97b-4963-854a-a5f7fda35e4d", systemName: "SeeYee-PC", alias: "", address: "192.168.71.6:61885", state: "connected", type: "desktop" },
+    { id: "5cd99856-6904-48d4-b770-5c922aef9231", systemName: "DESKTOP-7F3K9A", alias: "台式", address: "192.168.71.61:61885", state: "idle", type: "desktop" },
+    { id: "c8afc0ac-3342-4bc2-a918-1c8a0ecbb31e", systemName: "LAPTOP-M4X2Z8", alias: "笔记本", address: "192.168.71.83:7788", state: "idle", type: "laptop" },
   ];
-  const storageKey = "sayin-mobile-connections-demo-v2";
+  const storageKey = "sayin-mobile-connections-demo-v3";
   const stateLabels = { connected: "已连接", offline: "离线", idle: "待连接" };
+  const deviceIcons = new Map([
+    ["desktop", "#device-desktop"],
+    ["laptop", "#device-laptop"],
+    ["tablet", "#device-tablet"],
+  ]);
   const byId = (id) => document.getElementById(id);
   const devicesList = byId("devices");
   const addButton = byId("add");
@@ -338,9 +383,8 @@
 
   function connect(device, keepId) {
     const connected = devices.filter((item) => item.state === "connected");
-    if (connected.length === 2) {
-      const standby = connected.find((item) => item.id !== keepId);
-      standby.state = "idle";
+    if (connected.length === 2 && !connected.includes(device)) {
+      connected.find((item) => item.id !== keepId).state = "idle";
     }
     device.state = "connected";
   }
@@ -354,58 +398,78 @@
   function renderDevices() {
     closeActions();
     devicesList.replaceChildren();
-    byId("count").textContent = devices.length + " 台";
+    const current = byId("current-device");
+    current.replaceChildren();
     byId("empty").hidden = devices.length > 0;
     addButton.disabled = devices.length >= 8;
     addButton.title = addButton.disabled ? "已配对 8 台电脑" : "添加电脑";
     const target = devices.find((device) => device.id === selectedId);
+    byId("current-computer").hidden = !target;
+    byId("other-computers").hidden = devices.length <= Number(Boolean(target));
     byId("choose-target").hidden = Boolean(target) || devices.length === 0;
     toggleOnline.disabled = !target;
     toggleOnline.textContent = target?.state === "offline" ? "恢复目标连接" : "模拟目标离线";
 
     for (const device of devices) {
-      const card = byId("device-template").content.firstElementChild.cloneNode(true);
       const isTarget = device.id === selectedId;
+      const card = byId("device-template").content.firstElementChild.cloneNode(true);
+      card.append(byId("actions-template").content.cloneNode(true));
+
       const name = displayName(device);
-      card.classList.toggle("is-target", isTarget);
+      const deviceType = device.type ?? (device.icon === "laptop" ? "laptop" : undefined);
+      card.querySelector(".device-type-icon").setAttribute("href", deviceIcons.get(deviceType) ?? "#device-desktop");
       card.querySelector(".device-name").textContent = name;
-      const systemName = card.querySelector(".system-name");
-      systemName.textContent = device.systemName;
-      systemName.hidden = name === device.systemName;
-      card.querySelector(".device-id").textContent = "ID " + device.id.slice(0, 8);
       const status = card.querySelector(".status");
       status.dataset.state = device.state;
       status.textContent = stateLabels[device.state];
-      card.querySelector(".target-badge").hidden = !isTarget;
 
-      const select = card.querySelector(".device-main");
-      select.id = "select-" + device.id;
-      select.setAttribute("aria-pressed", String(isTarget));
-      select.addEventListener("click", () => {
-        if (isTarget) return;
+      const sendTo = () => {
         selectTarget(device);
         saveDemo();
         renderDevices();
-        byId(select.id).focus({ preventScroll: true });
-        notify(device.state === "offline" ? name + "离线，已保留为发送目标" : "发送目标已切换至" + name);
-      });
+        byId("content").scrollTop = 0;
+        byId("more-" + device.id).focus({ preventScroll: true });
+        notify(device.state === "offline" ? "已选中「" + name + "」，电脑目前离线" : "发送到「" + name + "」");
+      };
+      if (!isTarget) {
+        const identity = card.querySelector(".device-main");
+        const select = document.createElement("button");
+        select.className = identity.className;
+        select.type = "button";
+        select.append(...identity.childNodes);
+        identity.replaceWith(select);
+        select.id = "select-" + device.id;
+        select.setAttribute("aria-label", "发送到「" + name + "」");
+        select.addEventListener("click", sendTo);
+      }
 
-      const reconnect = card.querySelector(".device-connect");
+      const primaryAction = card.querySelector(".device-primary-action");
+      primaryAction.id = "device-action-" + device.id;
+      let actionLabel;
       if (device.state !== "connected") {
-        const label = device.state === "offline" ? "重试连接" : "连接";
-        reconnect.hidden = false;
-        reconnect.querySelector("span").textContent = label;
-        reconnect.setAttribute("aria-label", label + "「" + name + "」");
-        reconnect.addEventListener("click", () => {
+        primaryAction.dataset.action = "connect";
+        actionLabel = device.state === "offline" ? (isTarget ? "重连" : "重试连接") : "连接";
+        primaryAction.addEventListener("click", () => {
           connect(device, selectedId);
           saveDemo();
           renderDevices();
-          byId(select.id).focus({ preventScroll: true });
+          byId((isTarget ? "more-" : "device-action-") + device.id).focus({ preventScroll: true });
           notify("已连接「" + name + "」");
         });
+      } else if (!isTarget) {
+        actionLabel = "使用";
+        primaryAction.addEventListener("click", sendTo);
+      }
+      if (actionLabel) {
+        primaryAction.hidden = false;
+        primaryAction.querySelector("span").textContent = actionLabel;
+        primaryAction.setAttribute("aria-label", actionLabel + "「" + name + "」");
       }
 
       const actions = card.querySelector(".device-actions");
+      const sendToAction = actions.querySelector('[data-action="send-to"]');
+      sendToAction.hidden = isTarget;
+      sendToAction.addEventListener("click", sendTo);
       actions.id = "actions-" + device.id;
       const more = card.querySelector(".more");
       more.id = "more-" + device.id;
@@ -422,15 +486,22 @@
       actions.querySelector('[data-action="edit"]').addEventListener("click", () => showEditor(device, more));
       actions.querySelector('[data-action="details"]').addEventListener("click", () => showDetails(device, more));
       actions.querySelector('[data-action="unpair"]').addEventListener("click", () => confirmUnpair(device, more));
-      devicesList.append(card);
+      (isTarget ? current : devicesList).append(card);
     }
   }
 
   function positionSheet() {
     const rect = byId("screen").getBoundingClientRect();
+    const top = Math.max(0, rect.top);
+    const bottom = Math.max(0, window.innerHeight - rect.bottom);
     sheet.style.setProperty("--sheet-left", rect.left + "px");
     sheet.style.setProperty("--sheet-width", rect.width + "px");
-    sheet.style.bottom = Math.max(0, window.innerHeight - rect.bottom) + "px";
+    sheet.style.setProperty("--sheet-height", Math.max(0, window.innerHeight - top - bottom) + "px");
+    sheet.style.setProperty("--screen-top", top + "px");
+    sheet.style.setProperty("--screen-right", Math.max(0, window.innerWidth - rect.right) + "px");
+    sheet.style.setProperty("--screen-bottom", bottom + "px");
+    sheet.style.setProperty("--screen-radius", getComputedStyle(byId("screen")).borderTopLeftRadius);
+    sheet.style.bottom = bottom + "px";
   }
 
   function openSheet(title, markup, opener) {
@@ -438,42 +509,54 @@
     byId("sheet-title").textContent = title;
     if (typeof markup === "string") sheetBody.innerHTML = markup;
     else sheetBody.replaceChildren(markup);
+    byId("close-sheet").hidden = Boolean(sheetBody.querySelector(".editor"));
     if (!sheet.open) {
       restoreFocus = opener;
       positionSheet();
       sheet.showModal();
     }
-    (sheetBody.querySelector("[data-focus]") || byId("close-sheet")).focus();
+    (sheetBody.querySelector("[data-focus]") || byId("sheet-title")).focus({ preventScroll: true });
   }
 
   function showEditor(device, opener, newlyPaired = false) {
-    openSheet("编辑电脑", byId("editor-template").content.cloneNode(true), opener);
-    const alias = byId("computer-alias");
-    const targetOption = byId("make-target");
-    const target = devices.find((item) => item.id === selectedId);
-    const isTarget = target?.id === device.id;
+    const editor = byId("editor-template").content.cloneNode(true);
+    const alias = editor.getElementById("computer-alias");
+    const targetOption = editor.getElementById("make-target");
+    const isTarget = selectedId === device.id;
     alias.value = device.alias;
-    alias.placeholder = device.systemName;
-    byId("editor-system-name").textContent = device.systemName;
-    byId("editor-host-id").textContent = device.id;
-    byId("paired-status").hidden = !newlyPaired;
-    byId("target-option").hidden = isTarget;
-    byId("editor-target").textContent = isTarget
-      ? (newlyPaired ? "这是第一台配对的电脑，已自动设为发送目标。" : "这台电脑是当前发送目标。")
-      : (target ? "当前发送目标为「" + displayName(target) + "」。" : "当前尚未选择发送目标。");
+    targetOption.checked = isTarget;
+    editor.getElementById("editor-system-name").textContent = device.systemName;
+    editor.getElementById("editor-host-id").textContent = device.id;
+    editor.getElementById("paired-status").hidden = !newlyPaired;
+    openSheet("编辑电脑", editor, opener);
+    byId("copy-id").addEventListener("click", async () => {
+      const feedback = byId("copy-feedback");
+      try {
+        await navigator.clipboard.writeText(device.id);
+        feedback.textContent = "已复制";
+      } catch {
+        const selection = window.getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(byId("editor-host-id"));
+        selection.removeAllRanges();
+        selection.addRange(range);
+        feedback.textContent = "请手动复制";
+      }
+    });
     const leave = byId("leave-editor");
     if (newlyPaired) leave.textContent = "暂不设置";
     leave.addEventListener("click", () => sheet.close());
     byId("edit-computer").addEventListener("submit", (event) => {
       event.preventDefault();
       device.alias = alias.value.trim();
-      if (targetOption.checked) selectTarget(device);
+      if (targetOption.checked && !isTarget) selectTarget(device);
+      if (!targetOption.checked && isTarget) selectedId = null;
       saveDemo();
       renderDevices();
-      restoreFocus = byId((newlyPaired ? "select-" : "more-") + device.id);
+      restoreFocus = byId("more-" + device.id);
       sheet.close();
-      if (targetOption.checked) {
-        notify("发送目标已切换至「" + displayName(device) + "」");
+      if (targetOption.checked && !isTarget) {
+        notify("发送到「" + displayName(device) + "」");
       } else {
         notify("已保存「" + displayName(device) + "」");
       }
@@ -548,7 +631,7 @@
       if (isFirst) selectedId = device.id;
       saveDemo();
       renderDevices();
-      restoreFocus = byId("select-" + device.id);
+      restoreFocus = byId("more-" + device.id);
       showEditor(device, null, true);
     });
   }
@@ -556,7 +639,7 @@
   function resetDemo() {
     devices = initialDevices.map((device) => ({ ...device }));
     selectedId = initialDevices[0].id;
-    nextId = 3;
+    nextId = 4;
     byId("content").scrollTop = 0;
     saveDemo();
     renderDevices();
@@ -584,7 +667,7 @@
   toggleOnline.addEventListener("click", () => {
     const target = devices.find((device) => device.id === selectedId);
     if (!target) return;
-    if (target.state === "offline") connect(target);
+    if (target.state === "offline") connect(target, selectedId);
     else target.state = "offline";
     saveDemo();
     renderDevices();

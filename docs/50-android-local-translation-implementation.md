@@ -1,5 +1,12 @@
 # 50 · Android 本地中译英实施与验证
 
+## 2026-12-02 · Index-Translate 接入与推荐模型更新
+
+- 「设置 → 文本翻译」新增 Index-Translate-2B Q4_K_M，已导入后可在模型列表点「使用」。Hy-MT3 1.8B Q4_K_M 接替 Hy-MT2 成为推荐模型，现行清单去除了 Hy-MT2 的三个量化版本。
+- JNI 从清单核对 GGUF 架构，提示词选择独立于架构检查。Index 使用 Qwen3.5 的文本模板并关闭思考，语言列表来自官方客户端的 32 种语言映射。日常包走文件夹导入，隔离验证包内嵌 Hy-MT3 和 PLaMo 0.8B。
+- Redmi K40 真机覆盖安装成功。从系统文件夹导入 Index 后核对私有文件 SHA-256，验证 Index 可置顶为当前模型并切回 PLaMo。隔离包的两次真实 JNI 验证分别通过导入的 Index，以及内嵌的 Hy-MT3、PLaMo，每个模型覆盖自动识别中译英、英译中、法译日和自动识别译日。四项界面与导入回归通过，覆盖行内切换、模型管理入口、语言交换和原子导入。
+- `scripts/gradle.ps1 '-Psayin.instrumentationBuildType=imageTest' :app:assembleDebug :app:assembleImageTest :app:assembleImageTestAndroidTest :translation:testDebugUnitTest :app:lintDebug`、`python scripts/check_i18n.py` 和对 imageTest APK 执行的 `python scripts/check_translation_package.py` 均通过。设备验证范围为 K40 的设置、导入和本地推理。
+
 > 2026-11-15 后续入口更新：翻译已按 [51 · 三区语音栏](51-android-three-zone-voice-bar.md) 改为草稿右下图标，原文/译文为卡内切换，新增共享文本撤销/重做；模型、译文完整性、手动发送及 JNI 生命周期边界不变。
 
 日期：2026-11-14；主线整合记录更新于 2026-11-15。已完成独立模型比较和统一草稿产品集成；设备回归持续记录于下文。目标 REDMI K90 Pro Max 未连接，不能据此认定其验收通过。

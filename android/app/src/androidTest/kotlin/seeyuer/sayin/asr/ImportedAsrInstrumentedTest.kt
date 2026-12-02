@@ -223,9 +223,8 @@ class ImportedAsrInstrumentedTest {
                 val audio = FloatArray(samples.remaining() + tailSeconds * 16_000) {
                     if (samples.hasRemaining()) samples.get() / 32768f else 0f
                 }
-                for (v3 in listOf(false, true)) {
-                    val source = TimedPcm(audio, VadAutoStop(context, autoFinish = !manual && !continuous,
-                        localSilenceMillis = LocalSilence.DefaultMillis.takeIf { v3 }))
+                run {
+                    val source = TimedPcm(audio, VadAutoStop(context, autoFinish = !manual && !continuous))
                     val updates = mutableListOf<Pair<Long, String>>()
                     val raw = decoder.recognize(source) {
                         if (it.isNotBlank() && it != updates.lastOrNull()?.second) {
@@ -233,14 +232,10 @@ class ImportedAsrInstrumentedTest {
                         }
                     }
                     val firstTextMs = updates.firstOrNull()?.first ?: -1L
-                    val itn = if (v3) polish.apply(raw) else raw
-                    val final = when {
-                        v3 && source.noSpeech -> ""
-                        v3 || decoder is XAsrDecoder -> ct.restore(itn)
-                        else -> raw
-                    }
+                    val itn = polish.apply(raw)
+                    val final = if (source.noSpeech) "" else ct.restore(itn)
                     instrumentation.sendStatus(2, Bundle().apply {
-                        putString("fixture", "$id ${if (v3) "v3" else "legacy-policy"}")
+                        putString("fixture", "$id v3")
                         putLong("model_load_ms", loadMs)
                         putLong("first_text_ms", firstTextMs)
                         putString("text_while_listening", (firstTextMs in 0 until (source.endMs - source.startMs)).toString())
@@ -252,11 +247,11 @@ class ImportedAsrInstrumentedTest {
                         putString("itn", itn)
                         putString("final", final)
                     })
-                    if (v3 && !continuous && id.endsWith("-E09")) {
+                    if (!continuous && id.endsWith("-E09")) {
                         assertTrue("Noise-only fixture produced output", source.noSpeech && final.isEmpty())
                     }
-                    if (v3 && id.endsWith("-E05")) assertTrue("Stopped inside the utterance", source.capturedMs >= 5_080)
-                    if (v3 && continuous && id == "Q-E02") {
+                    if (id.endsWith("-E05")) assertTrue("Stopped inside the utterance", source.capturedMs >= 5_080)
+                    if (continuous && id == "Q-E02") {
                         assertTrue("No short-phrase text while listening", firstTextMs in 0 until (source.endMs - source.startMs))
                         assertTrue("Short phrase was lost: $final", final.contains("发送"))
                     }

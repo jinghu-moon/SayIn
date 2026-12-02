@@ -20,12 +20,14 @@ import seeyuer.sayin.data.OutboxKey
 import seeyuer.sayin.data.ReceptionScope
 import seeyuer.sayin.data.receptionScope
 import seeyuer.sayin.data.SavedSpeakingDraft
+import seeyuer.sayin.data.SPEAKING_DRAFT_MAX_LENGTH
 import seeyuer.sayin.data.selectedTarget
 import seeyuer.sayin.data.autoSendDestination
 import seeyuer.sayin.polish.*
 import seeyuer.sayin.translation.*
 import seeyuer.sayin.models.*
 import seeyuer.sayin.BuildConfig
+import seeyuer.sayin.SayInApplication
 import okhttp3.Call
 
 /** One process-local speaking session, independent of any page, Activity or entry point.
@@ -75,6 +77,9 @@ internal class SpeakSession(
             ?: localCatalog.recognition.first { it.id == localCatalog.defaultRecognitionId },
     ); private set
     var currentTranslationModel by mutableStateOf(translationModel); private set
+    var translationDirection by mutableStateOf(translationModel.languageProfile.resolve(
+        TranslationDirection.decode(preferences.getString("translation_direction", null)) ?: TranslationDirection.Default,
+    )); private set
     val translationModels get() = catalog.models
     private var translationStore = modelStore ?: createTranslationStore(translationModel)
     val localModels = LocalModelManager(localCatalog, storage, scope, ::refreshModels)
@@ -134,7 +139,7 @@ internal class SpeakSession(
     private var recordingSnapshot: SpeakingSnapshot? = null
     private var recordingDurationBefore = 0L
     private var preparationGeneration = 0L
-    private var sendAfterFinal = false
+    private var sendAfterFinal: ReceptionScope? = null
     private var expectedRecognitionSession = 0L
     private val historyEnabled get() = !busy && !requestLocked && !draftRestoring && !draftStorageIssue &&
         !translation.running && !translationStopping && !translationPreparing && !polishState.running &&
@@ -146,7 +151,8 @@ internal class SpeakSession(
     var secondsRemaining by mutableStateOf(SpeakInteraction.DEFAULT_DELAY_SECONDS); private set
     var preparingToRecord by mutableStateOf(false); private set
     var microphoneDenied by mutableStateOf(false)
-    var undoDraft by mutableStateOf<TextFieldValue?>(null); private set
+    private var draftRemoval by mutableStateOf<DraftRemoval?>(null)
+    val lastDraftRemoval get() = draftRemoval?.takeIf { it.historyRevision == historyRevision }
     var submitted by mutableStateOf<SubmittedDraft?>(null); private set
     var draftStorageIssue by mutableStateOf(false)
     var draftRestoring by mutableStateOf(false)
@@ -167,10 +173,25 @@ internal class SpeakSession(
     var translationModelReady by mutableStateOf(translationStore.ready); private set
     var translationStopping by mutableStateOf(false); private set
     val translationPreparing get() = changingModel || localModels.deleting != null
+    val canShowCachedTranslation get() = translation.complete && translation.ticket?.let {
+        it.matches(draftId, interaction.version) && it.direction == translationDirection
+    } == true
     val canTranslateDraft get() = !busy && !requestLocked && !draftRestoring && !draftStorageIssue &&
         draft.text.isNotBlank() && draft.composition == null && !translation.running && !translationStopping && !translationPreparing &&
         !polishState.running && model !in setOf(LocalModelPhase.Loading, LocalModelPhase.Warming)
     val displayedDraft get() = if (translationShown) translation.value else draft
+    val displayedSelectionRange get() = displayedDraft.let { value ->
+        value.selection.takeUnless { it.collapsed }?.let { DraftAssist.selection(value.text, it.start, it.end) }
+    }
+    val canCopyDraftText get() = !translation.running && !translationStopping &&
+        displayedDraft.text.isNotEmpty() && (displayedDraft.selection.collapsed || displayedSelectionRange != null)
+    val canRemoveDraftText get() = if (!translationShown && displayedDraft.selection.collapsed) {
+        !busy && !requestLocked && !draftRestoring && !translation.running && !translationStopping &&
+            displayedDraft.composition == null && displayedDraft.text.isNotEmpty()
+    } else {
+        draftEditable && displayedDraft.text.isNotEmpty() &&
+            (displayedDraft.selection.collapsed || displayedSelectionRange != null)
+    }
     val sendingTranslation get() = translationShown
 
     val canOpenPolish get() = visible && !busy && !requestLocked && !draftRestoring && !draftStorageIssue &&
@@ -186,17 +207,59 @@ internal class SpeakSession(
 
     val canSendRepresentation get() = !translationStopping && !translation.running && !translationPreparing && !polishState.running &&
         (!translationShown || translation.complete && translation.ticket!!.matches(draftId, interaction.version))
-    /** One insertion may start now: draft editable, and no recorder, translation, restore or request contention. */
-    val assistEditable get() = visible && !busy && !requestLocked && !draftRestoring && !draftStorageIssue &&
+    /** The displayed draft can be edited outside the keyboard without racing another operation. */
+    val draftEditable get() = visible && !busy && !requestLocked && !draftRestoring && !draftStorageIssue &&
         !translation.running && !translationStopping && !translationPreparing && !polishState.running &&
         displayedDraft.composition == null && (!translationShown || translation.complete)
+
+    private fun newlineRange(value: TextFieldValue): TextRange? =
+        DraftAssist.selection(value.text, value.selection.start, value.selection.end)?.takeIf {
+            value.text.length - it.length < SPEAKING_DRAFT_MAX_LENGTH
+        }
+
+    val canInsertNewline get() = draftEditable && newlineRange(displayedDraft) != null
+    val canSelectParagraph get() = draftEditable && paragraphAtCaret(displayedDraft) != null
+
+    fun insertNewline() {
+        if (!draftEditable) return
+        val value = displayedDraft
+        val range = newlineRange(value) ?: return
+        val text = DraftAssist.compose(value.text, range, "\n")
+        // A toolbar edit is a separate undo step even when the keyboard was just used.
+        history.breakGroup()
+        changeDisplayedDraft(TextFieldValue(text, TextRange(range.min + 1)))
+        history.breakGroup()
+    }
+
+    fun toggleParagraphSelection(): Boolean {
+        if (!draftEditable) return false
+        val value = displayedDraft
+        val range = paragraphAtCaret(value) ?: return false
+        val selection = value.selection
+        val next = if (selection.min == range.min && selection.max == range.max) TextRange(range.end) else range
+        changeDisplayedDraft(value.copy(selection = next))
+        return true
+    }
+
+    private fun paragraphAtCaret(value: TextFieldValue): TextRange? {
+        val text = value.text
+        var caret = value.selection.end
+        if (text.getOrNull(caret - 1) == '\r' && text.getOrNull(caret) == '\n') caret--
+        fun isBreak(char: Char) = char == '\n' || char == '\r' || char == '\u2029'
+        var start = caret
+        while (start > 0 && !isBreak(text[start - 1])) start--
+        var end = caret
+        while (end < text.length && !isBreak(text[end])) end++
+        return TextRange(start, end).takeIf { (start until end).any { index -> !text[index].isWhitespace() } }
+    }
+
     private val assistRepresentation get() = if (translationShown) DraftRepresentation.Translation else DraftRepresentation.Original
     private fun assistRevision(value: DraftRepresentation) =
         if (value == DraftRepresentation.Translation) translationRevision else interaction.version
 
     /** Captures the frozen position and advances the generation; only the newest ticket is accepted. */
     fun beginAssistInsertion(): AssistInsertion? {
-        if (!assistEditable) return null
+        if (!draftEditable) return null
         invalidateAssist()
         val value = displayedDraft
         // A missing editable position is resolved at open time, never guessed again during insert.
@@ -208,22 +271,34 @@ internal class SpeakSession(
 
     /** Executes exactly one undoable edit. Every check and the full-result validation run before any state changes. */
     fun insertAssist(ticket: AssistInsertion, text: String): AssistInsertResult {
-        if (!assistEditable) return AssistInsertResult.NotEditable
+        if (!draftEditable) return AssistInsertResult.NotEditable
         val representation = assistRepresentation
         if (ticket.epoch != assistEpoch || ticket.representation != representation || ticket.draftId != draftId ||
             ticket.revision != assistRevision(representation)) return AssistInsertResult.Stale
         val value = displayedDraft
         val range = DraftAssist.selection(value.text, ticket.start, ticket.end) ?: return AssistInsertResult.Stale
+        return insertDraftText(value, range, text)
+    }
+
+    fun pasteDraftText(text: String): AssistInsertResult {
+        if (!draftEditable) return AssistInsertResult.NotEditable
+        val value = displayedDraft
+        val range = DraftAssist.selection(value.text, value.selection.start, value.selection.end)
+            ?: return AssistInsertResult.Rejected
+        return insertDraftText(value, range, text)
+    }
+
+    private fun insertDraftText(value: TextFieldValue, range: TextRange, text: String): AssistInsertResult {
         val result = DraftAssist.compose(value.text, range, text)
         if (!DraftAssist.acceptable(result)) return AssistInsertResult.Rejected
         val caret = DraftAssist.caret(range, text)
         cancelAutoSend()
-        undoDraft = null
+        draftRemoval = null
         submitted = null
         history.breakGroup()
         record(snapshot())
         history.breakGroup()
-        if (representation == DraftRepresentation.Original) {
+        if (!translationShown) {
             interaction = interaction.inputChanged()
             draftId = UUID.randomUUID().toString()
             typedSinceVoice = true
@@ -243,14 +318,15 @@ internal class SpeakSession(
     val savedState get(): SavedSpeakingDraft {
         val request = submitted?.takeIf { it.state != "injected" }
         return SavedSpeakingDraft(draftId, draft.text, draft.selection.start, draft.selection.end,
-            request?.id, request?.value?.text, request?.state,
+            request?.id, request?.text, request?.state,
             translation.takeIf { it.complete }?.value?.text,
             translation.takeIf { it.complete }?.ticket?.modelSha256,
             translation.takeIf { it.complete }?.ticket?.templateRevision,
             translationShown && translation.complete, request?.translated ?: false,
-            request?.hostId, request?.pairId)
+            request?.hostId, request?.pairId, request?.selection,
+            translation.takeIf { it.complete }?.ticket?.direction)
     }
-    var onSendReady: (AutoSendDestination?) -> Unit = {}
+    var onSendReady: (ReceptionScope, AutoSendDestination?) -> Unit = { _, _ -> }
     var requestMicrophoneService: ((Long) -> Unit)? = null
     private var insertion: RecognitionInsertion? = null
     private var originalDraft: TextFieldValue? = null
@@ -284,10 +360,15 @@ internal class SpeakSession(
                 ?.let { LocalVoiceArtifact(it.id, storage.directory(it)) }
         }
         (recognition as? SpeechRecognition)?.beforeLocalPrepare = translator::release
+        (recognition as? SpeechRecognition)?.hotwords = {
+            (context.applicationContext as? SayInApplication)?.cloudSettings?.state?.value?.profiles?.hotwords.orEmpty()
+        }
         polish.onConfigurationChanged = {
             cancelPolish()
             polishState = PolishState(confirmationPending = polishState.confirmationPending)
-            invalidateTranslation()
+            if (!(requestLocked && submitted?.let { it.translated && it.selection != null } == true)) {
+                invalidateTranslation()
+            }
         }
         scope.launch { recognition.state.collect { result ->
             if (result.phase == RecognitionPhase.Listening && asr.phase != RecognitionPhase.Listening) recordingStartedAtMillis = SystemClock.elapsedRealtime()
@@ -306,9 +387,8 @@ internal class SpeakSession(
                     acceptRecognition = false
                     recordingSnapshot?.takeIf { it.draft.text != draft.text }?.let { record(it) }
                     recordingSnapshot = null
-                    val direct = sendAfterFinal && result.end == RecordingEnd.Manual &&
-                        recordingScope != null && recordingScope == receiver.receptionScope
-                    sendAfterFinal = false
+                    val direct = sendAfterFinal?.takeIf { result.end == RecordingEnd.Manual }
+                    sendAfterFinal = null
                     autoStopped = result.finished && result.end == RecordingEnd.Silence
                     val resume = resumeRecording
                     resumeRecording = null
@@ -318,7 +398,7 @@ internal class SpeakSession(
                         result.transcript.isNotBlank() && visible
                     ) {
                         when {
-                            direct -> onSendReady(null)
+                            direct != null -> onSendReady(direct, null)
                             recordingMode == SpeakSendMode.Automatic -> completeInput(
                                 recordingMode, recordingDestination, fromRecording = true,
                             )
@@ -350,7 +430,6 @@ internal class SpeakSession(
             if (busy) recordingActionsAllowed = false
             invalidateAssist()
             cancelAutoSend()
-            recordingDestination = null
             if (!visible) preparingToRecord = false
             if (!visible) {
                 backgroundRelease?.cancel()
@@ -375,7 +454,10 @@ internal class SpeakSession(
     fun updateReceiver(value: ClientState) {
         val hadCountdown = interaction.countdown != null || waitingForImeCommit
         val receptionChanged = receiver.receptionScope != value.receptionScope
-        if (receptionChanged) cancelAutoSend()
+        if (receptionChanged) {
+            recordingScope = null
+            cancelAutoSend()
+        }
         if (receiver.autoSendDestination != value.autoSendDestination) {
             if (!receptionChanged) cancelCountdown()
             if (hadCountdown) interaction = interaction.copy(review = DraftReview.TargetChanged)
@@ -411,14 +493,34 @@ internal class SpeakSession(
         } ?: return
         submitted = request.copy(state = item.state, reason = item.reason)
         if (submitted != request) invalidateAssist()
-        if (item.state == "injected" && request.state != "injected") { history.clear(); historyRevision++; undoDraft = null }
+        if (item.state == "injected" && request.state != "injected") { history.clear(); historyRevision++; draftRemoval = null }
+        if (item.state == "injected" && request.selection != null) {
+            if (request.state != "injected" && draftId == request.id) removeSentSelection(request, request.selection)
+            return
+        }
         if (item.state == "injected" && request.translated && draftId == request.id) {
             // Retaining the original must not retain an already consumed request identity after restart.
             renewDraftId()
         }
-        if (item.state == "injected" && !request.translated && draftId == request.id && draft.text == request.value.text) {
+        if (item.state == "injected" && !request.translated && draftId == request.id && draft.text == request.text) {
             changeDraft(TextFieldValue(), fromRecognition = true)
             recordingDurationMillis = 0L
+        }
+    }
+
+    private fun removeSentSelection(request: SubmittedDraft, selection: IntRange) {
+        val source = if (request.translated) translation.value.text else draft.text
+        if (selection.last >= source.length || source.substring(selection) != request.text) {
+            renewDraftId()
+            return
+        }
+        val remaining = TextFieldValue(source.removeRange(selection), TextRange(selection.first))
+        if (request.translated) {
+            translation = translation.copy(value = remaining)
+            renewDraftId()
+        } else {
+            changeDraft(remaining, fromRecognition = true)
+            if (remaining.text.isEmpty()) recordingDurationMillis = 0L
         }
     }
 
@@ -429,12 +531,14 @@ internal class SpeakSession(
         draft = TextFieldValue(saved.text, TextRange(saved.start, saved.end))
         if (saved.translationText != null) {
             translation = DraftTranslation(TranslationTicket(UUID.randomUUID().toString(), draftId, interaction.version, draft.text,
-                checkNotNull(saved.translationModelSha256), checkNotNull(saved.translationTemplate)), TextFieldValue(saved.translationText), end = TranslationEnd.Complete)
+                checkNotNull(saved.translationModelSha256), checkNotNull(saved.translationTemplate),
+                saved.translationDirection ?: TranslationDirection.ChineseToEnglish), TextFieldValue(saved.translationText), end = TranslationEnd.Complete)
             translationShown = saved.translationShown
         }
         submitted = saved.requestId?.let {
-            SubmittedDraft(it, TextFieldValue(saved.requestText.orEmpty()), saved.requestState ?: "saved",
-                saved.requestTranslated, hostId = saved.requestHostId, pairId = saved.requestPairId)
+            SubmittedDraft(it, saved.requestText.orEmpty(), saved.requestState ?: "saved",
+                saved.requestTranslated, hostId = saved.requestHostId, pairId = saved.requestPairId,
+                selection = saved.requestSelection)
         }
         // The ledger, not this snapshot, remains authoritative about execution.
         updateReceiver(receiver)
@@ -468,7 +572,7 @@ internal class SpeakSession(
         val compositionEnded = draft.composition != null && value.composition == null
         draft = value
         if (compositionEnded) history.breakGroup()
-        if (!fromRecognition) undoDraft = null
+        if (!fromRecognition) draftRemoval = null
         onDraftChanged(value)
         invalidateAssist()
     }
@@ -528,15 +632,16 @@ internal class SpeakSession(
         preferences.edit().remove("app_send_policies").apply()
     }
 
+    val currentAppSendPolicy: AppSendPolicy
+        get() = receiver.foregroundApplication?.name?.let { appSendPolicies[it] } ?: AppSendPolicy.Inherit
+
     /** The current rule only picks auto/manual delivery; scope and target validation still run at send time. */
-    fun effectiveSendMode(): SpeakSendMode {
-        val application = receiver.foregroundApplication?.name
-        return when (application?.let { appSendPolicies[it] } ?: AppSendPolicy.Inherit) {
+    fun effectiveSendMode(): SpeakSendMode =
+        when (currentAppSendPolicy) {
             AppSendPolicy.Automatic -> SpeakSendMode.Automatic
             AppSendPolicy.Manual -> SpeakSendMode.Manual
             AppSendPolicy.Inherit -> sendMode
         }
-    }
 
     private fun loadAppSendPolicies(): Map<String, AppSendPolicy> {
         val raw = preferences.getString("app_send_policies", null) ?: return emptyMap()
@@ -560,7 +665,7 @@ internal class SpeakSession(
         invalidateAssist()
         recordingStartedEmpty = draft.text.isBlank()
         recordingSnapshot = snapshot()
-        invalidateTranslation(); cancelAutoSend(); undoDraft = null; submitted = null; recordingActionsAllowed = true
+        invalidateTranslation(); cancelAutoSend(); draftRemoval = null; submitted = null; recordingActionsAllowed = true
         history.breakGroup(); recordingDurationBefore = recordingDurationMillis
         val generation = ++preparationGeneration
         val selection = draft.selection
@@ -616,9 +721,10 @@ internal class SpeakSession(
     fun finishRecording(andSend: Boolean = false) {
         if (asr.phase != RecognitionPhase.Listening) return
         invalidateAssist()
-        sendAfterFinal = andSend && recordingMode == SpeakSendMode.Manual && recordingCanFinish && visible &&
-            recordingScope != null && recordingScope == receiver.receptionScope
-        if (!visible) recordingDestination = null
+        sendAfterFinal = recordingScope?.takeIf {
+            andSend && recordingMode == SpeakSendMode.Manual && recordingCanFinish && visible &&
+                it == receiver.receptionScope
+        }
         recognition.finish()
     }
 
@@ -633,18 +739,41 @@ internal class SpeakSession(
         recordingSnapshot = null; insertion = null; originalDraft = null
     }
 
+    fun draftTextToCopy(): String? {
+        if (!canCopyDraftText) return null
+        val value = displayedDraft
+        val range = displayedSelectionRange
+        return if (range == null) value.text else value.text.substring(range.min, range.max)
+    }
+
+    fun removeDraftText() {
+        if (!canRemoveDraftText) return
+        val value = displayedDraft
+        if (!translationShown && value.selection.collapsed) {
+            clearDraft()
+            return
+        }
+        val range = displayedSelectionRange ?: TextRange(0, value.text.length)
+        history.breakGroup()
+        changeDisplayedDraft(TextFieldValue(value.text.removeRange(range.min, range.max), TextRange(range.min)))
+        history.breakGroup()
+        draftRemoval = DraftRemoval(selectionOnly = !value.selection.collapsed, historyRevision = historyRevision)
+    }
+
     fun clearDraft() {
         if (busy || requestLocked || draftRestoring) return
         cancelPolish()
-        val old = draft
+        val hadText = draft.text.isNotEmpty()
         history.breakGroup()
         changeDraft(TextFieldValue()); recordingDurationMillis = 0L
-        history.breakGroup(); undoDraft = old.takeIf { it.text.isNotEmpty() }; submitted = null
+        history.breakGroup()
+        draftRemoval = if (hadText) DraftRemoval(selectionOnly = false, historyRevision = historyRevision) else null
+        submitted = null
         voiceOrigin = false; typedSinceVoice = false
         polishState = PolishState()
         invalidateAssist()
     }
-    fun undoClear() { if (undoDraft != null) undo() }
+    fun undoDraftRemoval() { if (lastDraftRemoval != null) undo() }
     fun undo() {
         if (canUndo) history.undo(snapshot())?.let {
             restoreSnapshot(it); historyRevision++
@@ -796,7 +925,7 @@ internal class SpeakSession(
         history.record(value, kind, SystemClock.elapsedRealtime(), composing); historyRevision++
     }
     private fun restoreSnapshot(value: SpeakingSnapshot) {
-        cancelAutoSend(); invalidateTranslation(); undoDraft = null
+        cancelAutoSend(); invalidateTranslation(); draftRemoval = null
         interaction = interaction.inputChanged(); draftId = UUID.randomUUID().toString()
         polishState = polishState.copy(confirmationPending = false)
         voiceOrigin = false; typedSinceVoice = value.draft.text.isNotBlank()
@@ -816,14 +945,14 @@ internal class SpeakSession(
     }
 
     fun cancelAutoSend() {
-        sendAfterFinal = false
+        sendAfterFinal = null
         recordingDestination = null
         cancelCountdown()
     }
 
     fun requestAutoSend() {
         cancelAutoSend()
-        if (!visible || busy || requestLocked || draftRestoring || draftStorageIssue || !canSendRepresentation ||
+        if (!canPrepareSend ||
             polishState.confirmationPending || effectiveSendMode() != SpeakSendMode.Automatic) return
         val destination = receiver.autoSendDestination
         if (displayedDraft.composition != null && destination != null) imeDestination = destination
@@ -840,7 +969,7 @@ internal class SpeakSession(
         fromRecording: Boolean = false,
     ) {
         cancelAutoSend()
-        if (!visible || busy || requestLocked || draftRestoring || draftStorageIssue || !canSendRepresentation) return
+        if (!canPrepareSend) return
         if (fromRecording && translationShown) return
         // An AI-rewritten draft may be sent by an explicit user action, but must never
         // re-enter the automatic countdown without that action.
@@ -864,7 +993,7 @@ internal class SpeakSession(
                 if (consumed != null) {
                     interaction = consumed
                     countdownJob = null
-                    onSendReady(ticket.destination)
+                    onSendReady(ticket.destination.scope, ticket.destination)
                     return@launch
                 }
                 delay(minOf(100, ticket.deadlineMillis - now))
@@ -872,16 +1001,39 @@ internal class SpeakSession(
         }
     }
 
-    fun markSubmitted(): Boolean {
+    private val canPrepareSend get() = visible && !busy && !requestLocked && !draftRestoring &&
+        !draftStorageIssue && canSendRepresentation
+
+    val canSendSelection get() = canPrepareSend && receiver.receptionScope != null &&
+        displayedDraft.let { value ->
+            !value.selection.collapsed && value.composition == null &&
+                validSendText(value.text.substring(value.selection.min, value.selection.max))
+        }
+
+    private fun validSendText(text: String): Boolean =
+        text.isNotBlank() && runCatching { seeyuer.sayin.data.normalizedText(text) }.isSuccess
+
+    fun markSubmitted(
+        expectedScope: ReceptionScope? = receiver.receptionScope,
+        destination: AutoSendDestination? = null,
+        latestReceiver: ClientState = receiver,
+        selectionOnly: Boolean = false,
+    ): Boolean {
         val value = displayedDraft
-        if (busy || requestLocked || draftRestoring || draftStorageIssue || !canSendRepresentation || !receiver.ready || value.text.isBlank() || value.composition != null ||
-            runCatching { seeyuer.sayin.data.normalizedText(value.text) }.isFailure) return false
-        polishState = polishState.copy(confirmationPending = false)
+        if (!canPrepareSend || expectedScope == null || expectedScope != receiver.receptionScope ||
+            expectedScope != latestReceiver.receptionScope ||
+            destination != null && (destination != receiver.autoSendDestination || destination != latestReceiver.autoSendDestination) ||
+            value.composition != null) return false
+        if (selectionOnly && (value.selection.collapsed || destination != null)) return false
+        val selection = if (selectionOnly) value.selection.min until value.selection.max else null
+        val text = if (selection != null) value.text.substring(selection) else value.text
+        if (!validSendText(text)) return false
+        if (!selectionOnly) polishState = polishState.copy(confirmationPending = false)
         if (submitted != null) renewDraftId()
         val target = receiver.selectedTarget
         cancelAutoSend()
-        submitted = SubmittedDraft(draftId, value, translated = sendingTranslation,
-            hostId = target?.hostId, pairId = target?.pairId)
+        submitted = SubmittedDraft(draftId, text, translated = sendingTranslation,
+            hostId = target?.hostId, pairId = target?.pairId, selection = selection)
         invalidateAssist()
         return true
     }
@@ -895,7 +1047,7 @@ internal class SpeakSession(
         if (!translation.running && !canTranslateDraft) return
         when {
             translation.running -> stopTranslation()
-            translation.complete && translation.ticket?.matches(draftId, interaction.version) == true -> {
+            translationShown || canShowCachedTranslation -> {
                 cancelAutoSend(); translationShown = !translationShown; invalidateAssist()
             }
             else -> translateDraft()
@@ -910,9 +1062,12 @@ internal class SpeakSession(
             return
         }
         if (!translation.complete || requestLocked || draftRestoring) return
-        if (value.text != translation.value.text) record(snapshot(),
-            if (value.composition != null || translation.value.composition != null) "translated-composition" else "translated-edit",
-            composing = translation.value.composition != null)
+        if (value.text != translation.value.text) {
+            detachTranslatedSelectionRequest()
+            record(snapshot(),
+                if (value.composition != null || translation.value.composition != null) "translated-composition" else "translated-edit",
+                composing = translation.value.composition != null)
+        }
         val compositionEnded = translation.value.composition != null && value.composition == null
         cancelAutoSend(); translation = translation.copy(value = value)
         if (compositionEnded) history.breakGroup()
@@ -921,10 +1076,13 @@ internal class SpeakSession(
 
     fun translateDraft() {
         if (!canTranslateDraft) return
+        detachTranslatedSelectionRequest()
         cancelAutoSend()
         val before = snapshot()
+        val model = currentTranslationModel
+        val store = translationStore
         val ticket = TranslationTicket(UUID.randomUUID().toString(), draftId, interaction.version, draft.text,
-            currentTranslationModel.sha256, currentTranslationModel.templateRevision)
+            model.sha256, model.templateRevision, translationDirection)
         translation = DraftTranslation(ticket = ticket, running = true)
         translationShown = false
         translationJob = scope.launch {
@@ -938,14 +1096,14 @@ internal class SpeakSession(
             }
             try {
                 recognition.releaseLocal()
-                val bundled = if (translationStore.prepared) null else translationStore.openBundled()
+                val bundled = if (store.prepared) null else store.openBundled()
                 val result = when {
-                    bundled != null && translator is BundledTranslator -> translator.translate(bundled, currentTranslationModel, ticket.source,
-                        onProgress = { progress -> updates.value = progress })
+                    bundled != null && translator is BundledTranslator -> translator.translate(bundled, model, ticket.source,
+                        direction = ticket.direction, onProgress = { progress -> updates.value = progress })
                     else -> {
                         bundled?.close()
-                        translator.translate(translationStore.file, currentTranslationModel, ticket.source,
-                            onProgress = { progress -> updates.value = progress })
+                        translator.translate(store.file, model, ticket.source,
+                            direction = ticket.direction, onProgress = { progress -> updates.value = progress })
                     }
                 }
                 if (translation.running && translation.accepts(ticket.id, draftId, interaction.version)) {
@@ -953,7 +1111,9 @@ internal class SpeakSession(
                         value = TextFieldValue(if (result.end == TranslationEnd.Complete) result.text else ""))
                     translationShown = translation.complete
                     if (translation.complete) record(before)
-                    if (result.end == TranslationEnd.ModelMissing || result.end == TranslationEnd.Integrity) translationModelReady = false
+                    if (model == currentTranslationModel &&
+                        (result.end == TranslationEnd.ModelMissing || result.end == TranslationEnd.Integrity)
+                    ) translationModelReady = false
                 }
             } catch (cancelled: CancellationException) {
                 if (translation.running && translation.ticket?.id == ticket.id) {
@@ -983,11 +1143,29 @@ internal class SpeakSession(
         invalidateAssist()
     }
 
+    private fun detachTranslatedSelectionRequest() {
+        val request = submitted ?: return
+        if (request.translated && request.selection != null && draftId == request.id) {
+            submitted = null
+            renewDraftId()
+        }
+    }
+
     fun releaseTranslation() { stopTranslation(); scope.launch { translator.release() } }
 
     fun uiLanguageChanged(tags: String) {
         if (tags == uiLanguage) return
         uiLanguage = tags; cancelAutoSend(); releaseTranslation()
+    }
+
+    fun selectTranslationDirection(direction: TranslationDirection): Boolean {
+        if (!canChangeModels || !currentTranslationModel.languageProfile.supports(direction)) return false
+        if (direction != translationDirection) {
+            cancelAutoSend()
+            translationDirection = direction
+            preferences.edit().putString("translation_direction", direction.encode()).apply()
+        }
+        return true
     }
 
     fun selectTranslationModel(id: String): Boolean {
@@ -1005,9 +1183,11 @@ internal class SpeakSession(
         val model = catalog.models.firstOrNull { it.id == id } ?: return false
         cancelAutoSend()
         currentTranslationModel = model
+        translationDirection = model.languageProfile.resolve(translationDirection)
         translationStore = createTranslationStore(model)
         translationModelReady = translationStore.ready
-        preferences.edit().putString("translation_model", id).apply()
+        preferences.edit().putString("translation_model", id)
+            .putString("translation_direction", translationDirection.encode()).apply()
         return true
     }
 
@@ -1049,7 +1229,7 @@ internal class SpeakSession(
         if (busy || submitted?.state != "uncertain" || !receiver.ready) return
         submitted = null; changeDraft(TextFieldValue(), fromRecognition = true)
         recordingDurationMillis = 0L
-        history.clear(); historyRevision++; undoDraft = null
+        history.clear(); historyRevision++; draftRemoval = null
         voiceOrigin = false; typedSinceVoice = false
         polishState = PolishState()
         invalidateAssist()
@@ -1062,15 +1242,18 @@ internal class SpeakSession(
 
 internal data class SubmittedDraft(
     val id: String,
-    val value: TextFieldValue,
+    val text: String,
     val state: String = "saved",
     val translated: Boolean = false,
     val reason: String? = null,
     val hostId: String? = null,
     val pairId: String? = null,
+    val selection: IntRange? = null,
 ) {
     val key: OutboxKey?
         get() = hostId?.let { host -> pairId?.let { pair -> OutboxKey(host, pair, id) } }
 }
+
+internal data class DraftRemoval(val selectionOnly: Boolean, val historyRevision: Int)
 
 private data class SpeakingSnapshot(val draft: TextFieldValue, val translation: DraftTranslation, val translationShown: Boolean, val duration: Long)

@@ -48,6 +48,7 @@ import androidx.compose.ui.platform.*
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -62,6 +63,8 @@ import androidx.core.content.ContextCompat
 import seeyuer.sayin.R
 import seeyuer.sayin.models.ModelCategory
 import seeyuer.sayin.asr.*
+import seeyuer.sayin.data.AndroidClipboard
+import seeyuer.sayin.data.ClipboardRead
 import seeyuer.sayin.data.Connection
 import seeyuer.sayin.data.ClientState
 import seeyuer.sayin.data.PhraseLibrary
@@ -72,7 +75,6 @@ import seeyuer.sayin.ui.assist.AssistDismissReason
 import seeyuer.sayin.ui.assist.AssistPanel
 import seeyuer.sayin.ui.assist.AssistTab
 import top.yukonga.miuix.kmp.basic.*
-import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -93,15 +95,23 @@ internal fun SpeakPage(
     onConfigurePolish: () -> Unit = {},
     pageActive: Boolean = true,
     autoRecordVersion: Int = 0,
+    onRecognitionSettings: () -> Unit = onConfigureCloud,
+    onSendPolicySettings: () -> Unit = {},
+    openPhrases: Boolean = false,
+    onPhrasesOpened: () -> Unit = {},
+    onSendSelection: (() -> Unit)? = null,
 ) {
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val context = LocalContext.current
+    val view = LocalView.current
     val toolSurface = if (quick) DraftToolSurface.Quick else DraftToolSurface.Page
     val toolEntries by DraftTools.entriesFor(toolSurface).collectAsStateWithLifecycle()
     val toolSide by DraftTools.sideFor(toolSurface).collectAsStateWithLifecycle()
+    val draftHeader by DraftTools.headerFor(toolSurface).collectAsStateWithLifecycle()
+    val draftText by DraftTextAppearance.settingsFor(toolSurface).collectAsStateWithLifecycle()
     // Membership and the row/overflow split come from the saved order; the row stays one line.
     val visibleTools = remember(toolEntries) { visibleDraftTools(toolEntries) }
     val owner = remember { Any() }
@@ -114,8 +124,10 @@ internal fun SpeakPage(
     var assistTab by remember { mutableStateOf(AssistTab.Clipboard) }
     var assistNotice by remember { mutableStateOf<Int?>(null) }
     var toolNotice by remember { mutableStateOf<Int?>(null) }
-    var showSendMode by remember { mutableStateOf(false) }
+    var showSendMode by remember(toolSurface) { mutableStateOf(false) }
+    var openSendSettingsOnDismiss by remember(toolSurface) { mutableStateOf(false) }
     var showEngine by remember { mutableStateOf(false) }
+    var onEnginePickerClosed by remember { mutableStateOf<(() -> Unit)?>(null) }
     var assistWasOpen by remember { mutableStateOf(false) }
     var toolsShown by remember { mutableStateOf(true) }
     var assistEntryFocused by remember { mutableStateOf(false) }
@@ -129,6 +141,7 @@ internal fun SpeakPage(
     var startAfterPermission by remember { mutableStateOf(false) }
     var resumed by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
     val draft = session.displayedDraft
+    val draftCount = remember(draft.text, draft.selection) { draftCharacterCount(draft) }
     val asr = session.asr
     val currentCloud by rememberUpdatedState(cloudConfig)
     val source = session.source
@@ -190,14 +203,21 @@ internal fun SpeakPage(
     }
     fun savedAssistTab(): AssistTab =
         if (presentation.getString("assist_tab", null) == "phrases") AssistTab.Phrases else AssistTab.Clipboard
-    fun openAssist() {
-        if (!session.assistEditable) return
+    fun openAssist(initialTab: AssistTab = savedAssistTab()) {
+        if (!session.draftEditable) return
         val ticket = session.beginAssistInsertion() ?: return
         session.cancelAutoSend(); focusManager.clearFocus(); keyboard?.hide()
         assistTicket = ticket
-        assistTab = savedAssistTab()
+        assistTab = initialTab
         assistGeneration++
         showAssist = true
+    }
+    LaunchedEffect(openPhrases, pageActive) {
+        if (openPhrases && pageActive) {
+            openAssist(AssistTab.Phrases)
+            if (!showAssist) assistNotice = R.string.assist_not_editable
+            onPhrasesOpened()
+        }
     }
     fun closeAssist(reason: AssistDismissReason) {
         if (!showAssist) return
@@ -222,7 +242,7 @@ internal fun SpeakPage(
         if (showAssist) { assistWasOpen = true; return@LaunchedEffect }
         if (!assistWasOpen) return@LaunchedEffect
         assistWasOpen = false
-        if (!session.assistEditable) return@LaunchedEffect
+        if (!session.draftEditable) return@LaunchedEffect
         // The sheet is torn down in its own overlay window; the Activity regains input focus a few
         // frames later, so retry briefly instead of assuming one frame is enough.
         if (!toolsShown) return@LaunchedEffect
@@ -296,10 +316,13 @@ internal fun SpeakPage(
         if (request.state == "saved" && state.ready) R.string.speak_sending
         else receiptTitle(request.state)
     }
-    var clearNotice by remember { mutableStateOf(false) }
-    LaunchedEffect(session.undoDraft) {
-        clearNotice = session.undoDraft != null
-        if (clearNotice) { kotlinx.coroutines.delay(6000); clearNotice = false }
+    val draftRemoval = session.lastDraftRemoval
+    var removalNoticeVisible by remember(draftRemoval) { mutableStateOf(draftRemoval != null) }
+    LaunchedEffect(draftRemoval) {
+        if (draftRemoval != null) {
+            kotlinx.coroutines.delay(6000)
+            removalNoticeVisible = false
+        }
     }
     val voiceSource = if (source.isRecognition) source else session.lastVoiceSource
     fun microphone(holdToSpeak: Boolean = false) {
@@ -335,30 +358,60 @@ internal fun SpeakPage(
     }
     val busy = session.busy
     val locked = session.requestLocked || session.draftRestoring
-    val toolsEnabled = !busy && !locked && !session.translation.running && !session.translationStopping && draft.composition == null
     val canChangeDelivery = !busy && !locked && !session.translation.running &&
         !session.translationStopping && !session.translationPreparing
+    val cloudProvider = cloudConfig?.provider
+    val currentEngine = session.lastVoiceSource
+    val localEngineReady = session.recognitionInstalled
+    LaunchedEffect(canChangeDelivery, pageActive, connectionOpen, DraftTool.Engine in visibleTools) {
+        if (!canChangeDelivery || !pageActive || connectionOpen || DraftTool.Engine !in visibleTools) {
+            showEngine = false
+            onEnginePickerClosed = null
+        }
+    }
+    fun closeEnginePicker(action: (() -> Unit)? = null) {
+        if (!showEngine) return
+        onEnginePickerClosed = action
+        showEngine = false
+    }
+    fun selectEngine(engine: SpeakInputSource, announce: Boolean = false) {
+        if (!canChangeDelivery) return
+        session.selectSource(engine)
+        if (announce) toolNotice = if (engine == SpeakInputSource.Cloud) {
+            R.string.draft_tool_engine_switched_cloud
+        } else {
+            R.string.draft_tool_engine_switched_local
+        }
+    }
     val shareChooserTitle = stringResource(R.string.draft_tool_share_chooser)
     fun toolLabel(tool: DraftTool): Int = when (tool) {
+        DraftTool.Copy -> if (draft.selection.collapsed) tool.labelRes else R.string.draft_tool_copy_selection
+        DraftTool.Clear -> if (draft.selection.collapsed) tool.labelRes else R.string.draft_tool_delete_selection
         DraftTool.Translate -> when {
             session.translation.running || session.translationPreparing -> R.string.translation_cancel
             session.translationShown -> R.string.translation_show_original
-            session.translation.complete -> R.string.translation_show_cached
+            session.canShowCachedTranslation -> R.string.translation_show_cached
             else -> R.string.translation_action
         }
         else -> tool.labelRes
     }
     fun toolEnabled(tool: DraftTool): Boolean = when (tool) {
-        DraftTool.Assist -> session.assistEditable && !busy && !locked
+        DraftTool.Assist -> session.draftEditable && !busy && !locked
         DraftTool.Image -> state.paired && state.storageHealthy && !busy && !locked
         DraftTool.Translate -> session.canTranslateDraft || session.translation.running
         DraftTool.Polish -> session.canOpenPolish
-        DraftTool.Copy -> draft.text.isNotEmpty() && !session.translation.running && !session.translationStopping
-        DraftTool.Clear -> toolsEnabled && draft.text.isNotEmpty()
-        DraftTool.SendMode, DraftTool.Engine -> canChangeDelivery
+        DraftTool.Copy -> session.canCopyDraftText
+        DraftTool.Clear -> session.canRemoveDraftText
+        DraftTool.SendMode -> canChangeDelivery && pageActive && resumed && !connectionOpen
+        DraftTool.Engine -> canChangeDelivery
         DraftTool.SavePhrase -> draft.text.isNotBlank() && !busy && !locked &&
             !session.translation.running && !session.translationStopping && phrasesReady && !phrasesIssue
         DraftTool.Share -> draft.text.isNotEmpty() && !session.translation.running && !session.translationStopping
+        DraftTool.SendSelection -> onSendSelection != null && pageActive && resumed && !connectionOpen &&
+            state.ready && session.canSendSelection
+        DraftTool.InsertNewline -> pageActive && resumed && !connectionOpen && session.canInsertNewline
+        DraftTool.SelectParagraph -> pageActive && resumed && !connectionOpen && session.canSelectParagraph
+        DraftTool.Paste -> pageActive && resumed && !connectionOpen && session.draftEditable
     }
     fun toolProgress(tool: DraftTool): Boolean = when (tool) {
         DraftTool.Translate -> session.translation.running || session.translationPreparing
@@ -383,6 +436,20 @@ internal fun SpeakPage(
         runCatching { context.startActivity(chooser) }
             .onFailure { toolNotice = R.string.draft_tool_share_failed }
     }
+    fun pasteDraft() {
+        toolNotice = when (val clip = AndroidClipboard(context).read(view.hasWindowFocus())) {
+            ClipboardRead.Empty -> R.string.assist_clipboard_empty_title
+            ClipboardRead.NoText -> R.string.assist_clipboard_notext_title
+            ClipboardRead.Unavailable -> R.string.assist_clipboard_unavailable_title
+            ClipboardRead.TooLong -> R.string.assist_clipboard_toolong_title
+            is ClipboardRead.Invalid -> R.string.assist_clipboard_invalid_title
+            is ClipboardRead.Text -> when (session.pasteDraftText(clip.text)) {
+                is AssistInsertResult.Inserted -> R.string.assist_pasted
+                AssistInsertResult.NotEditable -> R.string.assist_not_editable
+                AssistInsertResult.Rejected, AssistInsertResult.Stale -> R.string.assist_insert_failed
+            }
+        }
+    }
     fun runTool(tool: DraftTool) {
         session.cancelAutoSend()
         when (tool) {
@@ -393,43 +460,54 @@ internal fun SpeakPage(
                 else -> translate()
             }
             DraftTool.Polish -> showPolish = true
-            DraftTool.Copy -> uiScope.launch {
-                clipboard.setClipEntry(ClipEntry(android.content.ClipData.newPlainText("", draft.text)))
+            DraftTool.Copy -> {
+                val text = session.draftTextToCopy() ?: return
+                uiScope.launch {
+                    clipboard.setClipEntry(ClipEntry(android.content.ClipData.newPlainText("", text)))
+                }
             }
-            DraftTool.Clear -> session.clearDraft()
-            DraftTool.SendMode -> showSendMode = true
+            DraftTool.Clear -> session.removeDraftText()
+            DraftTool.SendMode -> if (toolEnabled(tool)) showSendMode = true
             DraftTool.Engine -> showEngine = true
             DraftTool.SavePhrase -> uiScope.launch { toolNotice = savedPhraseMessage() }
             DraftTool.Share -> shareDraft()
+            DraftTool.SendSelection -> if (toolEnabled(tool)) onSendSelection?.invoke()
+            DraftTool.InsertNewline -> if (toolEnabled(tool)) session.insertNewline()
+            DraftTool.SelectParagraph -> if (toolEnabled(tool) && session.toggleParagraphSelection()) focus.requestFocus()
+            DraftTool.Paste -> if (toolEnabled(tool)) pasteDraft()
         }
     }
-    BoxWithConstraints(Modifier.widthIn(max = 640.dp).fillMaxSize().testTag("page-Speak")) {
+    BoxWithConstraints(Modifier.widthIn(max = DraftCardMaxWidth).fillMaxSize().testTag("page-Speak")) {
         val fontScale = LocalDensity.current.fontScale
         val compact = maxHeight < 300.dp * fontScale
         val minimal = maxHeight < 170.dp * fontScale
         val inlineEditingActions = maxHeight < 144.dp * fontScale
         val controlSize = if (minimal) 48.dp else 56.dp
-        val imeOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
         val showHeader = maxHeight >= 260.dp * fontScale
         val showTools = maxHeight >= 240.dp * fontScale
         val toolsRow = showTools && visibleTools.isNotEmpty()
-        // Fixed card margins; the row wraps into balanced lines when more tools are enabled than
-        // fit on one line, so every enabled button is visible without a "more" step.
-        val cardMargin = 20.dp
-        val cardStartInset = 16.dp
-        val cardEndInset = 12.dp
-        val iconCapacity = ((maxWidth - cardMargin * 2 - cardStartInset - cardEndInset) / 48.dp)
-            .toInt().coerceAtLeast(1)
-        val toolsPerLine = when {
-            visibleTools.size <= iconCapacity -> visibleTools.size
-            else -> {
-                val lines = (visibleTools.size + iconCapacity - 1) / iconCapacity
-                (visibleTools.size + lines - 1) / lines
+        val sendModeAvailable = toolsRow && DraftTool.SendMode in visibleTools && toolEnabled(DraftTool.SendMode)
+        LaunchedEffect(sendModeAvailable) {
+            if (!sendModeAvailable) {
+                showSendMode = false
+                openSendSettingsOnDismiss = false
             }
         }
+        val inlineAssist = !toolsRow && DraftTool.Assist in visibleTools
+        val inlineSelectionSend = !toolsRow && DraftTool.SendSelection in visibleTools && !draft.selection.collapsed
+        val showDraftCount = !draft.selection.collapsed || draftCount >= 3600
+        val showDraftHeader = !inlineEditingActions &&
+            (draftHeader.visibleEntries.isNotEmpty() || inlineAssist || inlineSelectionSend || showDraftCount)
+        val headerActionCount = (if (inlineAssist) 1 else 0) + (if (inlineSelectionSend) 1 else 0) +
+            (if (draftHeader.isVisible(DraftHeaderItem.Undo)) 1 else 0) +
+            (if (draftHeader.isVisible(DraftHeaderItem.Redo)) 1 else 0)
+        val selectionTool = DraftTool.SendSelection
+        val draftWidth = maxWidth - DraftCardMargin * 2 - DraftCardStartInset - DraftCardEndInset
         // Only the in-card Assist entry carries the focus requester used after the sheet closes.
         SideEffect { toolsShown = toolsRow && DraftTool.Assist in visibleTools }
         val color = MiuixTheme.colorScheme
+        // Share the draft appearance between editing, normalized text and the settings preview.
+        val draftStyle = draftTextStyle(quick, draftText)
         Column(Modifier.fillMaxSize()) {
             if (showHeader) SmallTopAppBar(
                 title = "",
@@ -460,24 +538,37 @@ internal fun SpeakPage(
                 actionIconPadding = 20.dp,
             )
             Column(Modifier.weight(1f).fillMaxWidth()
-                .padding(start = cardMargin, end = cardMargin,
+                .padding(start = DraftCardMargin, end = DraftCardMargin,
                     top = if (minimal) 0.dp else if (quick) 0.dp else 16.dp,
                     bottom = if (minimal) 0.dp else if (quick) 16.dp else 16.dp)
-                .clip(RoundedCornerShape(28.dp)).background(color.surface)
-                .padding(start = cardStartInset, end = cardEndInset,
-                    top = if (toolsRow) 10.dp else 0.dp, bottom = if (minimal) 0.dp else 6.dp)) {
-                if (!inlineEditingActions) DraftInformation(state, draft, effectiveSendMode) {
-                    if (!toolsRow && DraftTool.Assist in visibleTools) DraftIcon(
+                .clip(RoundedCornerShape(DraftCardCornerRadius)).background(color.surface)
+                .padding(start = DraftCardStartInset, end = DraftCardEndInset,
+                    top = if (toolsRow || !minimal && !showDraftHeader) 10.dp else 0.dp,
+                    bottom = if (minimal) 0.dp else 6.dp)) {
+                if (showDraftHeader) DraftInformation(
+                    state, draft, draftCount, showDraftCount, effectiveSendMode, draftHeader,
+                    canUndo = session.canUndo, canRedo = session.canRedo,
+                    onUndo = session::undo, onRedo = session::redo,
+                    actionCount = headerActionCount,
+                ) {
+                    if (inlineAssist) DraftIcon(
                         VoiceLinkIcon.Clipboard, R.string.assist_open, "open-assist-fallback",
-                        session.assistEditable && !busy && !locked,
+                        session.draftEditable && !busy && !locked,
                     ) { openAssist() }
-                    DraftIcon(VoiceLinkIcon.Undo, R.string.speak_undo, "undo-draft", session.canUndo, onClick = session::undo)
-                    DraftIcon(VoiceLinkIcon.Redo, R.string.speak_redo, "redo-draft", session.canRedo, onClick = session::redo)
+                    if (inlineSelectionSend) DraftIcon(selectionTool.icon, selectionTool.labelRes, selectionTool.testTag(),
+                        toolEnabled(selectionTool)) { runTool(selectionTool) }
                 }
-                if (!inlineEditingActions && !minimal) Spacer(Modifier.height(6.dp))
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    if (showPreview && normalized != null) Text(normalized,
-                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).testTag("draft-preview"), fontSize = 22.sp, lineHeight = 35.sp)
+                if (showDraftHeader && !minimal) Spacer(Modifier.height(6.dp))
+                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                    val draftFormatting = rememberDraftTextFormatting(draftText, draftStyle, constraints.maxWidth)
+                    if (showPreview && normalized != null) {
+                        val previewText = remember(normalized, draftFormatting) {
+                            draftFormatting.filter(AnnotatedString(normalized)).text
+                        }
+                        Text(previewText,
+                            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).testTag("draft-preview"),
+                            style = draftStyle)
+                    }
                     else BasicTextField(draft, session::changeDisplayedDraft,
                         Modifier.fillMaxSize().focusRequester(focus).onFocusChanged {
                             focused = it.isFocused
@@ -489,8 +580,8 @@ internal fun SpeakPage(
                         }.testTag("draft").semantics { contentDescription = draftLabel },
                         readOnly = busy || locked || session.translationShown && !session.translation.complete,
                         cursorBrush = SolidColor(color.primary),
-                        textStyle = MiuixTheme.textStyles.main.copy(fontSize = if (quick) 18.sp else 22.sp,
-                            lineHeight = if (quick) 28.sp else 35.sp, color = color.onSurface),
+                        textStyle = draftStyle,
+                        visualTransformation = draftFormatting,
                         decorationBox = { inner ->
                             Box(Modifier.fillMaxSize()) {
                                 if (draft.text.isEmpty() && !focused) Box(
@@ -539,43 +630,56 @@ internal fun SpeakPage(
                     )
                 }
                 if (toolsRow) {
-                    val toolRows = visibleTools.chunked(toolsPerLine.coerceAtLeast(1))
-                    Column(Modifier.fillMaxWidth().testTag("draft-tools"),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        toolRows.forEach { rowTools ->
-                            Row(Modifier.fillMaxWidth(),
-                                horizontalArrangement = when {
-                                    // Every line is distributed across the full card width; a short
-                                    // last line is centered instead of being packed to one edge.
-                                    rowTools.size < toolRows.first().size -> Arrangement.SpaceEvenly
-                                    toolRows.size > 1 || rowTools.size > DRAFT_TOOL_SIDE_CHOICE_MAX ->
-                                        Arrangement.SpaceBetween
-                                    toolSide == DraftToolSide.End -> Arrangement.spacedBy(4.dp, Alignment.End)
-                                    else -> Arrangement.spacedBy(4.dp, Alignment.Start)
-                                },
-                                verticalAlignment = Alignment.CenterVertically) {
-                                rowTools.forEach { tool ->
-                                    DraftIcon(tool.icon, toolLabel(tool), tool.testTag(), toolEnabled(tool),
-                                        progress = toolProgress(tool), selected = toolSelected(tool),
-                                        modifier = if (tool == DraftTool.Assist) Modifier.focusRequester(assistEntryFocus)
-                                            .onFocusChanged { assistEntryFocused = it.isFocused }.focusable() else Modifier) {
+                    DraftToolRows(
+                        visibleTools, toolSide, draftWidth,
+                        Modifier.testTag("draft-tools"),
+                    ) { tool ->
+                        when (tool) {
+                            DraftTool.Engine -> RecognitionEngineShortcut(
+                                currentEngine, toolEnabled(tool), tool.testTag(),
+                                onClick = { runTool(tool) },
+                                onLongClick = {
+                                    if (localEngineReady && cloudProvider != null) {
+                                        val next = if (currentEngine == SpeakInputSource.Local) {
+                                            SpeakInputSource.Cloud
+                                        } else {
+                                            SpeakInputSource.Local
+                                        }
+                                        selectEngine(next, announce = true)
+                                    } else {
                                         runTool(tool)
                                     }
-                                }
+                                },
+                            )
+                            else -> DraftIcon(tool.icon, toolLabel(tool), tool.testTag(), toolEnabled(tool),
+                                progress = toolProgress(tool), selected = toolSelected(tool),
+                                modifier = if (tool == DraftTool.Assist) Modifier.focusRequester(assistEntryFocus)
+                                    .onFocusChanged { assistEntryFocused = it.isFocused }.focusable() else Modifier) {
+                                runTool(tool)
                             }
                         }
                     }
                 }
             }
+            if (inlineEditingActions && inlineSelectionSend) {
+                Box(Modifier.fillMaxWidth().padding(horizontal = DraftCardMargin), contentAlignment = Alignment.CenterEnd) {
+                    DraftIcon(selectionTool.icon, selectionTool.labelRes, selectionTool.testTag(),
+                        toolEnabled(selectionTool)) { runTool(selectionTool) }
+                }
+            }
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = if (minimal) 0.dp else 10.dp).height(controlSize), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(if (inlineEditingActions) 0.dp else 10.dp)) {
                 if (inlineEditingActions) {
-                    if (!toolsRow && DraftTool.Assist in visibleTools) DraftIcon(
+                    if (inlineAssist) DraftIcon(
                         VoiceLinkIcon.Clipboard, R.string.assist_open, "open-assist-fallback",
-                        session.assistEditable && !busy && !locked,
+                        session.draftEditable && !busy && !locked,
                     ) { openAssist() }
-                    DraftIcon(VoiceLinkIcon.Undo, R.string.speak_undo, "undo-draft", session.canUndo, onClick = session::undo)
-                    DraftIcon(VoiceLinkIcon.Redo, R.string.speak_redo, "redo-draft", session.canRedo, onClick = session::redo)
+                    if (draftHeader.isVisible(DraftHeaderItem.Undo)) DraftIcon(
+                        VoiceLinkIcon.Undo, R.string.speak_undo, "undo-draft", session.canUndo, onClick = session::undo,
+                    )
+                    if (draftHeader.isVisible(DraftHeaderItem.Redo)) DraftIcon(
+                        VoiceLinkIcon.Redo, R.string.speak_redo, "redo-draft", session.canRedo, onClick = session::redo,
+                    )
                 }
                 Button({
                     if (busy) session.cancelRecording() else if (focused) { focusManager.clearFocus(); keyboard?.hide() } else edit()
@@ -676,6 +780,11 @@ internal fun SpeakPage(
                                 color = color.onPrimary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             session.interaction.review == DraftReview.TargetChanged -> Text(stringResource(R.string.receipt_automatic_target_changed),
                                 color = color.onPrimary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            !state.ready && !busy && !pending && !uncertain && draft.text.isNotBlank() -> Text(
+                                stringResource(if (state.replacingPair) R.string.connection_replace_pairing else connectionStatusLabel(state)),
+                                Modifier.testTag("draft-send-blocked").semantics { liveRegion = LiveRegionMode.Polite },
+                                color = color.onPrimary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            )
                             automaticPolicy && state.ready && sendable && !busy -> Text(
                                 stringResource(R.string.speak_send_after_delay, session.autoSendSeconds),
                                 color = color.onPrimary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -685,7 +794,7 @@ internal fun SpeakPage(
                                 VoiceWaveform(asr.audioLevel, listening, color.onPrimary)
                                 Text(if (uncertain) stringResource(R.string.speak_review_short) else buildString {
                                     if (listening) {
-                                        val listeningLabel = if (source == SpeakInputSource.Local && session.continuousDictation)
+                                        val listeningLabel = if (session.continuousDictation)
                                             R.string.speak_continuous_listening_short else R.string.speak_listening_short
                                         append(stringResource(listeningLabel))
                                         append(" · ")
@@ -754,11 +863,12 @@ internal fun SpeakPage(
                 }
             }
         }
-        if (clearNotice) Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 84.dp)
+        if (draftRemoval != null && removalNoticeVisible) Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 84.dp)
             .background(color.onSurface, RoundedCornerShape(28.dp)).padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.speak_cleared), fontSize = 13.sp, color = color.surface)
-            TextButton(stringResource(R.string.speak_undo), { session.undoClear() }, Modifier.testTag("undo-clear"),
-                minHeight = 48.dp, colors = plainTextButtonColors())
+            val message = if (draftRemoval.selectionOnly) R.string.draft_tool_selection_deleted else R.string.speak_cleared
+            Text(stringResource(message), fontSize = 13.sp, color = color.surface)
+            TextButton(stringResource(R.string.speak_undo), { session.undoDraftRemoval() }, Modifier.testTag("undo-clear"),
+                minHeight = 48.dp, enabled = session.canUndo, colors = plainTextButtonColors())
         }
         assistNotice?.let { message ->
             Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 84.dp).padding(horizontal = 16.dp)
@@ -769,18 +879,54 @@ internal fun SpeakPage(
         }
         toolNotice?.let { message ->
             Row(Modifier.align(Alignment.BottomCenter)
-                .padding(bottom = if (assistNotice != null || clearNotice) 140.dp else 84.dp)
+                .padding(bottom = if (assistNotice != null || removalNoticeVisible) 140.dp else 84.dp)
                 .padding(horizontal = 16.dp)
                 .background(color.onSurface, RoundedCornerShape(28.dp)).padding(horizontal = 16.dp, vertical = 12.dp)
                 .semantics { liveRegion = LiveRegionMode.Polite }.testTag("tool-notice")) {
                 Text(stringResource(message), fontSize = 13.sp, color = color.surface)
             }
         }
+        SendModeBottomSheet(
+            session = session,
+            show = showSendMode && sendModeAvailable,
+            onDismiss = { showSendMode = false },
+            onDismissFinished = {
+                val openSettings = openSendSettingsOnDismiss
+                openSendSettingsOnDismiss = false
+                if (openSettings && sendModeAvailable) onSendPolicySettings()
+            },
+            onSettings = {
+                openSendSettingsOnDismiss = true
+                showSendMode = false
+            },
+        )
     }
+    RecognitionEngineBottomSheet(
+        show = showEngine,
+        current = currentEngine,
+        localModel = session.currentRecognitionModel.name.takeIf { localEngineReady },
+        cloudProvider = cloudProvider,
+        onDismiss = { closeEnginePicker() },
+        onDismissFinished = {
+            val action = onEnginePickerClosed
+            onEnginePickerClosed = null
+            action?.invoke()
+        },
+        onChoose = { engine ->
+            if (canChangeDelivery && showEngine) {
+                when {
+                    engine == SpeakInputSource.Local && !localEngineReady -> closeEnginePicker {
+                        modelPreparationCategory = ModelCategory.Recognition
+                    }
+                    engine == SpeakInputSource.Cloud && cloudProvider == null -> closeEnginePicker(onConfigureCloud)
+                    else -> selectEngine(engine)
+                }
+            }
+        },
+        onSettings = { closeEnginePicker(onRecognitionSettings) },
+    )
     LocalModelPreparationSheet(session, modelPreparationCategory) { modelPreparationCategory = null }
     PolishSheet(session, showPolish, { showPolish = false }, onConfigurePolish)
-    SendModeSheet(session, showSendMode) { showSendMode = false }
-    RecognitionEngineSheet(session, cloudConfig != null, showEngine, { showEngine = false }, onConfigureCloud)
     AssistPanel(
         show = showAssist,
         openGeneration = assistGeneration,
@@ -827,13 +973,22 @@ private fun CountdownRing(progress: Float, modifier: Modifier = Modifier, alpha:
 }
 
 @Composable
-private fun DraftInformation(state: ClientState, draft: androidx.compose.ui.text.input.TextFieldValue,
-                             sendMode: SpeakSendMode,
-                             actions: @Composable RowScope.() -> Unit) {
+private fun DraftInformation(
+    state: ClientState,
+    draft: androidx.compose.ui.text.input.TextFieldValue,
+    count: Int,
+    countWorthShowing: Boolean,
+    sendMode: SpeakSendMode,
+    header: DraftHeaderSettings,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    actionCount: Int,
+    actions: @Composable RowScope.() -> Unit,
+) {
     val color = MiuixTheme.colorScheme
     val connected = state.connection == Connection.ONLINE && !state.paused && state.active
-    // The card header identifies the computer with the device-desktop icon; the user-visible text
-    // is only the current application name, while accessibility keeps the full sentence.
     val application = when {
         state.connection != Connection.ONLINE -> stringResource(R.string.speak_computer_offline)
         state.paused -> stringResource(R.string.speak_computer_paused)
@@ -847,10 +1002,6 @@ private fun DraftInformation(state: ClientState, draft: androidx.compose.ui.text
         else -> state.foregroundApplication.name
     }
     val generic = if (connected) stringResource(R.string.speak_computer_connected) else application
-    val count = draftCharacterCount(draft)
-    // The voice bar already shows the draft length next to Send. The header only adds a number when
-    // it answers a different question: how much is selected, or how close we are to the limit.
-    val countWorthShowing = !draft.selection.collapsed || count >= 3600
     val countText = when {
         !draft.selection.collapsed -> pluralStringResource(R.plurals.speak_selected_count, count, count)
         count >= 3600 -> stringResource(R.string.speak_limit_count, count, 4000)
@@ -862,37 +1013,66 @@ private fun DraftInformation(state: ClientState, draft: androidx.compose.ui.text
     val measurer = rememberTextMeasurer()
     val countWidth = with(density) { measurer.measure(countText, textStyle).size.width.toDp() } + 12.dp
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val applicationIcon = state.foregroundApplication?.icon.takeIf { connected }
-        val leadingWidth = 18.dp + 6.dp +
-            (if (applicationIcon != null) 18.dp + 6.dp else 0.dp)
-        val showPolicy = connected && state.foregroundApplication != null && !countWorthShowing && maxWidth >= 260.dp
-        val policyWidth = if (showPolicy) 42.dp else 0.dp
+        val visible = header.visibleEntries
+        val showAppName = header.isVisible(DraftHeaderItem.AppName)
+        val applicationIcon = state.foregroundApplication?.icon
+            .takeIf { header.isVisible(DraftHeaderItem.AppIcon) && connected }
+        // The mode pill belongs to the app-name item and only shows with that name.
+        val showPolicy = showAppName && connected && state.foregroundApplication != null &&
+            !countWorthShowing && maxWidth >= 260.dp
+        val iconWidth = if (applicationIcon != null) 24.dp else 0.dp
+        val pillWidth = if (showPolicy) 64.dp else 0.dp
+        val actionsWidth = 48.dp * actionCount
+        val minNameWidth = if (showAppName) 48.dp else 0.dp
         val showCount = countWorthShowing &&
-            maxWidth >= 96.dp + leadingWidth + policyWidth + 112.dp * density.fontScale + countWidth
+            maxWidth >= iconWidth + pillWidth + minNameWidth + actionsWidth + countWidth + 24.dp
+        val reservedCount = if (showCount) countWidth else 0.dp
+        val nameMax = (maxWidth - iconWidth - pillWidth - actionsWidth - reservedCount - 24.dp)
+            .coerceAtLeast(40.dp)
+        val lastAppInfoIndex = visible.indexOfLast {
+            it.item == DraftHeaderItem.AppIcon || it.item == DraftHeaderItem.AppName
+        }
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-            // device-desktop: the computer this draft is sent to. It doubles as the fallback when the
-            // computer did not report an application icon.
-            Box(Modifier.size(18.dp).testTag("foreground-application-fallback")) {
-                Icon(VoiceLinkIcon.Computer.vector, null, Modifier.size(18.dp).testTag("desktop-indicator"),
-                    tint = color.onSurfaceSecondary)
+            if (lastAppInfoIndex < 0) Spacer(Modifier.weight(1f))
+            visible.forEachIndexed { index, entry ->
+                when (entry.item) {
+                    DraftHeaderItem.AppIcon -> if (applicationIcon != null) {
+                        Image(
+                            applicationIcon.asImageBitmap(), null,
+                            Modifier.size(18.dp).testTag("foreground-application-icon"),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    DraftHeaderItem.AppName -> if (showAppName) {
+                        Text(
+                            if (connected && state.foregroundApplication != null) visibleName else generic,
+                            Modifier.widthIn(max = nameMax).testTag("foreground-application")
+                                .clearAndSetSemantics { contentDescription = description; liveRegion = LiveRegionMode.Polite },
+                            fontSize = 12.sp, color = color.onSurfaceSecondary, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (showPolicy) {
+                            Spacer(Modifier.width(6.dp))
+                            SpeakPolicyChip(sendMode)
+                        }
+                    }
+                    DraftHeaderItem.Undo -> DraftIcon(
+                        VoiceLinkIcon.Undo, R.string.speak_undo, "undo-draft", canUndo, onClick = onUndo,
+                    )
+                    DraftHeaderItem.Redo -> DraftIcon(
+                        VoiceLinkIcon.Redo, R.string.speak_redo, "redo-draft", canRedo, onClick = onRedo,
+                    )
+                }
+                if (index == lastAppInfoIndex) Spacer(Modifier.weight(1f))
             }
-            Spacer(Modifier.width(6.dp))
-            if (applicationIcon != null) {
-                Image(applicationIcon.asImageBitmap(), null, Modifier.size(18.dp).testTag("foreground-application-icon"))
-                Spacer(Modifier.width(6.dp))
-            }
-            Text(if (connected && state.foregroundApplication != null) visibleName else generic,
-                Modifier.weight(1f).testTag("foreground-application")
-                .clearAndSetSemantics { contentDescription = description; liveRegion = LiveRegionMode.Polite },
-                fontSize = 12.sp, color = color.onSurfaceSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (showPolicy) {
-                Spacer(Modifier.width(6.dp))
-                SpeakPolicyChip(sendMode)
-            }
-            if (showCount) Text(countText, Modifier.padding(start = 8.dp).testTag("draft-character-count"),
-                fontSize = 12.sp, color = if (count >= 3600) color.primary else color.onSurfaceSecondary,
-                maxLines = 1)
             actions()
+            if (showCount) Text(
+                countText,
+                Modifier.padding(start = 8.dp).testTag("draft-character-count"),
+                fontSize = 12.sp,
+                color = if (count >= 3600) color.primary else color.onSurfaceSecondary,
+                maxLines = 1,
+            )
         }
     }
 }
@@ -928,7 +1108,7 @@ internal fun draftCharacterCount(draft: androidx.compose.ui.text.input.TextField
 private fun DraftIcon(icon: VoiceLinkIcon, label: Int, tag: String, enabled: Boolean = true, progress: Boolean = false,
                       modifier: Modifier = Modifier, selected: Boolean = false, onClick: () -> Unit) {
     val description = stringResource(label)
-    IconButton(onClick, Modifier.size(48.dp).clip(RoundedCornerShape(12.dp))
+    IconButton(onClick, Modifier.size(DraftToolWidth).clip(RoundedCornerShape(12.dp))
         .background(if (selected) MiuixTheme.colorScheme.primary.copy(alpha = .12f) else Color.Transparent)
         .testTag(tag).semantics { contentDescription = description; role = Role.Button; this.selected = selected; if (!enabled) disabled() }
         .then(modifier), enabled = enabled) {

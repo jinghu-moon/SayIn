@@ -15,7 +15,8 @@ class TranslationPreparationInstrumentedTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val bytes = "GGUF-test-only-public-model".toByteArray()
         val model = TranslationModel("fixture", "fixture.gguf", bytes.size.toLong(),
-            MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }, "fixture", 0, "fixture")
+            MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) },
+            "fixture", TranslationTemplate.Hunyuan, "fixture", TranslationLanguageProfile.HyMt3)
         val suffix = "-test-${UUID.randomUUID()}"
         val store = TranslationModelStore(context, model, suffix)
         val directory = File(context.noBackupFilesDir, "translation$suffix")

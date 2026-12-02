@@ -124,7 +124,7 @@ class AssistInsertionInstrumentedTest {
         main { subject = translatedSession(shown = true) }
         try {
             main {
-                assertTrue(subject.assistEditable)
+                assertTrue(subject.draftEditable)
                 val draftId = subject.draftId
                 val version = subject.interaction.version
                 val revision = subject.translationRevision
@@ -212,7 +212,7 @@ class AssistInsertionInstrumentedTest {
                 subject.requestMicrophoneService = { generation = it }
                 subject.start(null)
                 assertTrue(subject.preparingToRecord)
-                assertFalse(subject.assistEditable)
+                assertFalse(subject.draftEditable)
                 assertNull(subject.beginAssistInsertion())
                 assertEquals(AssistInsertResult.NotEditable, subject.insertAssist(ticket, "x"))
                 assertEquals("draft", subject.draft.text)
@@ -220,7 +220,7 @@ class AssistInsertionInstrumentedTest {
             }
             main {
                 assertEquals(RecognitionPhase.Listening, subject.asr.phase)
-                assertFalse(subject.assistEditable)
+                assertFalse(subject.draftEditable)
                 assertNull(subject.beginAssistInsertion())
                 subject.cancelRecording(restore = false)
             }
@@ -235,7 +235,7 @@ class AssistInsertionInstrumentedTest {
                 val ticket = subject.beginAssistInsertion()!!
                 assertTrue(subject.markSubmitted())
                 assertTrue(subject.requestLocked)
-                assertFalse(subject.assistEditable)
+                assertFalse(subject.draftEditable)
                 assertNull(subject.beginAssistInsertion())
                 assertEquals(AssistInsertResult.NotEditable, subject.insertAssist(ticket, "x"))
                 assertEquals("request text", subject.draft.text)
@@ -244,7 +244,7 @@ class AssistInsertionInstrumentedTest {
                 val id = subject.submitted!!.id
                 subject.updateReceiver(ready().copy(rejectedDraft = id))
                 assertFalse(subject.requestLocked)
-                assertTrue(subject.assistEditable)
+                assertTrue(subject.draftEditable)
                 assertEquals(AssistInsertResult.Inserted(14), subject.insertAssist(subject.beginAssistInsertion()!!, "!!"))
                 assertEquals("request text!!", subject.draft.text)
                 assertNull(subject.submitted)
@@ -288,7 +288,7 @@ class AssistInsertionInstrumentedTest {
         var sends = 0
         main {
             subject = openSession(TextFieldValue("auto send draft", TextRange(15, 15)))
-            subject.onSendReady = { sends++ }
+            subject.onSendReady = { _, _ -> sends++ }
             subject.changeSendMode(SpeakSendMode.Automatic)
             subject.completeInput()
             assertNotNull(subject.interaction.countdown)

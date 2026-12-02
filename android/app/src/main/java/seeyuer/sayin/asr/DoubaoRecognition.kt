@@ -49,9 +49,9 @@ internal class DoubaoRecognition(
         override val needsReadyEvent = false
         override val chunkBytes = 6400
 
-        override fun audio(chunk: ByteArray) = CloudFrame.Audio(DoubaoProtocol.audio(chunk, last = false).toByteString())
+        override fun audio(chunk: ByteArray) = CloudFrame.Audio(DoubaoProtocol.audio(chunk, last = false).toByteString(), chunk.size / 2)
 
-        override fun finish(tail: ByteArray) = listOf(CloudFrame.Audio(DoubaoProtocol.audio(tail, last = true).toByteString()))
+        override fun finish(tail: ByteArray) = listOf(CloudFrame.Audio(DoubaoProtocol.audio(tail, last = true).toByteString(), tail.size / 2))
 
         override fun receive(frame: CloudFrame): CloudEvent {
             if (frame !is CloudFrame.Audio) throw CloudRecognitionException(CloudIssue.Protocol)

@@ -40,8 +40,12 @@ def main():
                     digest.update(block)
             assert digest.hexdigest() == model["sha256"], f"Bundled model SHA-256 mismatch: {name}"
             print(f"Bundled translation model verified: {name} ({info.file_size} bytes)")
-        for notice in ["THIRD-PARTY-NOTICES.txt", "llama.cpp-MIT.txt", "Hy-MT2-Apache-2.0.txt", "PLaMo-Community-License.txt", "Android-NDK-29-toolchain-NOTICE.txt"]:
-            assert f"assets/licenses/translation/{notice}" in names, f"Missing translation notice: {notice}"
+        expected_notices = {f"assets/licenses/translation/{notice}" for notice in [
+            "THIRD-PARTY-NOTICES.txt", "llama.cpp-MIT.txt", "Hy-MT3-Apache-2.0.txt",
+            "Index-Translate-Apache-2.0.txt", "Android-NDK-29-toolchain-NOTICE.txt",
+        ]}
+        actual_notices = {name for name in names if name.startswith("assets/licenses/translation/") and not name.endswith("/")}
+        assert actual_notices == expected_notices, f"Unexpected translation notices: {sorted(actual_notices ^ expected_notices)}"
         packaged = {Path(n).name for n in names if n.startswith("lib/") and n.endswith(".so")}
         system = {"libc.so", "libm.so", "libdl.so", "liblog.so", "libandroid.so", "libz.so"}
         for name in sorted(n for n in names if n.startswith("lib/") and n.endswith(".so")):

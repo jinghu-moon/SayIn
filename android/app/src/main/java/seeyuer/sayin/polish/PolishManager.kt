@@ -127,7 +127,7 @@ internal class PolishManager(context: Context) {
         modelListConfig == modelListBinding(config) && customModelsError != null
 
     fun refreshCustomModels(config: PolishConfig) {
-        if (config.provider != PolishProvider.Custom) return
+        if (!config.provider.usesGateway || config.protocol != PolishProtocol.Chat) return
         invalidateCustomModels()
         val generation = customModelsGeneration
         modelListConfig = modelListBinding(config)

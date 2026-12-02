@@ -1,0 +1,8 @@
+id	input	expected	kind	note
+XFMT-103	# 标题	# 标题	MUST_KEEP	难例:行首#后空格是语法
+XFMT-104	## 二级标题	## 二级标题	MUST_KEEP	行首标记
+XFMT-105	- 列表项	- 列表项	MUST_KEEP	行首标记
+XFMT-106	1. 步骤一	1. 步骤一	MUST_KEEP	有序列表
+XFMT-107	> 引用	> 引用	MUST_KEEP	引用
+XFMT-108	* 项目	* 项目	MUST_KEEP	行首标记
+XFMT-109	-  列表项	- 列表项	MUST_CHANGE	多个空格并为一个

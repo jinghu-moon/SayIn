@@ -143,6 +143,7 @@ internal class ProtectedStore(context: Context) {
             val previous = readIdentity(it)
             value.put("phone_alias", previous.optString("phone_alias", ""))
             if (!value.has("host_name") && previous.has("host_name")) value.put("host_name", previous.getString("host_name"))
+            if (!value.has("host_kind") && previous.has("host_kind")) value.put("host_kind", previous.getString("host_kind"))
         }
         value.remove("replaces_pair_id")
         val encrypted = encrypt(value.toString().toByteArray(), "VoiceLink/private/v3/$item",

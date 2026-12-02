@@ -13,10 +13,14 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
@@ -27,6 +31,7 @@ import seeyuer.sayin.R
 import seeyuer.sayin.data.ClientIssue
 import seeyuer.sayin.data.ClientState
 import seeyuer.sayin.data.Connection
+import seeyuer.sayin.data.ComputerKind
 import seeyuer.sayin.data.PairedTarget
 import seeyuer.sayin.designsystem.YuePalette
 import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
@@ -69,54 +74,56 @@ internal fun MobileConnectionPage(
         }
     }
     val selected = state.pairedTargets.firstOrNull { it.hostId == state.selectedHostId }
+    val otherComputers = state.pairedTargets.filter { it.hostId != selected?.hostId }
     val openHost = state.pairedTargets.firstOrNull { it.hostId == openHostId }
     val colors = MiuixTheme.colorScheme
     Box(Modifier.fillMaxSize().background(colors.background), contentAlignment = Alignment.TopCenter) {
         Box(Modifier.widthIn(max = 600.dp).fillMaxSize()) {
             Column(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                    .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 104.dp).testTag("page-Connection"),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp).testTag("page-Connection"),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.connection_paired_computers), Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                    Caption(stringResource(R.string.connection_computer_count, state.pairedTargets.size))
-                }
                 if (state.pairedTargets.isEmpty() && state.storageHealthy && state.connection != Connection.LOADING) {
                     Panel {
                         Text(stringResource(R.string.connection_empty), fontWeight = FontWeight.SemiBold)
                         Caption(stringResource(R.string.connection_empty_hint))
                     }
                 }
-                for (computer in state.pairedTargets) key(computer.hostId) {
-                    val current = computer.hostId == state.selectedHostId
-                    val connection = when {
-                        current && state.discovering -> Connection.CONNECTING
-                        current -> state.connection
-                        computer.hostId == state.secondaryHostId -> state.secondaryConnection
-                        else -> null
-                    }
-                    ComputerCard(computer, current, connection, canConnect, state.storageHealthy && !pairInProgress,
-                        onSelect = { onSelect(computer.hostId) },
-                        onConnect = { onConnect(computer.hostId) },
-                        onAction = { openHostId = computer.hostId; action = it })
+                if (selected != null) {
+                    ComputerGroup(
+                        R.string.connection_in_use, listOf(selected), selected = true,
+                        state, canConnect, onSelect, onConnect,
+                        onAction = { id, value -> openHostId = id; action = value },
+                    )
                 }
                 if (selected == null && state.pairedTargets.isNotEmpty()) Caption(stringResource(R.string.connection_choose_target))
+                if (otherComputers.isNotEmpty()) {
+                    ComputerGroup(
+                        R.string.connection_other_computers, otherComputers, selected = false,
+                        state, canConnect, onSelect, onConnect,
+                        onAction = { id, value -> openHostId = id; action = value },
+                    )
+                }
+                if (canConnect && state.issue != ClientIssue.LOCAL_NETWORK_PERMISSION && state.pairedTargets.size < 8) {
+                    Button(
+                        onClick = { adding = true },
+                        modifier = Modifier.fillMaxWidth().border(1.dp, colors.primary, CircleShape).testTag("add-computer"),
+                        minHeight = 48.dp, cornerRadius = 100.dp,
+                        colors = ButtonDefaults.buttonColors(color = Color.Transparent, contentColor = colors.primary),
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(VoiceLinkIcon.Plus.vector, null, Modifier.size(20.dp), tint = colors.primary)
+                            Text(stringResource(R.string.connection_pair_new_computer), color = colors.primary, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
                 if (!state.storageHealthy) Notice(stringResource(R.string.error_storage), VoiceLinkIcon.Alert)
                 if (state.connection == Connection.LOADING) Caption(stringResource(R.string.loading_storage))
                 if (!pairInProgress && selected != null && state.connection == Connection.ONLINE && !state.ready) {
                     Notice(stringResource(connectionHelpText(state.connectionPresentation)), VoiceLinkIcon.Alert)
                 }
                 if (!showPairing) maintenance()
-            }
-            if (canConnect && state.issue != ClientIssue.LOCAL_NETWORK_PERMISSION && state.pairedTargets.size < 8) {
-                FloatingActionButton(
-                    onClick = { adding = true },
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp).size(64.dp).testTag("add-computer"),
-                    shape = RoundedCornerShape(22.dp),
-                ) {
-                    Icon(VoiceLinkIcon.Plus.vector, stringResource(R.string.connection_add_computer), Modifier.size(32.dp), tint = colors.onPrimary)
-                }
             }
         }
     }
@@ -214,18 +221,73 @@ internal fun MobileConnectionPage(
 }
 
 @Composable
-private fun ComputerCard(
+private fun ComputerGroup(
+    title: Int,
+    computers: List<PairedTarget>,
+    selected: Boolean,
+    state: ClientState,
+    canConnect: Boolean,
+    onSelect: (String) -> Unit,
+    onConnect: (String) -> Unit,
+    onAction: (String, ComputerAction) -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    val dark = colors.background.luminance() < .5f
+    val warning = if (dark) YuePalette.WarningDark else YuePalette.WarningLight
+    val warningFill = if (dark) YuePalette.WarningContainerDark else YuePalette.WarningContainerLight
+    val offline = selected && state.connection == Connection.OFFLINE && !state.discovering
+    val outline = if (offline) lerp(colors.surface, warning, .48f) else colors.primary
+    val shape = RoundedCornerShape(24.dp)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(title), Modifier.padding(start = 8.dp).semantics { heading() },
+            fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurfaceSecondary)
+        Card(
+            modifier = if (selected) Modifier.fillMaxWidth().border(1.dp, outline, shape) else Modifier.fillMaxWidth(),
+            cornerRadius = 24.dp,
+            insideMargin = PaddingValues(horizontal = 12.dp),
+            colors = CardDefaults.defaultColors(color = colors.surface, contentColor = colors.onSurface),
+        ) {
+            computers.forEachIndexed { index, computer ->
+                key(computer.hostId) {
+                    if (index > 0) HorizontalDivider(Modifier.padding(start = 52.dp))
+                    val connection = when {
+                        selected && state.discovering -> Connection.CONNECTING
+                        selected -> state.connection
+                        computer.hostId == state.secondaryHostId -> state.secondaryConnection
+                        else -> null
+                    }
+                    ComputerRow(
+                        computer, selected, connection, canConnect,
+                        manageEnabled = state.storageHealthy && !state.pairingRecoveryPending &&
+                            !state.replacingPair && state.connection !in setOf(Connection.PAIRING, Connection.APPROVAL),
+                        connectPermitted = state.issue != ClientIssue.LOCAL_NETWORK_PERMISSION,
+                        warning, warningFill,
+                        onSelect = { onSelect(computer.hostId) },
+                        onConnect = { onConnect(computer.hostId) },
+                        onAction = { onAction(computer.hostId, it) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComputerRow(
     computer: PairedTarget,
     selected: Boolean,
     connection: Connection?,
-    connectEnabled: Boolean,
+    canConnect: Boolean,
     manageEnabled: Boolean,
+    connectPermitted: Boolean,
+    warning: Color,
+    warningFill: Color,
     onSelect: () -> Unit,
     onConnect: () -> Unit,
     onAction: (ComputerAction) -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
-    val shape = RoundedCornerShape(18.dp)
+    val dark = colors.background.luminance() < .5f
     val connected = connection == Connection.ONLINE
     val offline = connection == Connection.OFFLINE
     val status = when (connection) {
@@ -233,62 +295,99 @@ private fun ComputerCard(
         null -> R.string.connection_waiting_to_connect
         else -> connectionText(connection)
     }
-    val tone = if (connected) {
-        if (colors.background.luminance() < .5f) YuePalette.SuccessDark else YuePalette.SuccessLight
-    } else colors.onSurfaceSecondary
-    Card(
-        modifier = Modifier.fillMaxWidth().border(1.dp, if (selected) colors.primary else colors.outline.copy(alpha = .55f), shape)
-            .testTag("computer-${computer.hostId}"),
-        cornerRadius = 18.dp,
-        insideMargin = PaddingValues(4.dp),
+    val primaryFill = colors.primary.copy(alpha = .12f)
+    val tone = when {
+        connected -> if (dark) YuePalette.SuccessDark else YuePalette.SuccessLight
+        offline -> warning
+        else -> colors.onSurfaceSecondary
+    }
+    val identity = if (selected) Modifier else Modifier.selectable(
+        selected = false, enabled = canConnect, role = Role.Button, onClick = onSelect,
+    )
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 65.dp).testTag("computer-${computer.hostId}"),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 92.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(
-                Modifier.weight(1f).heightIn(min = 88.dp)
-                    .selectable(selected = selected, enabled = connectEnabled, onClick = onSelect)
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+        Row(
+            Modifier.weight(1f).heightIn(min = 64.dp).then(identity).padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            val iconColor = when {
+                !selected -> colors.onSurfaceSecondary
+                offline -> warning
+                else -> colors.primary
+            }
+            val iconFill = when {
+                !selected -> colors.surfaceContainer
+                offline -> warningFill
+                else -> primaryFill
+            }
+            val icon = when (computer.kind) {
+                ComputerKind.Laptop -> VoiceLinkIcon.Laptop
+                ComputerKind.Tablet -> VoiceLinkIcon.Tablet
+                else -> VoiceLinkIcon.Computer
+            }
+            Box(Modifier.size(36.dp).background(iconFill, if (selected) RoundedCornerShape(12.dp) else CircleShape),
+                contentAlignment = Alignment.Center) {
+                Icon(icon.vector, null, Modifier.size(20.dp).testTag("computer-icon-${computer.hostId}-${icon.name}"), tint = iconColor)
+                if (selected) {
+                    Box(Modifier.align(Alignment.BottomEnd).offset(x = 1.dp, y = 1.dp).size(12.dp)
+                        .background(tone, CircleShape).border(2.dp, colors.surface, CircleShape)
+                        .testTag("computer-status-dot-${computer.hostId}"))
+                }
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(computer.displayName, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (!selected) Box(Modifier.size(6.dp).background(tone, CircleShape))
+                    Text(stringResource(status), fontSize = 12.sp, color = tone)
+                }
+            }
+        }
+        val actionLabel = when {
+            connected && !selected -> R.string.connection_use_computer
+            offline && connectPermitted -> R.string.reconnect
+            connection == null && !selected && connectPermitted -> R.string.connection_connect_computer
+            else -> null
+        }
+        if (canConnect && actionLabel != null) {
+            val pillFill = when {
+                offline -> warningFill
+                connected -> lerp(colors.surface, colors.primary, if (dark) .24f else .11f)
+                dark -> YuePalette.Neutral850
+                else -> YuePalette.Neutral200
+            }
+            val pillInk = when {
+                offline -> warning
+                connected -> lerp(colors.primary, colors.onSurface, if (dark) .5f else .27f)
+                else -> colors.onSurface
+            }
+            Button(
+                onClick = if (connected) onSelect else onConnect,
+                modifier = Modifier.testTag("computer-${if (connected) "use" else "connect"}-${computer.hostId}"),
+                minHeight = 48.dp, cornerRadius = 24.dp,
+                insideMargin = PaddingValues(0.dp),
+                colors = ButtonDefaults.buttonColors(color = Color.Transparent, contentColor = pillInk),
             ) {
-                Box(Modifier.size(40.dp).background(
-                    if (selected) colors.primary.copy(alpha = .12f) else colors.surfaceContainer,
-                    RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-                    Icon(VoiceLinkIcon.Computer.vector, null, Modifier.size(22.dp), tint = if (selected) colors.primary else colors.onSurfaceSecondary)
-                }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(computer.displayName, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (computer.systemName != null && computer.systemName != computer.displayName) {
-                        Text(computer.systemName, fontSize = 12.sp, color = colors.onSurfaceSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Text(stringResource(R.string.connection_device_short_id, computer.shortId),
-                        fontSize = 11.sp, color = colors.onSurfaceSecondary, fontFamily = FontFamily.Monospace)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(Modifier.size(6.dp).background(tone, CircleShape))
-                        Text(stringResource(status), Modifier.weight(1f, fill = false), fontSize = 12.sp, color = tone)
-                        if (selected) Box(Modifier.size(22.dp).background(colors.primary.copy(alpha = .12f), RoundedCornerShape(6.dp)),
-                            contentAlignment = Alignment.Center) {
-                            Icon(VoiceLinkIcon.Send.vector, stringResource(R.string.connection_current_target), Modifier.size(14.dp), tint = colors.primary)
-                        }
-                    }
-                }
-            }
-            Column(horizontalAlignment = Alignment.End) {
-                if (manageEnabled) WindowIconDropdownMenu(
-                    DropdownEntry(listOf(
-                        DropdownItem(stringResource(R.string.connection_edit_computer), onClick = { onAction(ComputerAction.Edit) }),
-                        DropdownItem(stringResource(R.string.connection_device_details), onClick = { onAction(ComputerAction.Details) }),
-                        DropdownItem(stringResource(R.string.unpair_computer), onClick = { onAction(ComputerAction.Unpair) }),
-                    )),
-                    Modifier.size(48.dp).testTag("computer-more-${computer.hostId}"), minHeight = 48.dp, minWidth = 48.dp,
+                Box(
+                    Modifier.sizeIn(minWidth = 54.dp, minHeight = 32.dp)
+                        .background(pillFill, CircleShape).padding(horizontal = 12.dp, vertical = 4.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Icon(VoiceLinkIcon.Dots.vector, stringResource(R.string.connection_device_more, computer.displayName), Modifier.size(20.dp))
+                    Text(stringResource(actionLabel), color = pillInk, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
-                if (connectEnabled && (offline || connection == null)) TextButton(
-                    stringResource(if (offline) R.string.reconnect else R.string.connection_connect_computer),
-                    onConnect, Modifier.testTag("computer-connect-${computer.hostId}"), minHeight = 48.dp,
-                    insideMargin = PaddingValues(horizontal = 10.dp),
-                    colors = ButtonDefaults.textButtonColors(color = colors.primary.copy(alpha = .08f), textColor = colors.primary),
-                )
             }
+        }
+        if (manageEnabled) WindowIconDropdownMenu(
+            DropdownEntry(listOf(
+                DropdownItem(stringResource(R.string.connection_edit_computer), onClick = { onAction(ComputerAction.Edit) }),
+                DropdownItem(stringResource(R.string.connection_device_details), onClick = { onAction(ComputerAction.Details) }),
+                DropdownItem(stringResource(R.string.unpair_computer), onClick = { onAction(ComputerAction.Unpair) }),
+            )),
+            Modifier.size(48.dp).testTag("computer-more-${computer.hostId}"), minHeight = 48.dp, minWidth = 48.dp,
+        ) {
+            Icon(VoiceLinkIcon.More.vector, stringResource(R.string.connection_device_more, computer.displayName), Modifier.size(20.dp))
         }
     }
 }

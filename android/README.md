@@ -75,7 +75,7 @@ python scripts/generate_tabler_icons.py
 
 ## 语音识别
 
-本地中译英的原生依赖准备和回归命令见本文末节。
+本地翻译的原生依赖准备和回归命令见本文末节。
 
 说话页提供本地识别、云端、输入法三个来源，共用草稿、完成输入和 LAN Outbox。本地使用 X-ASR 480ms 中英带标点模型；准备依赖与验收边界见 [31 本地识别](../docs/31-x-asr-local-recognition.md)。
 
@@ -105,9 +105,9 @@ python scripts/generate_tabler_icons.py
 已配对发现的资源与安全规则、真实 LAN/回环验证及旧 Android API 限制见 [40 实施记录](../docs/40-paired-host-discovery-and-reconnect.md)。`scripts/verify_android_discovery.ps1 -Lan` 使用真实 NSD、独立身份和随机端口，不使用 ADB reverse；不带 `-Lan` 只验证隔离连接/认证/回执，不代表真实发现。`-Revoked` 验证撤销身份无法迁移路由。此独立测试类不进入常规 37 项套件；不得运行付费云测试冒充连接验证。
 
 当前完整隔离回归：`scripts/verify_android_transport.ps1 -FullSuite`。仅构建/安装 `seeyuer.sayin.imagetest`，文字/图片分别使用独立电脑身份；不再通过日常包运行仪器化测试。`-TransportOnly` 仅文字数据回归，单独 `-Lan` 为真实局域网图片数据测试；专用发现、平台授权与付费云端测试不混入常规套件。
-## 本地中译英
+## 本地多语言翻译
 
-三种输入来源完成草稿后可选择“翻译成英文”。翻译由手机 llama.cpp CPU JNI 执行；原文和可编辑译文分别保留，译文只能手动发送，复用既有 Outbox 和接收范围检查。翻译失败不会回退云服务。完整页和快捷卡共享任务；横屏键盘展开等高度不足场景的翻译入口位于“更多”。
+在「设置 → 文本翻译」切换已导入模型，选择源语言和目标语言。点语言可搜索，选定两种语言后可点中间按钮交换方向。默认自动检测源语言，译为英语。Hy-MT3 1.8B Q4_K_M 为推荐模型。Index-Translate-2B Q4_K_M 使用官方关闭思考的模板，界面提供官方客户端列出的 32 种语言。候选语言随模型变化。草稿工具栏的「翻译」使用所选方向，由手机端 llama.cpp 执行。原文和可编辑译文分别保留，译文手动发送。手机首页和快捷窗口共享翻译方向及任务。
 
 开发环境先准备固定源码，保留 JDK 25.0.5+8 / 字节码 17，另安装 NDK 29.0.14206865、CMake 3.22.1：
 
@@ -116,9 +116,10 @@ python scripts/prepare_x_asr.py
 python scripts/prepare_translation.py
 ./scripts/gradle.ps1 :app:testDebugUnitTest :translation:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease :app:lintDebug
 python scripts/check_i18n.py
-python scripts/check_translation_package.py android/app/build/outputs/apk/debug/app-debug.apk
+./scripts/gradle.ps1 '-Psayin.instrumentationBuildType=imageTest' :app:assembleImageTest
+python scripts/check_translation_package.py android/app/build/outputs/apk/imageTest/app-imageTest.apk
 ```
 
-这些准备命令在开发电脑执行，安装后的 Android 产品不需要 Python、Termux 或本地 HTTP 服务。Hy-MT2-1.8B Q4_K_M（1,133,080,448 bytes）与 PLaMo 0.8B Q4_K_M（573,126,848 bytes）以未压缩 asset 内嵌 APK：构建任务读取被忽略的 `assets/translation-model/`，逐个核验固定长度/SHA-256 后复制，运行时不复制第二份，直接通过 `AssetFileDescriptor` 读取。Debug/Release APK 约 2.4GB。PLaMo 2B 仍由用户明确下载；Debug 另可导入同一摘要的本机模型，Release 不暴露文件选择器。下载准备期间需要约 1.15 GB 额外可用存储；网络失败保留原稿和旧可用模型。
+这些准备命令在开发电脑执行。日常包通过「管理本地模型」提供发布链接和文件夹导入，按制品清单校验文件。隔离验证包从被忽略的 `assets/translation-model/` 核验并打包 Hy-MT3 1.8B Q4_K_M，运行时通过 `AssetFileDescriptor` 读取未压缩权重。
 
 回归脚本 `verify_android_transport.ps1 -FullSuite` 与 `verify_android_translation_product.ps1 -BuildType debug` 共用独立 `seeyuer.sayin.imagetest` 包（imageTest）；真实Release验证使用显式隔离的 `seeyuer.sayin.translationverification` 包，不覆盖日常数据；共享设备必须串行运行。前者验证完整常规套件和恰好两次 fake 输入，后者显式验证真实 JNI 与 ASR 权重共存；两者都不证明真实麦克风到 Wi-Fi 目标应用落字。模型比较和 K40 实测、K90 待验收边界见 [50 本地翻译实施](../docs/50-android-local-translation-implementation.md)。

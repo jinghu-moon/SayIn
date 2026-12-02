@@ -63,57 +63,14 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
 
 @Composable
-internal fun ModelSettingsContent(session: SpeakSession, category: ModelCategory, openManagement: () -> Unit) {
-    val models = session.localModels
-    val selected = session.selectedLocalModel(category)
-    val installed = models.catalog.entries(category).filter { it.id in models.installed }
-    var chooseOpen by rememberSaveable { mutableStateOf(false) }
-
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (category == ModelCategory.Translation) {
-            ModelSectionLabel(R.string.settings_language)
-            SettingsCard {
-                BasicComponent(
-                    title = stringResource(R.string.local_model_direction),
-                    summary = stringResource(R.string.local_model_zh_en),
-                    startAction = { ModelIcon(VoiceLinkIcon.Translate) },
-                )
-            }
-        }
-        ModelSectionLabel(
-            if (category == ModelCategory.Recognition) R.string.settings_local_recognition_model
-            else R.string.settings_local_translation_model,
-        )
-        SettingsCard {
-            if (selected != null) {
-                ModelOverview(selected, title = selected.name, status =
-                    R.string.local_model_recommended.takeIf { selected.id == models.catalog.recommendedId(category) })
-            } else {
-                BasicComponent(
-                    title = stringResource(when {
-                        !models.initialized -> R.string.settings_storage_calculating
-                        installed.isEmpty() -> R.string.local_model_none
-                        else -> R.string.local_model_unselected
-                    }),
-                    startAction = { ModelIcon(category.icon, accent = true) },
-                )
-            }
-            if (models.initialized) {
-                when {
-                    installed.isEmpty() && selected == null -> ModelAction(
-                        R.string.local_model_get, VoiceLinkIcon.Folder, openManagement,
-                        Modifier.testTag("local-model-get"), primary = true,
-                    )
-                    selected == null || installed.size > 1 -> ModelAction(
-                        if (selected != null) R.string.local_model_switch else R.string.local_model_choose,
-                        VoiceLinkIcon.ArrowsLeftRight, { chooseOpen = true },
-                        Modifier.testTag("local-model-catalog"), enabled = session.canChangeModels,
-                    )
-                }
-            }
+internal fun TranslationModelSettingsContent(session: SpeakSession, openManagement: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        OfflineModelList(session, ModelCategory.Translation, openManagement)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ModelSectionLabel(R.string.local_model_direction)
+            LocalTranslationDirectionPicker(session)
         }
     }
-    ModelSelectionSheet(session, category, chooseOpen, { chooseOpen = false })
 }
 
 @Composable
@@ -441,7 +398,7 @@ private fun ModelDetails(
                 )
             }
         }
-        if (linkFailed) ModelNote(stringResource(R.string.local_model_browser_missing))
+        if (linkFailed) ModelNote(stringResource(R.string.open_link_unavailable))
     }
     SettingsCard {
         BasicComponent(
@@ -570,7 +527,7 @@ private fun ModelBadge(@StringRes status: Int, active: Boolean) {
 }
 
 @Composable
-private fun modelMetadata(model: LocalModel) = stringResource(
+internal fun modelMetadata(model: LocalModel) = stringResource(
     R.string.local_model_meta, model.precision, Formatter.formatFileSize(LocalContext.current, model.bytes),
 )
 
@@ -581,7 +538,7 @@ private enum class ModelStatus(@StringRes val label: Int?) {
     Selected(R.string.local_model_selected),
 }
 
-private fun SpeakSession.selectedLocalModel(category: ModelCategory): LocalModel? = when (category) {
+internal fun SpeakSession.selectedLocalModel(category: ModelCategory): LocalModel? = when (category) {
     ModelCategory.Recognition -> currentRecognitionModel.takeIf { recognitionInstalled }
     ModelCategory.Translation -> currentTranslationModel.takeIf { translationModelReady }?.let { current ->
         localModels.catalog.translation.firstOrNull { it.id == current.id }
@@ -598,10 +555,10 @@ private fun SpeakSession.modelStatus(model: LocalModel): ModelStatus = when {
 private val ModelCategory.title get() = if (this == ModelCategory.Recognition)
     R.string.settings_voice_recognition else R.string.settings_translation
 
-private val ModelCategory.icon get() = if (this == ModelCategory.Recognition)
+internal val ModelCategory.icon get() = if (this == ModelCategory.Recognition)
     VoiceLinkIcon.Microphone else VoiceLinkIcon.Translate
 
-private val LocalModel.mode get() = when {
+internal val LocalModel.mode get() = when {
     category == ModelCategory.Translation -> R.string.local_model_mode_translation
     id == "x-asr" -> R.string.local_model_mode_live
     id == "r2t2" -> R.string.local_model_mode_preview
@@ -847,12 +804,11 @@ internal fun ModelFootnote(icon: VoiceLinkIcon, text: String) {
     }
 }
 
-private val LocalModel.description get() = when (id) {
+internal val LocalModel.description get() = when (id) {
     "x-asr" -> R.string.local_model_xasr
     "r2t2" -> R.string.local_model_r2t2
     "qwen-06", "qwen-17" -> R.string.local_model_qwen
     "fun-int8" -> R.string.local_model_fun
-    "plamo-0.8b-q4", "plamo-2b-q4" -> R.string.local_model_plamo
     else -> R.string.local_model_hy
 }
 

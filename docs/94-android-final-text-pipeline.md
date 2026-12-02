@@ -87,4 +87,36 @@ scripts/gradle.ps1 :app:testDebugUnitTest --tests "seeyuer.sayin.asr.HotwordCorp
 | Q-E05 | 连续听写。对照原句检查 1.5 s 句中停顿后是否保留后半句。 | 均为「我需要想一想，还是明天再决定吧。」 |
 | Q-E09 | 连续听写检查最终文本为空。另跑自动结束，要求 `end=no-speech` 且最终文本为空。 | 两种模式均符合判据。 |
 
-四次仪器运行均通过。日志位于 `desktop/target/asr-v3-merged/` 下的 `r2t2.log`、`x-asr-bundled.log` 及对应 `-noise.log`。R2T2 首轮模型载入期间隔离包一度在后台，该轮耗时不用于与 K90 性能基线对比。完整 163 条回放及真人麦克风到 Windows 落字仍待验收。
+四次仪器运行均通过。日志位于 `desktop/target/asr-v3-merged/` 下的 `r2t2.log`、`x-asr-bundled.log` 及对应 `-noise.log`。R2T2 首轮模型载入期间隔离包一度在后台，该轮耗时不用于与 K90 性能基线对比。生产管线的全量回放见下节。真人麦克风到 Windows 落字仍待验收。
+
+## 163 条合成音频生产管线回放
+
+测试入口把 16 kHz 单声道 PCM16 注入 [SpeechRecognition](../android/app/src/main/java/seeyuer/sayin/asr/SpeechRecognition.kt) 的音频源。每 100 ms 按录音速率供帧，复用正式 VAD、缓冲、识别模型、定稿和标点恢复。音频通过 ADB 传入独立的测试包和运行目录，校验归档 SHA-256。Android 日常包无需打包语料。
+
+从仓库根目录运行，先构建隔离 APK。将序列号替换为目标手机。默认执行 8 个代表样本，加上 `--all` 回放整个 manifest。若隔离包已安装，可省略 `--install`。
+
+```powershell
+./scripts/gradle.ps1 '-Psayin.instrumentationBuildType=imageTest' :app:assembleImageTest :app:assembleImageTestAndroidTest
+python scripts/verify_android_local_asr.py --serial dc39c31d --install --all --report "$env:TEMP/sayin-local-asr-full.json"
+```
+
+语料默认读取 `refer/sayin-asr-testdata/recording/synthetic`，该目录不随 Git checkout 分发。另一份语料目录可用 `--corpus` 指定。可选 `--model r2t2` 从隔离包的已安装模型目录加载模型，先将模型导入该包。`--silence-ms` 支持 2000、2500、3000。`--continuous` 对有语音样本关闭静音自动结束。E10 始终以输入 EOF 模拟立即停录，E09 始终检查无语音超时。自动停录样本最多补 11 秒静音，以覆盖 10 秒无语音判定。
+
+JSON 每条包含喂入时长、首条预览耗时、停止到最终状态的耗时、结束原因、原始转写、规范化文本和定稿。`pipeline_completed` 检查会话终态和是否录到最后一段语音。`matches_reference` 记录文本判据。E 系列的描述性预期按短词、停顿后半句、长文结构、无语音、停录收尾分别检查。完整文本误识仍记为参考差异。合成音频覆盖可复现的端点与文本行为，真实麦克风由设备测试单独验证。
+
+改动前先以旧解码器入口和同一批样本建立基线，旧入口没有经过生产缓冲和 350 ms 标点等待预算，耗时仅供定位。百分数、短词、1.5 秒停顿和三个立即停止样本在前后均符合相应判据，纯室内噪声为空。X-ASR 对 Q-E08 的「真机」前后均识别为「甄姬」，新版仍录到了最后语音段并给出实时预览。
+
+新增严格回归覆盖 Markdown 列表和标题、不可见字符、近似数量。完整外部 TSV 通过 `ExtendedTextPolicyAuditTest` 评分，有语料目录时在 JVM 测试 XML 中输出每项差异。对比当前产品规则，ITN 由 711/835 提升至 720/835，格式由 124/139 提升至 136/139，不可见字符由 3/13 提升至 13/13，热词为 86/88，最终流水线为 138/142。ITN 还存在 23 条 `MUST_KEEP` 差异，外部扩展要求保留在审计中。
+
+### K40 验证结果（2026-11-28）
+
+| 验证 | 结果 |
+| --- | --- |
+| X-ASR 默认模式 | 首轮回放完整返回 163 条，文本判据匹配 74 条。用更长静音尾复测 5 条端点差异，累计 160 条符合采集与终态判据。 |
+| X-ASR 连续模式 | Q-A06、Q-E05、Q-E09、Q-E10 共 4 条，采集和文本判据均通过。 |
+| R2T2 默认模式 | 同一组 4 条均通过。K40 的模型预热约 24.3 秒，三个有语音样本停录后 20.5–22.0 秒定稿，录音期间未观察到预览。 |
+| Android 回归 | 改动前 276 项 JVM 测试通过。新增文本断言先复现失败，改动后 279 项 JVM 测试、7 项真实麦克风与云配置设备测试、Lint 和国际化检查均通过。日常 Debug 包已覆盖安装。 |
+
+首轮静音尾为 3 秒，N1-E06、N3-E06、S-C02、S-D01、S-E01 均完整读入后遇到文件末尾。改用 11 秒静音尾后，N3-E06 和 S-C02 自行结束，N1-E06、S-D01、S-E01 被判为无语音并清空定稿。用同一 Silero INT8 模型逐帧复算，三条峰值分别为 0.385、0.174、0.398，Q-E09 纯噪声峰值 0.037。当前证据涵盖的噪声样本有限，生产 VAD 阈值维持原值。N3-E06 的外放人声串入定稿，仍有文本参考差异。
+
+回放报告依次为 `sayin-local-asr-full.json`、`sayin-local-asr-long-tail.json`、`sayin-local-asr-continuous.json`、`sayin-local-asr-r2t2.json`，位于此次运行的 Windows 临时目录。同名前缀的 `.instrumentation.log` 记录原始设备输出。全量代表样本中，首条预览耗时 1313–2316 ms，停止到最终状态 188–337 ms。

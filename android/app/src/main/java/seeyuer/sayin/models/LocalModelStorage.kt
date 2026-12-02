@@ -32,10 +32,12 @@ internal data class ModelScan(
 internal data class ModelFolderProblem(val model: LocalModel, val files: List<String>)
 internal class ModelSpaceException : IOException()
 
+internal fun localModelDirectory(context: Context) = File(context.noBackupFilesDir, "local-models")
+
 /** Only complete, verified directories are visible to either inference engine. */
 internal class LocalModelStorage(context: Context, private val catalog: LocalModelCatalog) {
     private val resolver = context.contentResolver
-    private val root = File(context.noBackupFilesDir, "local-models")
+    private val root = localModelDirectory(context)
     fun directory(model: LocalModel): File {
         referenceSource(model)?.let { return it }
         return File(root, model.id)

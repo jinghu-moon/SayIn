@@ -19,9 +19,10 @@ import seeyuer.sayin.designsystem.AppearanceMode
 import seeyuer.sayin.designsystem.VoiceLinkTheme
 import seeyuer.sayin.data.sharedText
 import seeyuer.sayin.ui.VoiceLinkApp
+import seeyuer.sayin.ui.settings.SettingsRoute
 
 class MainActivity : AppCompatActivity() {
-    private var settingsRequested by mutableStateOf(false)
+    private var settingsRequested by mutableStateOf<SettingsRoute?>(null)
     private var entryVersion by mutableStateOf(0)
     private var sharedImage by mutableStateOf<Uri?>(null)
     private var sharedText by mutableStateOf<String?>(null)
@@ -29,7 +30,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        settingsRequested = intent.getBooleanExtra(OPEN_SETTINGS, false)
+        settingsRequested = intent.settingsRoute()
         sharedImage = intent.imageUri()
         sharedText = intent.sharedText(this)
         setContent {
@@ -55,12 +56,15 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         (application as SayInApplication).model.speaking.cancelAutoSend()
-        settingsRequested = intent.getBooleanExtra(OPEN_SETTINGS, false)
+        settingsRequested = intent.settingsRoute()
         sharedImage = intent.imageUri()
         sharedText = intent.sharedText(this)
         shareVersion++
         entryVersion++
     }
+
+    private fun Intent.settingsRoute(): SettingsRoute? =
+        getStringExtra(OPEN_SETTINGS)?.let { name -> SettingsRoute.entries.firstOrNull { it.name == name } }
 
     private fun Intent.imageUri(): Uri? {
         if (action != Intent.ACTION_SEND) return null

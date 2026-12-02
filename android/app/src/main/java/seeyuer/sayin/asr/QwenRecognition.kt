@@ -36,7 +36,7 @@ internal class QwenRecognition(private val endpoint: String? = null) {
             })
             .put("input", JSONObject()))
 
-        override fun audio(chunk: ByteArray) = CloudFrame.Audio(chunk.toByteString())
+        override fun audio(chunk: ByteArray) = CloudFrame.Audio(chunk.toByteString(), chunk.size / 2)
 
         override fun finish(tail: ByteArray): List<CloudFrame> = buildList {
             if (tail.isNotEmpty()) add(audio(tail))
@@ -108,8 +108,6 @@ private fun JSONObject.counter(key: String): Long? {
     val number = if (value is Long) value else (value as? Int)?.toLong() ?: return null
     return number.takeIf { it >= 0 }
 }
-
-private fun Char.isAsciiWord() = this in '0'..'9' || this in 'a'..'z' || this in 'A'..'Z'
 
 private fun invalid(detail: String = "qwen-event"): Nothing = throw CloudRecognitionException(CloudIssue.Protocol, detail)
 

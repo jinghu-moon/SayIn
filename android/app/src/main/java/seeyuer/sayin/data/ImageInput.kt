@@ -20,7 +20,6 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
-import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -68,7 +67,7 @@ internal class ImageInput(
     private val timing: ((String, Long) -> Unit)?,
     private val registration: ((ImageReference, Long) -> Unit)?,
 ) {
-    private val files = ImageFiles(File(app.noBackupFilesDir, "images/${app.getDatabasePath("outbox.db").nameWithoutExtension}"), store)
+    private val files = ImageFiles(imageStorageDirectory(app), store)
     private val preparationLimit = Semaphore(1)
     private var preparation: Job? = null
     private var ticket = 0L
