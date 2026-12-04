@@ -498,7 +498,7 @@ class AssistPanelInstrumentedTest {
         // isDisplayed are unreliable for the overlay window, so invoke the same action directly.
         compose.onNodeWithTag("assist-save").performSemanticsAction(SemanticsActions.OnClick)
         compose.waitUntil(5_000) { library.state.value.phrases.any { it.text == "第三句" } }
-        compose.onNodeWithText("第三句").assertExists()
+        waitForPhrase("第三句")
         // Duplicate keeps the editor and disables save.
         compose.onNodeWithTag("assist-add").performClick()
         waitForFocus("assist-editor-field")
@@ -518,7 +518,7 @@ class AssistPanelInstrumentedTest {
         compose.onNodeWithTag("assist-editor-field").performTextInput("改过的第一句")
         compose.onNodeWithTag("assist-save").performSemanticsAction(SemanticsActions.OnClick)
         compose.waitUntil(5_000) { library.state.value.phrases.first().text == "改过的第一句" }
-        compose.onNodeWithText("改过的第一句").assertExists()
+        waitForPhrase("改过的第一句")
         // Delete + six-second undo.
         compose.onAllNodesWithTag("assist-phrase-menu")[0].performClick()
         compose.onNodeWithText(compose.activity.getString(R.string.assist_delete)).performClick()
@@ -589,13 +589,14 @@ class AssistPanelInstrumentedTest {
         // A drag that starts on the row body must not reorder anything.
         compose.onAllNodesWithTag("assist-phrase-row")[0].performTouchInput {
             down(center)
-            moveBy(Offset(0f, 90.dp.toPx()))
+            moveBy(Offset(0f, -90.dp.toPx()))
             up()
         }
         compose.waitForIdle()
         assertEquals(afterPointer, library.state.value.phrases.map { it.text })
         // Keyboard up/down from the focused grip.
-        val firstGrip = compose.onAllNodesWithTag("assist-phrase-grip")[0]
+        compose.onNodeWithTag("assist-phrase-list").performScrollToIndex(0)
+        val firstGrip = phraseGrip(afterPointer.first())
         firstGrip.performSemanticsAction(SemanticsActions.RequestFocus)
         firstGrip.performKeyInput { pressKey(Key.DirectionDown) }
         compose.waitUntil(5_000) { library.state.value.phrases.map { it.text } != afterPointer }

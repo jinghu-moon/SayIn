@@ -105,7 +105,9 @@ internal class StorageManagement(private val context: Context, private val scope
                 if (cleanup != null) {
                     val message = if (cleanup.failed) context.getString(R.string.settings_storage_clear_failed)
                     else context.getString(R.string.settings_storage_cleared, storageSize(context, cleanup.bytes))
-                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                    withContext(Dispatchers.Main.immediate) {
+                        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                    }
                 }
             } catch (_: IOException) {
                 readFailed = true

@@ -16,7 +16,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import java.io.FileInputStream
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,6 +26,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.junit.rules.ExternalResource
 import seeyuer.sayin.R
 import seeyuer.sayin.designsystem.VoiceLinkTheme
 import seeyuer.sayin.models.localModelDirectory
@@ -33,7 +36,15 @@ import seeyuer.sayin.ui.settings.rememberStorageManagement
 
 @RunWith(AndroidJUnit4::class)
 class StorageManagementInstrumentedTest {
-    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule(order = 0) val foreground = object : ExternalResource() {
+        override fun before() {
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            val packageName = instrumentation.targetContext.packageName
+            instrumentation.uiAutomation.executeShellCommand("am start -W -n $packageName/androidx.activity.ComponentActivity")
+                .use { descriptor -> FileInputStream(descriptor.fileDescriptor).use { it.readBytes() } }
+        }
+    }
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test fun clearUpdatesUsageAndPreservesModelAndRecordFiles() {
         val fixture = Files.createTempDirectory(compose.activity.filesDir.toPath(), "storage-test-").toFile()

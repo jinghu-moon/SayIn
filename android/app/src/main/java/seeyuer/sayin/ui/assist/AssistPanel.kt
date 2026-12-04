@@ -187,7 +187,7 @@ private enum class ConfirmKind { ClearClipboard, ClearPhrases, ClearRoot, Discar
 
 private data class PhraseUndo(val phrase: StoredPhrase, val index: Int)
 
-private data class PhraseDrag(val id: String, val revision: Long)
+private data class PhraseDrag(val id: String, val revision: Long, val firstIndex: Int, val firstOffset: Int)
 
 @Composable
 private fun AssistPanelContent(
@@ -277,9 +277,11 @@ private fun AssistPanelContent(
     // A gesture owns only a preview. Invalidate it if another entry changes the library;
     // never apply an order built from an older revision to the new contents.
     LaunchedEffect(libraryState, orderSaving) {
-        if (drag?.revision?.let { it != libraryState.revision } == true) {
+        val currentDrag = drag
+        if (currentDrag != null && currentDrag.revision != libraryState.revision) {
             drag = null
             dragEpoch++
+            phraseList.requestScrollToItem(currentDrag.firstIndex, currentDrag.firstOffset)
             notice = R.string.assist_reorder_failed
         }
         if (drag == null && !orderSaving) {
@@ -495,7 +497,7 @@ private fun AssistPanelContent(
         }
     }
 
-    fun commitOrder(revision: Long = orderRevision) {
+    fun commitOrder(revision: Long = orderRevision, releasedDrag: PhraseDrag? = null) {
         // Capture the released order now, before the coroutine or any library notification runs.
         val ids = working.map { it.id }
         if (ids == phrases.state.value.phrases.map { it.id }) return
@@ -503,6 +505,9 @@ private fun AssistPanelContent(
         scope.launch {
             withContext(NonCancellable) {
                 val result = phrases.reorder(ids, revision)
+                if (result != PhraseWriteResult.SAVED && releasedDrag != null) {
+                    phraseList.requestScrollToItem(releasedDrag.firstIndex, releasedDrag.firstOffset)
+                }
                 working = phrases.state.value.phrases
                 orderRevision = phrases.state.value.revision
                 orderSaving = false
@@ -528,7 +533,8 @@ private fun AssistPanelContent(
     fun finishDrag(commit: Boolean) {
         val current = drag ?: return
         drag = null
-        if (commit) commitOrder(current.revision) else {
+        if (commit) commitOrder(current.revision, current) else {
+            phraseList.requestScrollToItem(current.firstIndex, current.firstOffset)
             working = phrases.state.value.phrases
             orderRevision = phrases.state.value.revision
         }
@@ -669,7 +675,10 @@ private fun AssistPanelContent(
                                         }
                                     },
                                     onGripDown = { id ->
-                                        drag = PhraseDrag(id, orderRevision)
+                                        drag = PhraseDrag(
+                                            id, orderRevision,
+                                            phraseList.firstVisibleItemIndex, phraseList.firstVisibleItemScrollOffset,
+                                        )
                                         haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                                     },
                                     onGripEnd = { released -> finishDrag(released) },

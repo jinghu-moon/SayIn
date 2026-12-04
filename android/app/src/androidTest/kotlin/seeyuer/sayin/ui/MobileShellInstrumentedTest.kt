@@ -1051,54 +1051,64 @@ class MobileShellInstrumentedTest {
         }
     }
 
+    private fun revealDraftTool(tag: String): SemanticsNodeInteraction {
+        val scroll = compose.onNodeWithTag("settings-draft-toolbar-content")
+        val target = compose.onNodeWithTag(tag)
+        val viewport = scroll.fetchSemanticsNode().boundsInRoot
+        val node = target.fetchSemanticsNode()
+        val delta = node.positionInRoot.y + node.size.height / 2f - viewport.center.y
+        scroll.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, delta) }
+        return target.assertIsDisplayed()
+    }
+
     @Test fun draftToolbarSettingsTogglesVisibilityAndRestoresDefaults() {
         val original = DraftTools.entriesFor(DraftToolSurface.Page).value
         val originalSide = DraftTools.sideFor(DraftToolSurface.Page).value
         val originalQuick = DraftTools.entriesFor(DraftToolSurface.Quick).value
         val originalQuickSide = DraftTools.sideFor(DraftToolSurface.Quick).value
+        val hints = context.getSharedPreferences("presentation", 0)
+        val originalHint = hints.all["draft_settings_hint_seen"] as? Boolean
+        hints.edit().putBoolean("draft_settings_hint_seen", true).commit()
         try {
             DraftTools.reset(context, DraftToolSurface.Page)
             DraftTools.reset(context, DraftToolSurface.Quick)
             compose.setContent { VoiceLinkTheme { DraftSettingsPage(Modifier.fillMaxSize()) } }
             compose.onNodeWithTag("draft-toolbar-jump").assertDoesNotExist()
-            val grid = compose.onNodeWithTag("draft-settings-grid")
-            val reset = compose.onNodeWithTag("settings-draft-toolbar-reset")
-            grid.performScrollToNode(hasTestTag("settings-draft-toolbar-reset"))
+            compose.onNodeWithTag("settings-draft-tab-toolbar").performClick()
+            val reset = compose.onNodeWithTag("settings-draft-tools-reset")
+            reset.performScrollTo()
             reset.assertIsNotEnabled()
-            compose.onNodeWithTag("draft-text-preview").assertIsDisplayed()
+            compose.onNodeWithTag("draft-preview-tools").assertIsDisplayed()
             compose.onNodeWithTag("draft-preview-tool-copy").assertIsDisplayed()
-            compose.onNodeWithTag("settings-draft-toolbar-side").assertDoesNotExist()
+            compose.onNodeWithTag("draft-side-right").assertDoesNotExist()
             fun toggleOff(id: String) {
                 val tag = "draft-tool-tile-$id"
-                compose.onNodeWithTag("draft-settings-grid").performScrollToNode(hasTestTag(tag))
-                compose.onNodeWithTag(tag).assertIsOn().performTouchInput { click() }
-                compose.onNodeWithTag(tag).assertIsOff()
+                revealDraftTool(tag).assertIsOn().performClick().assertIsOff()
             }
             // Leave three tools visible to reveal the short-row options.
-            DraftTool.entries.filterNot { it in setOf(DraftTool.Assist, DraftTool.Image, DraftTool.Clear) }
-                .forEach { toggleOff(it.id) }
+            defaultDraftTools().filter { it.visible && it.tool !in setOf(DraftTool.Assist, DraftTool.Image, DraftTool.Clear) }
+                .forEach { toggleOff(it.tool.id) }
             compose.waitForIdle()
             compose.onNodeWithTag("draft-preview-tool-copy").assertDoesNotExist()
             compose.onNodeWithTag("draft-preview-tool-assist").assertIsDisplayed()
             assertEquals(3, DraftTools.entriesFor(DraftToolSurface.Page).value.count { it.visible })
             assertEquals(DraftTool.entries, DraftTools.entriesFor(DraftToolSurface.Page).value.map { it.tool })
             assertFalse(DraftTools.entriesFor(DraftToolSurface.Page).value.first { it.tool == DraftTool.Copy }.visible)
-            compose.onNodeWithTag("draft-settings-grid").performScrollToNode(hasTestTag("settings-draft-toolbar-side"))
-            compose.onNodeWithTag("settings-draft-toolbar-side").assertExists()
+            compose.onNodeWithTag("draft-side-right").performScrollTo()
+            compose.onNodeWithTag("draft-side-right").assertExists()
             screenshot("draft-toolbar-settings")
-            compose.onNodeWithTag("settings-draft-toolbar-side").performClick()
-            compose.onNode(hasText(context.getString(R.string.settings_draft_toolbar_side_right)) and hasClickAction()).performClick()
+            compose.onNodeWithTag("draft-side-right").performClick()
             compose.waitForIdle()
             assertEquals(DraftToolSide.End, DraftTools.sideFor(DraftToolSurface.Page).value)
-            compose.onNodeWithTag("draft-settings-grid").performScrollToNode(hasTestTag("settings-draft-toolbar-reset"))
+            reset.performScrollTo()
             reset.assertIsEnabled().performClick()
             compose.waitForIdle()
             reset.assertIsNotEnabled()
-            assertTrue(DraftTools.entriesFor(DraftToolSurface.Page).value.all { it.visible })
+            assertEquals(defaultDraftTools(), DraftTools.entriesFor(DraftToolSurface.Page).value)
             assertEquals(DraftTool.entries.map { it.id }, DraftTools.entriesFor(DraftToolSurface.Page).value.map { it.tool.id })
             assertEquals(DraftToolSide.Start, DraftTools.sideFor(DraftToolSurface.Page).value)
             compose.onNodeWithTag("draft-preview-tool-copy").assertIsDisplayed()
-            compose.onNodeWithTag("settings-draft-toolbar-side").assertDoesNotExist()
+            compose.onNodeWithTag("draft-side-right").assertDoesNotExist()
 
             // The quick card keeps its own profile; editing it must not touch the page list.
             val pageBeforeQuickEdit = DraftTools.entriesFor(DraftToolSurface.Page).value
@@ -1106,8 +1116,7 @@ class MobileShellInstrumentedTest {
             compose.waitForIdle()
             assertEquals(5, DraftTools.entriesFor(DraftToolSurface.Quick).value.count { it.visible })
             compose.waitForIdle()
-            compose.onNodeWithTag("draft-settings-grid").performScrollToNode(hasTestTag("draft-tool-tile-copy"))
-            val copy = compose.onNodeWithTag("draft-tool-tile-copy")
+            val copy = revealDraftTool("draft-tool-tile-copy")
             val copyBounds = copy.assertIsOn().fetchSemanticsNode().boundsInRoot
             copy.performTouchInput { click() }
             assertEquals(copyBounds, copy.assertIsOff().fetchSemanticsNode().boundsInRoot)
@@ -1116,16 +1125,20 @@ class MobileShellInstrumentedTest {
             assertEquals(copyBounds, copy.assertIsOn().fetchSemanticsNode().boundsInRoot)
             assertEquals(defaultQuickDraftTools(), DraftTools.entriesFor(DraftToolSurface.Quick).value)
             assertEquals(pageBeforeQuickEdit, DraftTools.entriesFor(DraftToolSurface.Page).value)
-            compose.onNodeWithTag("draft-settings-grid").performScrollToNode(hasTestTag("settings-draft-toolbar-reset"))
+            reset.performScrollTo()
             reset.assertIsNotEnabled()
-            grid.performScrollToNode(hasTestTag("draft-tool-tile-copy"))
+            revealDraftTool("draft-tool-tile-copy")
             copy.performTouchInput { click() }
-            grid.performScrollToNode(hasTestTag("settings-draft-toolbar-reset"))
+            reset.performScrollTo()
             reset.assertIsEnabled().performClick().assertIsNotEnabled()
             assertEquals(defaultQuickDraftTools(), DraftTools.entriesFor(DraftToolSurface.Quick).value)
             assertEquals(DraftToolSide.Start, DraftTools.sideFor(DraftToolSurface.Quick).value)
             screenshot("draft-toolbar-quick-settings")
         } finally {
+            hints.edit().apply {
+                if (originalHint == null) remove("draft_settings_hint_seen")
+                else putBoolean("draft_settings_hint_seen", originalHint)
+            }.commit()
             DraftTools.replace(context, DraftToolSurface.Page, original)
             DraftTools.setSide(context, DraftToolSurface.Page, originalSide)
             DraftTools.replace(context, DraftToolSurface.Quick, originalQuick)
@@ -1442,9 +1455,9 @@ class MobileShellInstrumentedTest {
             DraftTools.reset(context, DraftToolSurface.Page)
             compose.setContent { VoiceLinkTheme { DraftSettingsPage(Modifier.fillMaxSize()) } }
             val before = DraftTools.entriesFor(DraftToolSurface.Page).value.map { it.tool.id }
-            compose.onNodeWithTag("draft-settings-grid").performScrollToNode(hasTestTag("settings-draft-toolbar-reset"))
-            compose.onNodeWithTag("draft-text-preview").assertIsDisplayed()
-            val grip = compose.onNodeWithTag("draft-tool-tile-assist")
+            compose.onNodeWithTag("settings-draft-tab-toolbar").performClick()
+            val grip = revealDraftTool("draft-tool-tile-assist")
+            compose.onNodeWithTag("draft-preview-tools").assertIsDisplayed()
             val neighbor = compose.onNodeWithTag("draft-tool-tile-image")
             fun previewAssistPrecedesImage(): Boolean {
                 val assist = compose.onNodeWithTag("draft-preview-tool-assist").assertIsDisplayed()
@@ -1459,8 +1472,9 @@ class MobileShellInstrumentedTest {
             grip.performTouchInput {
                 down(center)
                 advanceEventTime(700)
-                moveTo(center + (end - start), delayMillis = 100)
             }
+            compose.mainClock.advanceTimeBy(700)
+            grip.performTouchInput { repeat(6) { moveBy((end - start) / 6f, delayMillis = 20) } }
             compose.waitForIdle()
             assertFalse("the preview must show the order during drag", previewAssistPrecedesImage())
             assertEquals(before, DraftTools.entriesFor(DraftToolSurface.Page).value.map { it.tool.id })
@@ -1473,7 +1487,10 @@ class MobileShellInstrumentedTest {
             grip.performTouchInput {
                 down(center)
                 advanceEventTime(700)
-                moveTo(center + (end - start), delayMillis = 100)
+            }
+            compose.mainClock.advanceTimeBy(700)
+            grip.performTouchInput {
+                repeat(6) { moveBy((end - start) / 6f, delayMillis = 20) }
                 up()
             }
             compose.waitForIdle()
@@ -1483,7 +1500,7 @@ class MobileShellInstrumentedTest {
             assertFalse(previewAssistPrecedesImage())
             DraftTools.init(context)
             assertEquals(after, DraftTools.entriesFor(DraftToolSurface.Page).value.map { it.tool.id })
-            grip.assertIsOn().performTouchInput { click() }
+            revealDraftTool("draft-tool-tile-assist").assertIsOn().performClick()
             grip.assertIsOff()
             compose.onNodeWithTag("draft-preview-tool-assist").assertDoesNotExist()
             val hiddenStart = grip.fetchSemanticsNode().boundsInRoot.center
@@ -1491,7 +1508,10 @@ class MobileShellInstrumentedTest {
             grip.performTouchInput {
                 down(center)
                 advanceEventTime(700)
-                moveTo(center + (hiddenEnd - hiddenStart), delayMillis = 100)
+            }
+            compose.mainClock.advanceTimeBy(700)
+            grip.performTouchInput {
+                repeat(6) { moveBy((hiddenEnd - hiddenStart) / 6f, delayMillis = 20) }
                 up()
             }
             grip.assertIsOff()

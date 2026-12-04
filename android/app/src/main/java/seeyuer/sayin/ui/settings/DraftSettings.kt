@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -160,6 +161,7 @@ private fun DraftSettingsContent(
     val currentTextStyle = settings.copy(scale = scale, lineSpacing = lineSpacing, paragraphSpacing = paragraphSpacing)
     val defaultTextStyle = remember { DraftTextSettings() }
     val entries by DraftTools.entriesFor(surface).collectAsStateWithLifecycle()
+    var toolPreview by remember(surface) { mutableStateOf<List<DraftToolEntry>?>(null) }
     val side by DraftTools.sideFor(surface).collectAsStateWithLifecycle()
     val header by DraftTools.headerFor(surface).collectAsStateWithLifecycle()
     val alignmentLabels = DraftTextAlignment.entries.map { alignment ->
@@ -184,7 +186,7 @@ private fun DraftSettingsContent(
             surface = surface,
             settings = currentTextStyle,
             header = header,
-            entries = entries,
+            entries = if (tab == DraftSettingsTab.Toolbar) toolPreview ?: entries else entries,
             availableHeight = availableHeight,
             preview = preview,
             modifier = Modifier.align(Alignment.CenterHorizontally).width(surfaceWidth),
@@ -210,7 +212,7 @@ private fun DraftSettingsContent(
             draftSection(DraftSection.TextHeading) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     DraftHeading(R.string.settings_draft_text, Modifier.weight(1f))
-                    DraftSectionReset(tag = "settings-draft-text-reset", onClick = ::resetText)
+                    DraftSectionReset("settings-draft-text-reset", currentTextStyle != defaultTextStyle, ::resetText)
                 }
             }
             draftSection(DraftSection.TextOptions) {
@@ -290,7 +292,7 @@ private fun DraftSettingsContent(
                     )
                 }
             }
-        } else DraftToolbarSettings(surface, entries, header, side, Modifier.fillMaxSize())
+        } else DraftToolbarSettings(surface, entries, header, side, Modifier.fillMaxSize()) { toolPreview = it }
         }
     }
 }
@@ -693,15 +695,15 @@ private fun DraftPreviewPolicyChip(mode: SpeakSendMode = SpeakSendMode.Manual) {
 }
 
 @Composable
-private fun DraftSectionReset(tag: String, onClick: () -> Unit) {
-    val ink = MiuixTheme.colorScheme.onSurfaceSecondary
+private fun DraftSectionReset(tag: String, enabled: Boolean, onClick: () -> Unit) {
+    val ink = MiuixTheme.colorScheme.onSurfaceSecondary.let { if (enabled) it else it.copy(alpha = .38f) }
     var turns by remember { mutableIntStateOf(0) }
     val rotation by animateFloatAsState(
         targetValue = turns * 360f,
         animationSpec = tween(420),
     )
     Box(
-        Modifier.size(36.dp).clip(CircleShape).clickable {
+        Modifier.size(36.dp).clip(CircleShape).clickable(enabled = enabled) {
             turns += 1
             onClick()
         }.testTag(tag),
@@ -723,6 +725,7 @@ private fun DraftToolbarSettings(
     header: DraftHeaderSettings,
     side: DraftToolSide,
     modifier: Modifier,
+    onToolPreview: (List<DraftToolEntry>?) -> Unit,
 ) {
     val context = LocalContext.current
     val colors = MiuixTheme.colorScheme
@@ -733,38 +736,29 @@ private fun DraftToolbarSettings(
     LaunchedEffect(Unit) {
         if (showHint) hintPrefs.edit().putBoolean("draft_settings_hint_seen", true).apply()
     }
-    var local by remember(entries) { mutableStateOf(entries) }
+    val storedTools = DraftTools.entriesFor(surface)
     var drag by remember { mutableStateOf<DraftToolDrag?>(null) }
-    LaunchedEffect(entries) { if (drag == null) local = entries }
-    val shown = drag?.order ?: local
+    SideEffect { onToolPreview(drag?.order) }
+    DisposableEffect(Unit) { onDispose { onToolPreview(null) } }
+    val shown = drag?.order ?: entries
     val visible = shown.filter { it.visible }
     val tileHeight = 82.dp
     val gap = 8.dp
-    fun persist(next: List<DraftToolEntry>) {
-        local = next
-        DraftTools.replace(context, surface, next)
-    }
-    fun hide(tool: DraftTool) {
+    fun setVisible(tool: DraftTool, visible: Boolean) {
         if (drag != null) return
-        val next = setDraftToolVisible(local, tool, false)
-        if (next != local) {
-            persist(next)
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        }
-    }
-    fun show(tool: DraftTool) {
-        if (drag != null) return
-        val next = setDraftToolVisible(local, tool, true)
-        if (next != local) {
-            persist(next)
+        val current = storedTools.value
+        val next = setDraftToolVisible(current, tool, visible)
+        if (next != current) {
+            DraftTools.replace(context, surface, next)
             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
     }
     fun moveBy(tool: DraftTool, delta: Int) {
         if (drag != null) return
-        val index = local.indexOfFirst { it.tool == tool }
-        val target = local.getOrNull(index + delta) ?: return
-        persist(moveDraftTool(local, tool, target.tool))
+        val current = storedTools.value
+        val index = current.indexOfFirst { it.tool == tool }
+        val target = current.getOrNull(index + delta) ?: return
+        DraftTools.replace(context, surface, moveDraftTool(current, tool, target.tool))
     }
     fun resetTools() {
         if (drag != null) return
@@ -773,35 +767,24 @@ private fun DraftToolbarSettings(
     }
     val shownRows = if (shown.isEmpty()) 0 else (shown.size + 3) / 4
     val shownHeight = if (shownRows == 0) 0.dp else tileHeight * shownRows + gap * (shownRows - 1)
-    var headerLocal by remember(header.entries) { mutableStateOf(header.entries) }
+    val storedHeader = DraftTools.headerFor(surface)
     var headerDrag by remember { mutableStateOf<DraftHeaderDrag?>(null) }
-    LaunchedEffect(header.entries) { if (headerDrag == null) headerLocal = header.entries }
-    val headerShown = headerDrag?.order ?: headerLocal
-    fun persistHeader(next: List<DraftHeaderEntry>) {
-        headerLocal = next
-        DraftTools.setHeader(context, surface, DraftHeaderSettings(next))
-    }
-    fun hideHeader(item: DraftHeaderItem) {
+    val headerShown = headerDrag?.order ?: header.entries
+    fun setHeaderVisible(item: DraftHeaderItem, visible: Boolean) {
         if (headerDrag != null) return
-        val next = setHeaderItemVisible(headerLocal, item, false)
-        if (next != headerLocal) {
-            persistHeader(next)
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        }
-    }
-    fun showHeader(item: DraftHeaderItem) {
-        if (headerDrag != null) return
-        val next = setHeaderItemVisible(headerLocal, item, true)
-        if (next != headerLocal) {
-            persistHeader(next)
+        val current = storedHeader.value.entries
+        val next = setHeaderItemVisible(current, item, visible)
+        if (next != current) {
+            DraftTools.setHeader(context, surface, DraftHeaderSettings(next))
             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
     }
     fun moveHeaderBy(item: DraftHeaderItem, delta: Int) {
         if (headerDrag != null) return
-        val index = headerLocal.indexOfFirst { it.item == item }
-        val target = headerLocal.getOrNull(index + delta) ?: return
-        persistHeader(moveHeaderEntry(headerLocal, item, target.item))
+        val current = storedHeader.value.entries
+        val index = current.indexOfFirst { it.item == item }
+        val target = current.getOrNull(index + delta) ?: return
+        DraftTools.setHeader(context, surface, DraftHeaderSettings(moveHeaderEntry(current, item, target.item)))
     }
     fun resetHeader() {
         if (headerDrag != null) return
@@ -814,6 +797,7 @@ private fun DraftToolbarSettings(
 
     Column(
         modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+            .testTag("settings-draft-toolbar-content")
             .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -829,7 +813,7 @@ private fun DraftToolbarSettings(
                     fontSize = 11.5.sp, color = secondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             } else {
-                DraftSectionReset(tag = "settings-draft-header-reset", onClick = ::resetHeader)
+                DraftSectionReset("settings-draft-header-reset", header != DraftHeaderSettings(), ::resetHeader)
             }
         }
         val headerGridState = rememberLazyGridState()
@@ -870,14 +854,15 @@ private fun DraftToolbarSettings(
                         Modifier.fillMaxWidth().height(tileHeight)
                             .draggableHandle(
                                 onDragStarted = {
-                                    headerDrag = DraftHeaderDrag(headerLocal, headerLocal)
+                                    val saved = storedHeader.value.entries
+                                    headerDrag = DraftHeaderDrag(saved, saved)
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 },
                                 onDragStopped = {
                                     val result = headerDrag
                                     headerDrag = null
-                                    if (released && result != null && result.order != result.original) {
-                                        persistHeader(result.order)
+                                    if (released && result != null && result.original == storedHeader.value.entries && result.order != result.original) {
+                                        DraftTools.setHeader(context, surface, DraftHeaderSettings(result.order))
                                     }
                                 },
                                 dragGestureDetector = detector,
@@ -905,9 +890,7 @@ private fun DraftToolbarSettings(
                                     )
                                 } else Modifier,
                             )
-                            .clickable {
-                                if (entry.visible) hideHeader(entry.item) else showHeader(entry.item)
-                            }
+                            .toggleable(value = entry.visible, role = Role.Checkbox) { setHeaderVisible(entry.item, it) }
                             .semantics {
                                 customActions = buildList {
                                     if (index > 0) add(
@@ -965,7 +948,11 @@ private fun DraftToolbarSettings(
                     fontSize = 11.5.sp, color = secondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             } else {
-                DraftSectionReset(tag = "settings-draft-tools-reset", onClick = ::resetTools)
+                DraftSectionReset(
+                    "settings-draft-tools-reset",
+                    entries != DraftTools.defaultEntriesFor(surface) || side != DraftToolSide.Start,
+                    ::resetTools,
+                )
             }
         }
         val gridState = rememberLazyGridState()
@@ -1005,14 +992,15 @@ private fun DraftToolbarSettings(
                         Modifier.fillMaxWidth().height(tileHeight)
                             .draggableHandle(
                                 onDragStarted = {
-                                    drag = DraftToolDrag(local, local)
+                                    val saved = storedTools.value
+                                    drag = DraftToolDrag(saved, saved)
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 },
                                 onDragStopped = {
                                     val result = drag
                                     drag = null
-                                    if (released && result != null && result.order != result.original) {
-                                        persist(result.order)
+                                    if (released && result != null && result.original == storedTools.value && result.order != result.original) {
+                                        DraftTools.replace(context, surface, result.order)
                                     }
                                 },
                                 dragGestureDetector = detector,
@@ -1040,9 +1028,7 @@ private fun DraftToolbarSettings(
                                     )
                                 } else Modifier,
                             )
-                            .clickable {
-                                if (entry.visible) hide(entry.tool) else show(entry.tool)
-                            }
+                            .toggleable(value = entry.visible, role = Role.Checkbox) { setVisible(entry.tool, it) }
                             .semantics {
                                 customActions = buildList {
                                     if (index > 0) add(
