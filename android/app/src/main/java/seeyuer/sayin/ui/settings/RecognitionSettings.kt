@@ -166,55 +166,107 @@ internal fun CloudServiceList(
     onSelect: (CloudProvider) -> Unit,
 ) {
     val current = state.config?.provider?.takeIf { state.issue != CloudIssue.Storage }
+    CloudServiceCards(
+        providers = CloudProvider.entries,
+        current = current,
+        status = { provider ->
+            when {
+                state.issue == CloudIssue.Storage -> R.string.settings_engine_cloud_read_error
+                state.status == CloudSettingsStatus.Loading -> R.string.cloud_loading
+                state.configFor(provider) != null -> R.string.settings_engine_cloud_configured_short
+                else -> R.string.settings_engine_cloud_missing_short
+            }
+        },
+        title = { it.titleRes() },
+        logo = { ProviderLogo(it, Modifier.size(36.dp)) },
+        busy = state.busy,
+        canSelect = canSelect,
+        activeIcon = VoiceLinkIcon.Waveform,
+        activeTag = "recognition-current-cloud",
+        tagPrefix = "cloud",
+        onOpen = onOpen,
+        onSelect = onSelect,
+    )
+}
+
+@Composable
+internal fun <T : Enum<T>> CloudServiceCards(
+    providers: List<T>,
+    current: T?,
+    status: (T) -> Int,
+    title: (T) -> Int,
+    logo: @Composable (T) -> Unit,
+    busy: Boolean,
+    canSelect: Boolean,
+    activeIcon: VoiceLinkIcon?,
+    activeTag: String,
+    tagPrefix: String,
+    onOpen: (T) -> Unit,
+    onSelect: (T) -> Unit,
+    watermark: (T) -> Int? = { null },
+    canConfigure: (T) -> Boolean = { true },
+    isAvailable: (T) -> Boolean = { status(it) == R.string.settings_engine_cloud_configured_short },
+    canOpenDetails: (T) -> Boolean = canConfigure,
+) {
     if (current != null) {
-        ActiveEngineCard(stringResource(current.titleRes()), VoiceLinkIcon.Waveform, Modifier.testTag("recognition-current-cloud")) {
+        ActiveEngineCard(stringResource(title(current)), activeIcon, Modifier.testTag(activeTag), watermark(current)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(stringResource(R.string.settings_cloud_provider_summary,
-                    stringResource(R.string.settings_engine_cloud_configured_short),
-                    stringResource(R.string.settings_cloud_credentials_note)),
+                val summary = if (canConfigure(current)) {
+                    stringResource(R.string.settings_cloud_provider_summary,
+                        stringResource(R.string.settings_engine_cloud_configured_short),
+                        stringResource(R.string.settings_cloud_credentials_note))
+                } else {
+                    stringResource(status(current))
+                }
+                Text(summary,
                     Modifier.weight(1f), fontSize = 12.sp, lineHeight = 17.sp, color = Color.White)
-                Button(
-                    onClick = { onOpen(current) },
-                    modifier = Modifier.testTag("cloud-provider-${current.name}"),
-                    minHeight = 48.dp,
-                    enabled = !state.busy,
-                    cornerRadius = 24.dp,
-                    insideMargin = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    colors = ButtonDefaults.buttonColors(color = Color.White.copy(alpha = .18f), contentColor = Color.White),
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.speak_edit), fontSize = 14.sp, color = Color.White, fontWeight = FontWeight.Bold)
-                        Icon(VoiceLinkIcon.ChevronRight.vector, null, Modifier.size(16.dp), tint = Color.White)
+                if (canOpenDetails(current)) {
+                    Button(
+                        onClick = { onOpen(current) },
+                        modifier = Modifier.testTag("$tagPrefix-provider-${current.name}"),
+                        minHeight = 48.dp,
+                        enabled = !busy,
+                        cornerRadius = 24.dp,
+                        insideMargin = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        colors = ButtonDefaults.buttonColors(color = Color.White.copy(alpha = .18f), contentColor = Color.White),
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                stringResource(if (canConfigure(current)) R.string.speak_edit else R.string.settings_cloud_service_details),
+                                fontSize = 14.sp, color = Color.White, fontWeight = FontWeight.Bold,
+                            )
+                            Icon(VoiceLinkIcon.ChevronRight.vector, null, Modifier.size(16.dp), tint = Color.White)
+                        }
                     }
                 }
             }
         }
     }
+    val others = providers.filter { it != current }
+    if (others.isEmpty()) return
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         RecognitionSectionLabel(if (current == null) R.string.settings_cloud_service else R.string.recognition_other_services)
         RecognitionGroup {
-            CloudProvider.entries.filter { it != current }.forEachIndexed { index, provider ->
+            others.forEachIndexed { index, provider ->
                 if (index > 0) RecognitionDivider(start = 62)
-                val configured = state.configFor(provider) != null
-                val status = when {
-                    state.issue == CloudIssue.Storage -> R.string.settings_engine_cloud_read_error
-                    state.status == CloudSettingsStatus.Loading -> R.string.cloud_loading
-                    configured -> R.string.settings_engine_cloud_configured_short
-                    else -> R.string.settings_engine_cloud_missing_short
-                }
+                val providerStatus = status(provider)
                 BasicComponent(
-                    title = stringResource(provider.titleRes()),
-                    summary = stringResource(status),
-                    enabled = !state.busy,
-                    startAction = { ProviderLogo(provider, Modifier.size(36.dp)) },
-                    onClick = { onOpen(provider) },
-                    modifier = Modifier.testTag("cloud-provider-${provider.name}"),
+                    title = stringResource(title(provider)),
+                    summary = stringResource(providerStatus),
+                    enabled = !busy,
+                    startAction = { logo(provider) },
+                    onClick = when {
+                        canOpenDetails(provider) -> ({ onOpen(provider) })
+                        canSelect && isAvailable(provider) -> ({ onSelect(provider) })
+                        else -> null
+                    },
+                    modifier = Modifier.testTag("$tagPrefix-provider-${provider.name}"),
                     endActions = {
-                        if (configured && state.issue != CloudIssue.Storage) {
-                            RecognitionUseButton(Modifier.testTag("cloud-use-${provider.name}"), canSelect && !state.busy) {
+                        if (isAvailable(provider)) {
+                            RecognitionUseButton(Modifier.testTag("$tagPrefix-use-${provider.name}"), canSelect && !busy) {
                                 onSelect(provider)
                             }
                         } else {
@@ -351,13 +403,13 @@ private fun RecognitionDivider(start: Int = 16) {
 }
 
 @Composable
-private fun RecognitionSectionLabel(label: Int) {
+internal fun RecognitionSectionLabel(label: Int) {
     Text(stringResource(label), Modifier.padding(start = 8.dp, top = 4.dp), fontSize = 13.sp,
         fontWeight = FontWeight.SemiBold, color = MiuixTheme.colorScheme.onSurfaceSecondary)
 }
 
 @Composable
-private fun RecognitionNote(icon: VoiceLinkIcon, text: String, color: Color = MiuixTheme.colorScheme.onSurfaceSecondary) {
+internal fun RecognitionNote(icon: VoiceLinkIcon, text: String, color: Color = MiuixTheme.colorScheme.onSurfaceSecondary) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.Top) {
         Icon(icon.vector, null, Modifier.size(15.dp), tint = color)

@@ -25,6 +25,7 @@ internal enum class DraftTool(val id: String, @StringRes val labelRes: Int) {
     InsertNewline("insert_newline", R.string.draft_tool_insert_newline),
     SelectParagraph("select_paragraph", R.string.draft_tool_select_paragraph),
     Paste("paste", R.string.assist_paste),
+    ClearTarget("clear_target", R.string.clear_target_title),
     ;
 
     val icon: VoiceLinkIcon
@@ -43,6 +44,7 @@ internal enum class DraftTool(val id: String, @StringRes val labelRes: Int) {
             InsertNewline -> VoiceLinkIcon.Pilcrow
             SelectParagraph -> VoiceLinkIcon.CursorText
             Paste -> VoiceLinkIcon.ClipboardPlain
+            ClearTarget -> VoiceLinkIcon.Eraser
         }
 }
 
@@ -62,6 +64,7 @@ internal fun DraftTool.testTag(): String = when (this) {
     DraftTool.InsertNewline -> "insert-newline"
     DraftTool.SelectParagraph -> "select-paragraph"
     DraftTool.Paste -> "paste-draft"
+    DraftTool.ClearTarget -> "clear-target"
 }
 
 /** Identity plus the user's visibility choice; the list position is the user's order. */
@@ -123,13 +126,14 @@ internal const val QUICK_DRAFT_TOOL_LIMIT = 5
 /** Below this count the row no longer spans the card, so a side choice is meaningful. */
 internal const val DRAFT_TOOL_SIDE_CHOICE_MAX = 3
 
-internal fun defaultDraftTools(): List<DraftToolEntry> = DraftTool.entries.map { DraftToolEntry(it, true) }
+internal fun defaultDraftTools(): List<DraftToolEntry> =
+    DraftTool.entries.map { DraftToolEntry(it, it != DraftTool.ClearTarget) }
 
 /** First-run quick profile: keep the page's first visible tools, hide the rest, keep the order. */
 internal fun defaultQuickDraftTools(full: List<DraftToolEntry> = defaultDraftTools()): List<DraftToolEntry> {
     var shown = 0
     return full.map { entry ->
-        val visible = entry.visible && shown < QUICK_DRAFT_TOOL_LIMIT
+        val visible = entry.tool != DraftTool.ClearTarget && entry.visible && shown < QUICK_DRAFT_TOOL_LIMIT
         if (visible) shown++
         entry.copy(visible = visible)
     }

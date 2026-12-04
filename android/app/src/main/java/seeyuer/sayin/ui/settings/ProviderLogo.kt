@@ -84,14 +84,21 @@ internal fun ProviderLogo(provider: CloudProvider, modifier: Modifier = Modifier
 }
 
 @Composable
-private fun ProviderLogo(asset: Int?, modifier: Modifier, cornerRadius: Dp = 7.dp, inset: Dp = 3.dp) {
+internal fun ProviderLogo(
+    @DrawableRes asset: Int?,
+    modifier: Modifier,
+    cornerRadius: Dp = 7.dp,
+    inset: Dp = 3.dp,
+    tint: Color? = null,
+) {
     Box(
         modifier = modifier.clip(RoundedCornerShape(cornerRadius)).background(Color.White),
         contentAlignment = Alignment.Center,
     ) {
         if (asset != null) {
             Image(painterResource(asset), contentDescription = null,
-                modifier = Modifier.fillMaxSize().padding(inset))
+                modifier = Modifier.fillMaxSize().padding(inset),
+                colorFilter = tint?.let { ColorFilter.tint(it) })
         } else {
             Icon(VoiceLinkIcon.Ai.vector, null, Modifier.fillMaxSize().padding(4.dp),
                 tint = MiuixTheme.colorScheme.onSurfaceSecondary)

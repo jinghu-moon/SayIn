@@ -13,6 +13,7 @@ import seeyuer.sayin.quick.RecordingService
 import seeyuer.sayin.data.VoiceLinkRepository
 import seeyuer.sayin.data.ReceptionScope
 import seeyuer.sayin.data.receptionScope
+import seeyuer.sayin.data.clearTargetBusy
 
 internal class VoiceLinkViewModel(
     application: Application,
@@ -62,6 +63,7 @@ internal class VoiceLinkViewModel(
     }
 
     private fun send(scope: ReceptionScope, destination: AutoSendDestination?, selectionOnly: Boolean = false) {
+        if (repository.state.value.clearTargetBusy) return
         if (!speaking.markSubmitted(scope, destination, repository.state.value, selectionOnly)) return
         repository.send(speaking.savedState, scope, destination)
     }

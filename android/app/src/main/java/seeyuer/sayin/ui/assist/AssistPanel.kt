@@ -103,6 +103,7 @@ import seeyuer.sayin.ui.SpeakSession
 import seeyuer.sayin.ui.AssistInsertResult
 import seeyuer.sayin.ui.AssistInsertion
 import seeyuer.sayin.ui.DraftAssist
+import seeyuer.sayin.ui.SheetCloseButton
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -156,9 +157,8 @@ internal fun AssistPanel(
         insideMargin = DpSize(0.dp, 0.dp),
         allowDismiss = !modal,
     ) {
-        if (show) {
-            key(openGeneration) {
-                AssistPanelContent(
+        key(openGeneration) {
+            AssistPanelContent(
                     session = session,
                     phrases = phrases,
                     ticket = ticket,
@@ -169,7 +169,6 @@ internal fun AssistPanel(
                     onModalChange = { modal = it },
                 )
             }
-        }
     }
 }
 
@@ -834,9 +833,11 @@ private fun AssistHeader(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        IconButton(onClose, Modifier.size(48.dp).testTag("assist-close")) {
-            Icon(VoiceLinkIcon.Close.vector, stringResource(R.string.assist_close), Modifier.size(22.dp))
-        }
+        SheetCloseButton(
+            onClose,
+            stringResource(R.string.assist_close),
+            Modifier.testTag("assist-close"),
+        )
     }
 }
 

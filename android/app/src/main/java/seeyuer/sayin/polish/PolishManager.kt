@@ -254,7 +254,7 @@ internal class PolishManager(context: Context) {
             .putString("auto_fingerprint", autoFingerprint).apply()
     }
 
-    fun save(config: PolishConfig, onSaved: (String?) -> Unit = {}) {
+    fun save(config: PolishConfig, activateIfUnselected: Boolean = true, onSaved: (String?) -> Unit = {}) {
         if (saving) return
         val error = config.validate()
         if (error != null) { onSaved(error); return }
@@ -262,7 +262,7 @@ internal class PolishManager(context: Context) {
         if (old == null && configurations.size >= 32) { onSaved("limit"); return }
         val stored = config.copy(revision = (old?.revision ?: 0L) + 1, name = config.name.ifBlank { config.model })
         val next = if (old == null) configurations + stored else configurations.map { if (it.id == stored.id) stored else it }
-        persistConfigurations(next, activeId ?: stored.id, onSaved)
+        persistConfigurations(next, activeId ?: stored.id.takeIf { activateIfUnselected }, onSaved)
     }
 
     fun deleteConfig(id: String, onSaved: (String?) -> Unit = {}) {

@@ -7,6 +7,12 @@ pub mod ledger;
 pub mod protocol;
 pub mod protocol_v3;
 #[cfg(windows)]
+mod windows_clear;
+#[cfg(windows)]
+mod windows_clear_edit;
+#[cfg(windows)]
+mod windows_clear_scintilla;
+#[cfg(windows)]
 pub mod windows_clipboard;
 #[cfg(windows)]
 pub mod windows_delivery;

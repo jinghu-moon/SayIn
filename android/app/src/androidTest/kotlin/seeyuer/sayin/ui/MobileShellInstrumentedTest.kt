@@ -2,6 +2,7 @@ package seeyuer.sayin.ui
 
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.os.Build
 import android.os.LocaleList
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -86,13 +87,14 @@ import kotlin.math.ceil
 class MobileShellInstrumentedTest {
     @Test fun aboutPageShowsBrandAndOpensEachDestination() {
         var homepage: String? = null
+        var clientState by mutableStateOf(ready())
         val links = object : UriHandler {
             override fun openUri(uri: String) { homepage = uri }
         }
         setTestContent {
             VoiceLinkTheme(dark = false) {
                 CompositionLocalProvider(LocalUriHandler provides links) {
-                    TestVoiceLinkContent(ready(), TextFieldValue(), {}, {}, { _, _ -> }, {})
+                    TestVoiceLinkContent(clientState, TextFieldValue(), {}, {}, { _, _ -> }, {})
                 }
             }
         }
@@ -116,6 +118,21 @@ class MobileShellInstrumentedTest {
         )) {
             openAboutLink(label)
             compose.onNodeWithTag("settings-page-${route.name}").assertIsDisplayed()
+            if (route == SettingsRoute.Diagnostics) {
+                val healthy = context.getString(R.string.settings_diagnostics_normal)
+                compose.onNodeWithText(healthy).assertIsDisplayed()
+                compose.onNodeWithTag("diagnostics-copy").assertIsDisplayed()
+                if (Build.VERSION.SDK_INT < 37) {
+                    compose.onNodeWithText(context.getString(R.string.settings_diagnostics_local_network)).assertDoesNotExist()
+                }
+                compose.runOnIdle { clientState = clientState.copy(paused = true) }
+                compose.onNodeWithText(healthy).assertDoesNotExist()
+                compose.onNodeWithText(context.getString(R.string.connection_paused_help)).assertExists()
+                compose.onNodeWithTag("diagnostics-copy").assertIsDisplayed()
+                compose.runOnIdle { clientState = clientState.copy(storageHealthy = false) }
+                compose.onNodeWithText(context.getString(R.string.connection_status_storage)).assertExists()
+                compose.onNodeWithTag("diagnostics-copy").assertIsDisplayed()
+            }
             compose.onNodeWithTag("settings-back").performClick()
             about.assertIsDisplayed()
         }

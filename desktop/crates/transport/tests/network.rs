@@ -53,6 +53,154 @@ impl Drop for Directory {
     }
 }
 struct Adapter(Arc<AtomicUsize>);
+
+#[tokio::test]
+#[ignore = "requires the foreground PowerShell integration with synthetic, unsubmitted input"]
+async fn clear_target_uses_authenticated_control_and_durable_receipts() {
+    clear_focused_input_over_wss("PowerShell", None, None).await;
+}
+
+#[tokio::test]
+#[ignore = "requires a foreground Edge test profile with a focused synthetic input"]
+async fn clear_target_uses_the_focused_edge_edit() {
+    let action = std::env::var("SAYIN_CLEAR_FIXTURE_ACTION").ok();
+    let expected = match action.as_deref() {
+        Some("focus" | "edit") => Some("clear_target_changed"),
+        Some("intercept") => Some("clear_selection_failed"),
+        Some("intercept_delete") => Some("clear_readback_not_empty"),
+        Some("password") => Some("CLEAR_PASSWORD"),
+        Some("read_only") => Some("CLEAR_READ_ONLY"),
+        Some("post_delete_focus") => None,
+        Some(other) => panic!("Unknown clear fixture action {other}"),
+        None => None,
+    };
+    clear_focused_input_over_wss("Microsoft Edge", action.as_deref(), expected).await;
+}
+
+#[tokio::test]
+#[ignore = "requires the foreground Notepad3 synthetic-document fixture"]
+async fn clear_target_uses_the_focused_notepad3_document() {
+    let action = std::env::var("SAYIN_CLEAR_FIXTURE_ACTION").ok();
+    let expected = match action.as_deref() {
+        Some("focus" | "edit") => Some("clear_target_changed"),
+        Some("read_only") => Some("CLEAR_READ_ONLY"),
+        Some("empty") => Some("CLEAR_ALREADY_EMPTY"),
+        Some(other) => panic!("Unknown clear fixture action {other}"),
+        None => None,
+    };
+    clear_focused_input_over_wss("Notepad3", action.as_deref(), expected).await;
+}
+
+async fn clear_focused_input_over_wss(
+    application: &str,
+    action: Option<&str>,
+    expected: Option<&str>,
+) {
+    use voicelink_receiver::windows_input::NativeInput;
+
+    let directory = Directory::new();
+    let receiver =
+        Receiver::start(open_ledger(&directory.0).unwrap(), NativeInput::default()).unwrap();
+    let service = start_verification_service(
+        receiver.clone(),
+        HostIdentity::open(&directory.0, 0).unwrap(),
+    );
+    let invitation = invitation(&service).await;
+    let paired = pair(&service, &invitation).await;
+    let state = receiver.state().await.unwrap();
+    receiver
+        .enable_foreground_input(state.state_rev, false)
+        .await
+        .unwrap();
+    let mut client = socket(&invitation).await;
+    send(&mut client, json!({"v":3,"t":"hello","name":"Clear fixture","pair_id":paired["pair_id"],"token":paired["token"]})).await;
+    let welcome = next(&mut client, "welcome").await;
+    assert!(
+        welcome["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("input.clear.v1"))
+    );
+    let session = welcome["session_id"].as_str().unwrap();
+    query_ready(&mut client, session).await;
+    let id = Uuid::new_v4().to_string();
+    send(
+        &mut client,
+        json!({"v":3,"t":"input.clear.prepare","session_id":session,"ref":id}),
+    )
+    .await;
+    let ready = next(&mut client, "input.clear.result").await;
+    if matches!(action, Some("password" | "read_only" | "empty")) {
+        let status = if action == Some("empty") {
+            "already_empty"
+        } else {
+            "rejected"
+        };
+        assert_eq!(ready["status"], status, "{ready}");
+        assert_eq!(ready["reason"], expected.unwrap(), "{ready}");
+        drop(client);
+        service.shutdown().await.unwrap();
+        receiver.shutdown().await.unwrap();
+        return;
+    }
+    assert_eq!(ready["status"], "ready", "{ready}");
+    assert_eq!(ready["application"], application);
+    assert!(ready.get("text").is_none());
+    if matches!(action, Some("focus" | "edit")) {
+        let sync = PathBuf::from(std::env::var_os("SAYIN_CLEAR_FIXTURE_SYNC").unwrap());
+        fs::write(sync.join("ready"), b"").unwrap();
+        timeout(Duration::from_secs(4), async {
+            while !sync.join("changed").is_file() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+    let commit =
+        json!({"v":3,"t":"input.clear","session_id":session,"ref":id,"ticket":ready["ticket"]});
+    send(&mut client, commit.clone()).await;
+    let executing = next(&mut client, "input.clear.result").await;
+    assert_eq!(executing["status"], "executing", "{executing}");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    send(
+        &mut client,
+        json!({"v":3,"t":"input.clear.query","session_id":session,"ref":id}),
+    )
+    .await;
+    let cleared = next(&mut client, "input.clear.result").await;
+    if let Some(reason) = expected {
+        let status = if action == Some("intercept_delete") {
+            "uncertain"
+        } else {
+            "rejected"
+        };
+        assert_eq!(cleared["status"], status, "{cleared}");
+        assert_eq!(cleared["reason"], reason, "{cleared}");
+    } else {
+        assert_eq!(cleared["status"], "cleared", "{cleared}");
+    }
+    send(&mut client, commit).await;
+    assert_eq!(next(&mut client, "input.clear.result").await, cleared);
+    if action == Some("intercept_delete") {
+        let snapshot = receiver.snapshot().await.unwrap();
+        assert!(!snapshot.control.paused);
+        assert!(snapshot.review.is_none());
+        assert!(receiver.review_history().await.unwrap().is_none());
+        send(
+            &mut client,
+            json!({"v":3,"t":"input.clear.query","session_id":session,"ref":id}),
+        )
+        .await;
+        assert_eq!(
+            next(&mut client, "input.clear.result").await["status"],
+            "uncertain"
+        );
+    }
+    drop(client);
+    service.shutdown().await.unwrap();
+    receiver.shutdown().await.unwrap();
+}
 impl InputAdapter for Adapter {
     fn preflight(&mut self, _: &Execution) -> std::result::Result<(), &'static str> {
         Ok(())

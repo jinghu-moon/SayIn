@@ -187,6 +187,13 @@ internal object TablerVectors {
         )
     }
 
+    val Eraser: ImageVector by lazy {
+        outline("Tabler.eraser",
+            "M19 20h-10.5l-4.21 -4.21a1 1 0 0 1 0 -1.42l9.08 -9.08a1 1 0 0 1 1.42 0l5.92 5.92a1 1 0 0 1 0 1.42l-7.37 7.37",
+            "M18 13l-6.3 -6.3"
+        )
+    }
+
     val Broom: ImageVector by lazy {
         outline("Tabler.sayin-broom",
             "M20 4l-8 8",

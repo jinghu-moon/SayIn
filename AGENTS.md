@@ -279,7 +279,7 @@
 - 配套版本为 Kotlin **2.4.21**、AGP **9.3.1**、Gradle **9.7.0**；Java/Kotlin 字节码目标初始均为 **17**，与构建 JDK 分开配置。
 - Android 工程位于 `android/`；从仓库根目录使用 `scripts/gradle.ps1` 调用项目 Wrapper，明确使用已确认的 JDK。
 - 后续改动完成后，从仓库根目录运行 `scripts/gradle.ps1 :app:assembleDebug`，用 `adb -s <设备序列号> install -r android/app/build/outputs/apk/debug/app-debug.apk` 覆盖安装日常 Debug 包 `seeyuer.sayin` 到用户的手机，保留配对、草稿和历史。确认安装成功并在交付时报告结果。
-- 当前最低系统为 Android 10/API 29，与平台 TLS 1.3 必需条件一致；不得重新声明不具备该能力的旧系统受支持、降级 TLS 或为此引入兼容 provider。根因、修改前后验证与 API 37 真实系统授权测试见 [49](docs/49-android-platform-support-and-validation.md)。模拟器 ABI 仅允许显式 `sayin.emulatorTests=true` 的隔离 imageTest variant，日常包默认仍为 arm64-v8a。
+- 当前最低系统为 Android 12/API 31。通信要求系统 TLS 1.3，不降级 TLS 或引入兼容 provider。早期平台边界与 API 37 真实系统授权测试见 [49](docs/49-android-platform-support-and-validation.md)。模拟器 ABI 仅允许显式 `sayin.emulatorTests=true` 的隔离 imageTest variant，日常包默认仍为 arm64-v8a。
 - 工程基础已完成首次 Debug 构建；后续状态以 `docs/04-android-foundation-implementation.md` 中的实际验证记录为准，不能将构建通过等同于业务链路或真机运行通过。
 
 详细依据见 [Android 技术选型](docs/03-android-technology-selection.md)。
@@ -434,7 +434,7 @@
 ## 22. Android 本地多语言翻译
 
 - 实施和历次实测见 [50 本地翻译](docs/50-android-local-translation-implementation.md)。推荐模型为 Hy-MT3 1.8B Q4_K_M，可选模型为 Index-Translate-2B Q4_K_M。Index 使用官方关闭思考的模板，候选语言取自官方客户端的语言映射。制品长度、摘要、模板与 llama.cpp revision 由 `android/translation-artifacts.json` 固定。执行 `python scripts/prepare_translation.py --source-archive <固定来源ZIP>` 准备被忽略的源码；构建会重新核验完整源码树，不随 worktree 自动复制。
-- 产品使用 Kotlin + NDK/CMake/C++ 最小 JNI，minSdk 29、字节码 17，后台串行所有者负责推理和释放。新请求不复用上一条上下文；取消置标志并等待安全停止后释放，不能在主线程等待析构。CPU 基线之外的加速需另有实测依据。
+- 产品使用 Kotlin + NDK/CMake/C++ 最小 JNI，minSdk 31、字节码 17，后台串行所有者负责推理和释放。新请求不复用上一条上下文；取消置标志并等待安全停止后释放，不能在主线程等待析构。CPU 基线之外的加速需另有实测依据。
 - 翻译是统一草稿的后处理；三输入来源保持不变。任务绑定草稿 ID/修订，原文与完整译文分别保存；编辑、取消、清空、新录音使旧任务失效。翻译撤销自动发送票据，partial/取消/截断/错误不可当完整译文发送；手动发送仍走原 Outbox、接收范围与收据恢复，不静默回退云端或记录正文/提示词。
 - 隔离验证包内嵌 Hy-MT3 1.8B Q4_K_M。构建按制品清单的 `bundled:true` 从被忽略的 `assets/translation-model/` 读取模型，核验固定长度和 SHA-256 后生成未压缩 assets。运行时使用 `AssetFileDescriptor` 的 fd 和 `llama_model_load_from_file_ptr` 直接读取，禁用 mmap，避免映射包含 ASR 权重的整个 APK。`python scripts/check_translation_package.py <隔离验证 APK>` 核对 GGUF 及随包许可证。
 - 日常包在「管理本地模型」提供模型发布链接和文件夹导入。校验完整长度和 SHA-256 后才可使用。应用内复制使用同目录原子替换，导入失败保留原稿和旧模型。

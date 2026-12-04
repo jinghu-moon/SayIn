@@ -25,6 +25,7 @@ internal data class ModelCopyProgress(
     val reference: Boolean = false,
 )
 internal data class ModelOperationProblem(val error: ModelOperationError, val model: LocalModel? = null)
+internal data class ModelImportResult(val models: List<LocalModel>, val mode: ModelImportMode)
 
 internal class LocalModelManager(
     val catalog: LocalModelCatalog,
@@ -36,10 +37,11 @@ internal class LocalModelManager(
     var initialized by mutableStateOf(false); private set
     var scanning by mutableStateOf(false); private set
     var scan by mutableStateOf<ModelScan?>(null); private set
+    var scanGeneration by mutableIntStateOf(0); private set
     var progress by mutableStateOf<ModelCopyProgress?>(null); private set
     var deleting by mutableStateOf<LocalModel?>(null); private set
     var problems by mutableStateOf<List<ModelOperationProblem>>(emptyList()); private set
-    var importedCount by mutableIntStateOf(0); private set
+    var importResult by mutableStateOf<ModelImportResult?>(null); private set
     val busy get() = !initialized || scanning || progress != null || deleting != null
     private var operation: Job? = null
 
@@ -56,9 +58,11 @@ internal class LocalModelManager(
 
     fun scanFolder(tree: Uri) {
         if (busy) return
+        scanGeneration++
         scanning = true
         scan = null
         problems = emptyList()
+        importResult = null
         operation = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 val ids = installed.keys
@@ -77,13 +81,14 @@ internal class LocalModelManager(
 
     fun dismissProblems() { problems = emptyList() }
 
-    fun consumeImportResult() { importedCount = 0 }
+    fun consumeImportResult() { importResult = null }
 
-    fun importScanned(mode: ModelImportMode) {
-        val candidates = scan?.candidates.orEmpty()
+    fun importScanned(mode: ModelImportMode, selectedIds: Set<String>) {
+        val candidates = scan?.candidates.orEmpty().filter { it.model.id in selectedIds }
         if (busy || candidates.isEmpty()) return
         scan = null
         problems = emptyList()
+        importResult = null
         progress = ModelCopyProgress(candidates.first().model, 0, reference = mode == ModelImportMode.Reference)
         operation = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val initialIds = installed.keys
@@ -136,7 +141,11 @@ internal class LocalModelManager(
                     val imported = candidates.map { it.model }.filter { it.id in installed && it.id !in initialIds }
                     val existingCategories = catalog.all.filter { it.id in initialIds }.map { it.category }.toSet()
                     onInstalled(imported.filter { it.category !in existingCategories })
-                    importedCount = imported.size
+                    importResult = if (problems.isEmpty() && imported.isNotEmpty()) {
+                        ModelImportResult(imported, mode)
+                    } else {
+                        null
+                    }
                 }
             }
         }

@@ -255,8 +255,7 @@ internal fun PolishSettingsPage(session: SpeakSession, modifier: Modifier, scrol
         }
         Notice(stringResource(R.string.polish_upload_note))
     }
-    if (showPrice) {
-        OverlayBottomSheet(insideMargin = AppSheetInsideMargin, show = true, onDismissRequest = { showPrice = false }) {
+    OverlayBottomSheet(insideMargin = AppSheetInsideMargin, show = showPrice, onDismissRequest = { showPrice = false }) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                 .navigationBarsPadding().imePadding().padding(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -319,7 +318,6 @@ internal fun PolishSettingsPage(session: SpeakSession, modifier: Modifier, scrol
                     Modifier.fillMaxWidth(), minHeight = 48.dp, colors = plainTextButtonColors())
             }
         }
-    }
     WindowDialog(
         title = stringResource(R.string.polish_auto_confirm_title),
         summary = stringResource(R.string.polish_auto_confirm_summary),
@@ -497,8 +495,7 @@ internal fun PolishUsagePage(session: SpeakSession, modifier: Modifier, scroll: 
             }
         }
     }
-    if (showFilters) {
-        OverlayBottomSheet(insideMargin = AppSheetInsideMargin, show = true, onDismissRequest = { showFilters = false }) {
+    OverlayBottomSheet(insideMargin = AppSheetInsideMargin, show = showFilters, onDismissRequest = { showFilters = false }) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                 .navigationBarsPadding().padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.polish_usage_filter), style = MiuixTheme.textStyles.title2)
@@ -529,7 +526,6 @@ internal fun PolishUsagePage(session: SpeakSession, modifier: Modifier, scroll: 
                     Modifier.fillMaxWidth(), minHeight = 48.dp, colors = plainTextButtonColors())
             }
         }
-    }
 }
 
 @Composable
@@ -728,15 +724,14 @@ internal fun PolishServicesPage(session: SpeakSession, modifier: Modifier, scrol
                 minHeight = 48.dp, enabled = !saving, colors = plainTextButtonColors())
         }
     }
-    if (showModels) {
-        LaunchedEffect(candidates, draft.preferredCurrency) {
-            if (candidates.any { it.inputPerMillion != null && it.currency != draft.preferredCurrency }) manager.ensureExchangeRate()
-        }
-        val filtered = if (modelQuery.isBlank()) candidates
+    LaunchedEffect(showModels, candidates, draft.preferredCurrency) {
+        if (showModels && candidates.any { it.inputPerMillion != null && it.currency != draft.preferredCurrency }) manager.ensureExchangeRate()
+    }
+    val filtered = if (modelQuery.isBlank()) candidates
         else candidates.filter {
             it.id.contains(modelQuery, ignoreCase = true) || it.name.contains(modelQuery, ignoreCase = true)
         }
-        OverlayBottomSheet(insideMargin = AppSheetInsideMargin, show = true, onDismissRequest = { showModels = false }) {
+        OverlayBottomSheet(insideMargin = AppSheetInsideMargin, show = showModels, onDismissRequest = { showModels = false }) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                 .imePadding().navigationBarsPadding().padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(stringResource(R.string.polish_catalog_title), style = MiuixTheme.textStyles.title2)
@@ -783,7 +778,6 @@ internal fun PolishServicesPage(session: SpeakSession, modifier: Modifier, scrol
                     Modifier.fillMaxWidth(), minHeight = 48.dp, colors = plainTextButtonColors())
             }
         }
-    }
     WindowDialog(
         title = stringResource(R.string.polish_delete_config),
         summary = stringResource(R.string.polish_delete_config_confirm),

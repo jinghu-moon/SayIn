@@ -13,7 +13,7 @@
 | AGP | 9.3.1（保留内置Kotlin） |
 | Gradle Wrapper | 9.7.0 |
 | SDK平台 / Build Tools | android-37.0 / 37.0.0 |
-| minSdk / targetSdk | 29 / 37 |
+| minSdk / targetSdk | 31 / 37 |
 | Java / Kotlin字节码目标 | 17 / 17 |
 
 ## 本机构建
@@ -69,7 +69,7 @@ python scripts/generate_tabler_icons.py
 
 当前支持扫码/8 位配对码二选一、本机 KeyStore AES-256-GCM 凭据、TLS 1.3 固定叶证书与主机名验证、Room WAL/FULL 持久 Outbox、最终文字预览、相同请求 ID 查询、显式 unknown/held/uncertain 状态和前台重连。电脑自动选择网络并批准配对后待命，手机发送的文字直接输入电脑当前光标；显式暂停需要在电脑恢复。发送成功以实际回执为准，不以 socket send 成功冒充目标程序显示成功。
 
-应用在没有可见入口且未录音时断开 WSS；用户主动录音期间由 microphone 前台服务维持会话。已接入有界系统 NSD/mDNS 找回已配对电脑；尚无 IPv6 或 Root 辅助模块。最低 Android 10 与系统 TLS 1.3 要求保持一致，不再允许 Android 8/9 安装后才在连接阶段失败，也不降级 TLS 或新增安全提供程序。平台决策和验证见 [49](../docs/49-android-platform-support-and-validation.md)，通信实现见 [10 实施记录](../docs/10-secure-pairing-and-android-transport.md)。
+应用在没有可见入口且未录音时断开 WSS；用户主动录音期间由 microphone 前台服务维持会话。已接入有界系统 NSD/mDNS 找回已配对电脑；尚无 IPv6 或 Root 辅助模块。当前最低版本为 Android 12（API 31）。首页入口使用系统 SplashScreen，首帧就绪后以 200 ms 的字标轻放大和遮罩淡出过渡。通信仍要求系统 TLS 1.3。平台历史决策和验证见 [49](../docs/49-android-platform-support-and-validation.md)，通信实现见 [10 实施记录](../docs/10-secure-pairing-and-android-transport.md)。
 
 选型与协议依据见[03选型文档](../docs/03-android-technology-selection.md)和[01协议v2](../docs/01-voicelink-protocol-v2.md)。
 

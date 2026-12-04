@@ -140,6 +140,7 @@ internal fun VoiceLinkApp(quick: Boolean = false, onExpand: (SettingsRoute?) -> 
         phrases = application.phrases,
         onSend = model::send,
         onSendSelection = model::sendSelection,
+        clearTargetRepository = repository,
         cloudSettings = application.cloudSettings,
         quick = quick, onExpand = onExpand, onDismiss = onDismiss, openSettings = openSettings, entryVersion = entryVersion,
         autoRecordVersion = autoRecordVersion,

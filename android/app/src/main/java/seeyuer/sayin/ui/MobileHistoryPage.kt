@@ -318,9 +318,7 @@ internal fun MobileHistoryPage(
             .testTag("history-filter-sheet"), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.history_filter_title), Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                IconButton({ filterOpen = false }, Modifier.size(40.dp)) {
-                    Icon(VoiceLinkIcon.Close.vector, stringResource(R.string.assist_cancel), Modifier.size(18.dp))
-                }
+                SheetCloseButton({ filterOpen = false }, stringResource(R.string.assist_cancel))
             }
             Text(stringResource(R.string.history_filter_help), fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
             Text(stringResource(R.string.history_filter_date), fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
@@ -446,9 +444,7 @@ internal fun MobileHistoryPage(
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.history_cleanup_title), Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                IconButton({ cleanupOpen = false }, Modifier.size(40.dp)) {
-                    Icon(VoiceLinkIcon.Close.vector, stringResource(R.string.assist_cancel), Modifier.size(18.dp))
-                }
+                SheetCloseButton({ cleanupOpen = false }, stringResource(R.string.assist_cancel))
             }
             Text(stringResource(R.string.history_cleanup_help), fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
             Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
@@ -919,6 +915,7 @@ private fun HistoryDetails(
     onDismiss: () -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
+    val shownItem = rememberLastNonNull(item)
     OverlayBottomSheet(
         insideMargin = AppSheetInsideMargin,
         show = item != null,
@@ -926,7 +923,8 @@ private fun HistoryDetails(
         cornerRadius = 28.dp,
         onDismissRequest = onDismiss,
     ) {
-        if (item != null) key(item.key) {
+        if (shownItem != null) key(shownItem.key) {
+            val item = shownItem
             val configuration = LocalConfiguration.current
             val locale = configuration.locales[0]
             val maxHeight = (configuration.screenHeightDp * .82f).dp.coerceAtMost(760.dp)

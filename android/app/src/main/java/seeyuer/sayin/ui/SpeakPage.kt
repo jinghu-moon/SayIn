@@ -67,6 +67,9 @@ import seeyuer.sayin.data.AndroidClipboard
 import seeyuer.sayin.data.ClipboardRead
 import seeyuer.sayin.data.Connection
 import seeyuer.sayin.data.ClientState
+import seeyuer.sayin.data.ClearTargetPhase
+import seeyuer.sayin.data.clearTargetBusy
+import seeyuer.sayin.data.receptionScope
 import seeyuer.sayin.data.PhraseLibrary
 import seeyuer.sayin.data.PhraseWriteResult
 import seeyuer.sayin.data.normalizedText
@@ -100,6 +103,7 @@ internal fun SpeakPage(
     openPhrases: Boolean = false,
     onPhrasesOpened: () -> Unit = {},
     onSendSelection: (() -> Unit)? = null,
+    clearTargetRepository: seeyuer.sayin.data.VoiceLinkRepository? = null,
 ) {
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
@@ -124,6 +128,17 @@ internal fun SpeakPage(
     var assistTab by remember { mutableStateOf(AssistTab.Clipboard) }
     var assistNotice by remember { mutableStateOf<Int?>(null) }
     var toolNotice by remember { mutableStateOf<Int?>(null) }
+    var clearTargetId by remember { mutableStateOf<String?>(null) }
+    val clearResult = state.clearTarget
+    LaunchedEffect(clearResult?.id, clearResult?.phase, clearTargetId) {
+        if (clearTargetId == null && clearResult != null) {
+            toolNotice = when (clearResult.phase) {
+                ClearTargetPhase.Cleared -> R.string.clear_target_cleared
+                ClearTargetPhase.Unknown, ClearTargetPhase.Uncertain -> R.string.clear_target_unknown
+                else -> toolNotice
+            }
+        }
+    }
     var showSendMode by remember(toolSurface) { mutableStateOf(false) }
     var openSendSettingsOnDismiss by remember(toolSurface) { mutableStateOf(false) }
     var showEngine by remember { mutableStateOf(false) }
@@ -140,6 +155,7 @@ internal fun SpeakPage(
     var permissionGranted by remember { mutableStateOf(false) }
     var startAfterPermission by remember { mutableStateOf(false) }
     var resumed by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
+    val clearTargetAvailable = pageActive && resumed && !connectionOpen
     val draft = session.displayedDraft
     val draftCount = remember(draft.text, draft.selection) { draftCharacterCount(draft) }
     val asr = session.asr
@@ -148,7 +164,7 @@ internal fun SpeakPage(
     val normalized = remember(draft.text) { runCatching { normalizedText(draft.text) }.getOrNull() }
     val effectiveSendMode = session.effectiveSendMode()
     val automaticPolicy = effectiveSendMode == SpeakSendMode.Automatic
-    val sendable = normalized != null && draft.text.isNotBlank() && (draft.composition == null || automaticPolicy) && !session.requestLocked && !session.draftRestoring &&
+    val sendable = !state.clearTargetBusy && normalized != null && draft.text.isNotBlank() && (draft.composition == null || automaticPolicy) && !session.requestLocked && !session.draftRestoring &&
         !session.draftStorageIssue && session.canSendRepresentation
     val preparing = session.preparingToRecord
     val activeCountdown = session.interaction.countdown
@@ -262,7 +278,8 @@ internal fun SpeakPage(
     fun edit() { session.edit(); showPreview = false; focus.requestFocus(); keyboard?.show() }
     fun translate() {
         session.cancelAutoSend(); focusManager.clearFocus(); keyboard?.hide(); showPreview = false
-        if (session.translation.complete || session.translationModelReady) session.toggleTranslation()
+        if (session.translationShown || session.canShowCachedTranslation ||
+            session.cloudTranslationSelected || session.translationModelReady) session.toggleTranslation()
         else modelPreparationCategory = ModelCategory.Translation
     }
     val hint = when {
@@ -273,7 +290,8 @@ internal fun SpeakPage(
             when (progress?.stage) {
                 seeyuer.sayin.translation.TranslationStage.Verifying -> stringResource(R.string.translation_verifying, (progress.fraction * 100).toInt())
                 seeyuer.sayin.translation.TranslationStage.Loading -> stringResource(R.string.translation_loading, (progress.fraction * 100).toInt())
-                else -> stringResource(R.string.translation_generating)
+                else -> stringResource(if (session.cloudTranslationSelected) R.string.translation_cloud_running
+                    else R.string.translation_generating)
             }
         }
         session.translation.end != null && !session.translation.complete -> stringResource(translationEndText(session.translation.end))
@@ -412,6 +430,8 @@ internal fun SpeakPage(
         DraftTool.InsertNewline -> pageActive && resumed && !connectionOpen && session.canInsertNewline
         DraftTool.SelectParagraph -> pageActive && resumed && !connectionOpen && session.canSelectParagraph
         DraftTool.Paste -> pageActive && resumed && !connectionOpen && session.draftEditable
+        DraftTool.ClearTarget -> clearTargetRepository != null && clearTargetAvailable && !busy && !locked &&
+            !state.imageBusy && !state.imagePreparing && !state.clearTargetBusy
     }
     fun toolProgress(tool: DraftTool): Boolean = when (tool) {
         DraftTool.Translate -> session.translation.running || session.translationPreparing
@@ -475,6 +495,14 @@ internal fun SpeakPage(
             DraftTool.InsertNewline -> if (toolEnabled(tool)) session.insertNewline()
             DraftTool.SelectParagraph -> if (toolEnabled(tool) && session.toggleParagraphSelection()) focus.requestFocus()
             DraftTool.Paste -> if (toolEnabled(tool)) pasteDraft()
+            DraftTool.ClearTarget -> if (toolEnabled(tool)) {
+                session.cancelAutoSend()
+                keyboard?.hide()
+                focusManager.clearFocus()
+                clearTargetId = java.util.UUID.randomUUID().toString().also {
+                    clearTargetRepository?.prepareClear(it, state.receptionScope)
+                }
+            }
         }
     }
     BoxWithConstraints(Modifier.widthIn(max = DraftCardMaxWidth).fillMaxSize().testTag("page-Speak")) {
@@ -901,6 +929,13 @@ internal fun SpeakPage(
             },
         )
     }
+    ClearTargetSheet(
+        id = clearTargetId,
+        state = state,
+        available = clearTargetAvailable && !busy && !locked,
+        repository = clearTargetRepository,
+        onIdChange = { clearTargetId = it },
+    )
     RecognitionEngineBottomSheet(
         show = showEngine,
         current = currentEngine,

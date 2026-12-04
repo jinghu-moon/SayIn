@@ -17,7 +17,7 @@ use std::{
 };
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, FILETIME, HANDLE, HLOCAL, HWND, LocalFree},
+        Foundation::{CloseHandle, HANDLE, HLOCAL, HWND, LocalFree},
         Security::{
             Cryptography::{
                 CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
@@ -305,7 +305,7 @@ impl NativeInput {
     }
 }
 
-fn focused_control((window, process, _, _): (usize, u32, u64, u32)) -> Result<usize> {
+pub(crate) fn focused_control((window, process, _, _): (usize, u32, u64, u32)) -> Result<usize> {
     // SAFETY: Query the target GUI thread and check the returned HWND's process.
     unsafe {
         let mut info = GUITHREADINFO {
@@ -327,6 +327,30 @@ fn focused_control((window, process, _, _): (usize, u32, u64, u32)) -> Result<us
         }
         Ok(info.hwndFocus.0 as usize)
     }
+}
+
+pub(crate) fn window_process_matches(window: HWND, process: u32, created: u64) -> bool {
+    // SAFETY: Query-only handle. The HWND is an opaque value and checked again after the query.
+    unsafe {
+        let mut owner = 0;
+        if GetWindowThreadProcessId(window, Some(&mut owner)) == 0 || owner != process {
+            return false;
+        }
+        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process) else {
+            return false;
+        };
+        let matches = process_creation(handle).is_ok_and(|value| value == created);
+        let _ = CloseHandle(handle);
+        matches && GetWindowThreadProcessId(window, Some(&mut owner)) != 0 && owner == process
+    }
+}
+
+fn process_creation(handle: HANDLE) -> Result<u64> {
+    let (mut created, mut exited, mut kernel, mut user) = Default::default();
+    // SAFETY: Callers hold a query-capable process handle for the duration of the call.
+    unsafe { GetProcessTimes(handle, &mut created, &mut exited, &mut kernel, &mut user) }
+        .map_err(platform)?;
+    Ok((u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
 }
 
 fn save_received_image(
@@ -423,19 +447,7 @@ impl ForegroundApplication {
             let handle =
                 OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).map_err(platform)?;
             let result = (|| {
-                let (mut created, mut exited, mut kernel, mut user) = (
-                    FILETIME::default(),
-                    FILETIME::default(),
-                    FILETIME::default(),
-                    FILETIME::default(),
-                );
-                GetProcessTimes(handle, &mut created, &mut exited, &mut kernel, &mut user)
-                    .map_err(platform)?;
-                let identity = (
-                    window.0 as usize,
-                    pid,
-                    (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime),
-                );
+                let identity = (window.0 as usize, pid, process_creation(handle)?);
                 if self.identity != Some(identity) {
                     let mut path = vec![0u16; 32768];
                     let mut length = path.len() as u32;
@@ -471,7 +483,7 @@ impl ForegroundApplication {
     }
 }
 
-fn foreground() -> Result<(usize, u32, u64, u32)> {
+pub(crate) fn foreground() -> Result<(usize, u32, u64, u32)> {
     desktop_is_interactive()?;
     // SAFETY: Only query access is requested; process/token handles are closed.
     // Native window IDs are queried at use time, never dereferenced in Rust.
@@ -499,14 +511,7 @@ fn foreground() -> Result<(usize, u32, u64, u32)> {
         let handle =
             OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process).map_err(platform)?;
         let result = (|| {
-            let (mut created, mut exited, mut kernel, mut user) = (
-                FILETIME::default(),
-                FILETIME::default(),
-                FILETIME::default(),
-                FILETIME::default(),
-            );
-            GetProcessTimes(handle, &mut created, &mut exited, &mut kernel, &mut user)
-                .map_err(platform)?;
+            let timestamp = process_creation(handle)?;
             // UIPI compares integrity levels, not the target's administrator
             // flag. An already-elevated receiver may type into an equal-level
             // target; a lower-integrity receiver must still fail closed.
@@ -521,8 +526,6 @@ fn foreground() -> Result<(usize, u32, u64, u32)> {
                     return Err(Error::Protocol("MODIFIER_HELD"));
                 }
             }
-            let timestamp =
-                (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
             Ok((window.0 as usize, process, timestamp, session))
         })();
         let _ = CloseHandle(handle);
@@ -601,7 +604,7 @@ fn session_is_active(session: u32) -> Result<()> {
     Ok(())
 }
 
-fn keyboard(code: u16, unicode: bool, up: bool) -> INPUT {
+pub(crate) fn keyboard(code: u16, unicode: bool, up: bool) -> INPUT {
     let flags = if unicode {
         KEYEVENTF_UNICODE
     } else {
@@ -642,6 +645,7 @@ fn events(operation: &Operation) -> Vec<INPUT> {
             keyboard(VK_RETURN.0, false, true),
         ],
         Operation::Image { .. } => paste_events(),
+        Operation::ClearTarget => Vec::new(),
     }
 }
 
@@ -668,6 +672,10 @@ fn paste_release_events(inserted: usize) -> Vec<INPUT> {
 }
 
 impl InputAdapter for NativeInput {
+    fn supports_clear_target(&self) -> bool {
+        true
+    }
+
     fn prepared_application(&self) -> Option<crate::history::TargetApplication> {
         self.application.clone()
     }

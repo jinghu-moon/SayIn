@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
@@ -72,14 +73,68 @@ internal class SpeakSession(
     private var recordingStartedEmpty = false
     private val localCatalog = LocalModelCatalog(context, catalog)
     private val storage = LocalModelStorage(context, localCatalog)
+    private val cloudTranslator by lazy { CloudTranslationClient() }
+    private val translationApiSettings = CloudTranslationProvider.entries.filter { it.usesDedicatedKey }
+        .associateWith { TranslationApiSettings(appContext, scope, it) }
+
+    fun translationApiSettingsFor(provider: CloudTranslationProvider) = translationApiSettings[provider]
     var currentRecognitionModel by mutableStateOf(
         localCatalog.recognition.firstOrNull { it.id == preferences.getString("recognition_model", null) }
             ?: localCatalog.recognition.first { it.id == localCatalog.defaultRecognitionId },
     ); private set
     var currentTranslationModel by mutableStateOf(translationModel); private set
-    var translationDirection by mutableStateOf(translationModel.languageProfile.resolve(
+    private var localTranslationDirection by mutableStateOf(translationModel.languageProfile.resolve(
         TranslationDirection.decode(preferences.getString("translation_direction", null)) ?: TranslationDirection.Default,
-    )); private set
+    ))
+    var cloudTranslationSelected by mutableStateOf(preferences.getBoolean("cloud_translation", false)); private set
+    var cloudTranslationProvider by mutableStateOf(CloudTranslationProvider.entries.firstOrNull {
+        it.name == preferences.getString("cloud_translation_provider", null)
+    } ?: CloudTranslationProvider.Qwen); private set
+    private val cloudTranslationDirections = mutableStateMapOf<CloudTranslationProvider, TranslationDirection>().apply {
+        for (provider in CloudTranslationProvider.entries) {
+            val saved = TranslationDirection.decode(preferences.getString(provider.preference("direction"), null))
+            put(provider, provider.languages.resolve(saved ?: TranslationDirection.Default))
+        }
+    }
+    private val cloudTranslationAccounts = mutableStateMapOf<CloudTranslationProvider, String>().apply {
+        for (provider in CloudTranslationProvider.entries) {
+            preferences.getString(provider.preference("account"), null)?.let { put(provider, it) }
+        }
+    }
+    private fun CloudTranslationProvider.preference(field: String) = when (this) {
+        CloudTranslationProvider.Qwen -> "cloud_translation_$field"
+        CloudTranslationProvider.Tencent -> "cloud_translation_tencent_$field"
+        CloudTranslationProvider.Bilibili -> "cloud_translation_bilibili_$field"
+        CloudTranslationProvider.Azure -> "cloud_translation_azure_$field"
+        CloudTranslationProvider.Google -> "cloud_translation_google_$field"
+    }
+    fun translationAccounts(provider: CloudTranslationProvider) =
+        polish.configurations.filter { provider.endpoint(it) != null }
+    fun translationAccountFor(provider: CloudTranslationProvider) = polish.configurations.firstOrNull {
+        it.id == cloudTranslationAccounts[provider] && provider.endpoint(it) != null
+    }
+    fun translationServiceReady(provider: CloudTranslationProvider) = when {
+        provider.usesDedicatedKey -> translationApiCredentialsFor(provider) != null
+        else -> provider.endpoint(translationAccountFor(provider)) != null
+    }
+
+    private fun translationApiCredentialsFor(provider: CloudTranslationProvider) =
+        translationApiSettingsFor(provider)?.takeUnless { it.busy }?.credentials
+
+    suspend fun verifyTranslationService(
+        provider: CloudTranslationProvider,
+        account: PolishConfig?,
+    ): TranslationEnd {
+        val credentials = translationApiCredentialsFor(provider)
+        return cloudTranslator.translate(
+            provider, account, "你好，今天过得怎么样？", TranslationDirection.ChineseToEnglish, credentials,
+        ).end
+    }
+    val translationDirection get() = translationDirectionFor(cloudTranslationSelected)
+    fun translationDirectionFor(cloud: Boolean) =
+        if (cloud) cloudTranslationDirections.getValue(cloudTranslationProvider) else localTranslationDirection
+    fun translationProfileFor(cloud: Boolean) =
+        if (cloud) cloudTranslationProvider.languages else currentTranslationModel.languageProfile
     val translationModels get() = catalog.models
     private var translationStore = modelStore ?: createTranslationStore(translationModel)
     val localModels = LocalModelManager(localCatalog, storage, scope, ::refreshModels)
@@ -174,7 +229,14 @@ internal class SpeakSession(
     var translationStopping by mutableStateOf(false); private set
     val translationPreparing get() = changingModel || localModels.deleting != null
     val canShowCachedTranslation get() = translation.complete && translation.ticket?.let {
-        it.matches(draftId, interaction.version) && it.direction == translationDirection
+        it.matches(draftId, interaction.version) && it.direction == translationDirection &&
+            if (cloudTranslationSelected) {
+                it.modelSha256 == cloudTranslationProvider.identity(
+                    translationAccountFor(cloudTranslationProvider), translationApiCredentialsFor(cloudTranslationProvider),
+                )
+            } else {
+                it.modelSha256 == currentTranslationModel.sha256 && it.templateRevision == currentTranslationModel.templateRevision
+            }
     } == true
     val canTranslateDraft get() = !busy && !requestLocked && !draftRestoring && !draftStorageIssue &&
         draft.text.isNotBlank() && draft.composition == null && !translation.running && !translationStopping && !translationPreparing &&
@@ -366,9 +428,6 @@ internal class SpeakSession(
         polish.onConfigurationChanged = {
             cancelPolish()
             polishState = PolishState(confirmationPending = polishState.confirmationPending)
-            if (!(requestLocked && submitted?.let { it.translated && it.selection != null } == true)) {
-                invalidateTranslation()
-            }
         }
         scope.launch { recognition.state.collect { result ->
             if (result.phase == RecognitionPhase.Listening && asr.phase != RecognitionPhase.Listening) recordingStartedAtMillis = SystemClock.elapsedRealtime()
@@ -1076,13 +1135,23 @@ internal class SpeakSession(
 
     fun translateDraft() {
         if (!canTranslateDraft) return
-        detachTranslatedSelectionRequest()
         cancelAutoSend()
+        val provider = cloudTranslationProvider.takeIf { cloudTranslationSelected }
+        val account = provider?.let(::translationAccountFor)
+        val credentials = provider?.let(::translationApiCredentialsFor)
+        val cloudIdentity = provider?.identity(account, credentials)
+        if (provider != null && cloudIdentity == null) {
+            translation = DraftTranslation(end = TranslationEnd.CloudNotConfigured)
+            translationShown = false
+            return
+        }
+        detachTranslatedSelectionRequest()
         val before = snapshot()
         val model = currentTranslationModel
         val store = translationStore
         val ticket = TranslationTicket(UUID.randomUUID().toString(), draftId, interaction.version, draft.text,
-            model.sha256, model.templateRevision, translationDirection)
+            cloudIdentity ?: model.sha256,
+            provider?.model ?: model.templateRevision, translationDirection)
         translation = DraftTranslation(ticket = ticket, running = true)
         translationShown = false
         translationJob = scope.launch {
@@ -1095,23 +1164,25 @@ internal class SpeakSession(
                 }
             }
             try {
-                recognition.releaseLocal()
-                val bundled = if (store.prepared) null else store.openBundled()
-                val result = when {
-                    bundled != null && translator is BundledTranslator -> translator.translate(bundled, model, ticket.source,
-                        direction = ticket.direction, onProgress = { progress -> updates.value = progress })
-                    else -> {
-                        bundled?.close()
-                        translator.translate(store.file, model, ticket.source,
-                            direction = ticket.direction, onProgress = { progress -> updates.value = progress })
-                    }
+                val result = if (provider != null) {
+                    cloudTranslator.translate(provider, account, ticket.source, ticket.direction, credentials)
+                } else {
+                    recognition.releaseLocal()
+                    translateLocally(store, model, ticket) { updates.value = it }
                 }
                 if (translation.running && translation.accepts(ticket.id, draftId, interaction.version)) {
+                    if (provider != null && cloudIdentity != provider.identity(
+                            translationAccountFor(provider), translationApiCredentialsFor(provider),
+                        )
+                    ) {
+                        translation = DraftTranslation(end = TranslationEnd.Cancelled)
+                        return@launch
+                    }
                     translation = translation.copy(running = false, end = result.end,
                         value = TextFieldValue(if (result.end == TranslationEnd.Complete) result.text else ""))
                     translationShown = translation.complete
                     if (translation.complete) record(before)
-                    if (model == currentTranslationModel &&
+                    if (provider == null && model == currentTranslationModel &&
                         (result.end == TranslationEnd.ModelMissing || result.end == TranslationEnd.Integrity)
                     ) translationModelReady = false
                 }
@@ -1128,13 +1199,30 @@ internal class SpeakSession(
         }
     }
 
+    private suspend fun translateLocally(
+        store: TranslationModelStore,
+        model: TranslationModel,
+        ticket: TranslationTicket,
+        onProgress: (TranslationProgress) -> Unit,
+    ): TranslationResult {
+        val bundled = if (store.prepared) null else store.openBundled()
+        if (bundled != null && translator is BundledTranslator) {
+            return translator.translate(bundled, model, ticket.source, direction = ticket.direction, onProgress = onProgress)
+        }
+        bundled?.close()
+        return translator.translate(store.file, model, ticket.source, direction = ticket.direction, onProgress = onProgress)
+    }
+
     fun stopTranslation() {
         if (!translation.running && translationJob?.isActive != true) return
-        translator.cancel(); translationJob?.cancel()
+        translationJob?.cancel()
+        if (!cloudTranslationSelected) translator.cancel()
         translation = DraftTranslation(end = TranslationEnd.Cancelled)
         translationShown = false
-        translationStopping = true
-        scope.launch { translator.release(); translationStopping = false }
+        if (!cloudTranslationSelected) {
+            translationStopping = true
+            scope.launch { try { translator.release() } finally { translationStopping = false } }
+        }
     }
 
     private fun invalidateTranslation() {
@@ -1159,13 +1247,56 @@ internal class SpeakSession(
     }
 
     fun selectTranslationDirection(direction: TranslationDirection): Boolean {
-        if (!canChangeModels || !currentTranslationModel.languageProfile.supports(direction)) return false
+        val cloud = cloudTranslationSelected
+        if (!canChangeModels || !translationProfileFor(cloud).supports(direction)) return false
         if (direction != translationDirection) {
             cancelAutoSend()
-            translationDirection = direction
-            preferences.edit().putString("translation_direction", direction.encode()).apply()
+            if (cloud) cloudTranslationDirections[cloudTranslationProvider] = direction else localTranslationDirection = direction
+            val preference = if (cloud) cloudTranslationProvider.preference("direction") else "translation_direction"
+            preferences.edit().putString(preference, direction.encode()).apply()
         }
         return true
+    }
+
+    fun selectCloudTranslation(cloud: Boolean) {
+        if (!canChangeModels || cloud == cloudTranslationSelected) return
+        cancelAutoSend()
+        cloudTranslationSelected = cloud
+        preferences.edit().putBoolean("cloud_translation", cloud).apply()
+        if (!translation.complete) translation = DraftTranslation()
+    }
+
+    fun selectCloudTranslationProvider(provider: CloudTranslationProvider) {
+        if (!canChangeModels || provider.credentialProvider != null && polish.saving || !translationServiceReady(provider)) return
+        if (provider == cloudTranslationProvider) return
+        cancelAutoSend()
+        cloudTranslationProvider = provider
+        preferences.edit().putString("cloud_translation_provider", provider.name).apply()
+        if (!translation.complete) translation = DraftTranslation()
+    }
+
+    fun selectTranslationAccount(provider: CloudTranslationProvider, id: String) {
+        if (!canChangeModels || polish.saving || translationAccounts(provider).none { it.id == id }) return
+        if (id == cloudTranslationAccounts[provider]) return
+        cancelAutoSend()
+        cloudTranslationAccounts[provider] = id
+        preferences.edit().putString(provider.preference("account"), id).apply()
+        if (!translation.complete) translation = DraftTranslation()
+    }
+
+    fun saveTranslationApiCredentials(
+        provider: CloudTranslationProvider,
+        value: TranslationApiCredentials?,
+        onSaved: (Boolean) -> Unit,
+    ) {
+        if (!canChangeModels) return
+        cancelAutoSend()
+        translationApiSettings.getValue(provider).save(value) { saved ->
+            if (saved && cloudTranslationSelected && cloudTranslationProvider == provider && !translation.complete) {
+                translation = DraftTranslation()
+            }
+            onSaved(saved)
+        }
     }
 
     fun selectTranslationModel(id: String): Boolean {
@@ -1183,11 +1314,11 @@ internal class SpeakSession(
         val model = catalog.models.firstOrNull { it.id == id } ?: return false
         cancelAutoSend()
         currentTranslationModel = model
-        translationDirection = model.languageProfile.resolve(translationDirection)
+        localTranslationDirection = model.languageProfile.resolve(localTranslationDirection)
         translationStore = createTranslationStore(model)
         translationModelReady = translationStore.ready
         preferences.edit().putString("translation_model", id)
-            .putString("translation_direction", translationDirection.encode()).apply()
+            .putString("translation_direction", localTranslationDirection.encode()).apply()
         return true
     }
 

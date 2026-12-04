@@ -105,6 +105,7 @@ impl ReviewTicket {
 pub struct Session {
     device: String,
     id: String,
+    ended: Arc<std::sync::atomic::AtomicBool>,
 }
 impl Session {
     pub fn device(&self) -> &str {
@@ -112,6 +113,10 @@ impl Session {
     }
     pub fn id(&self) -> &str {
         &self.id
+    }
+    #[cfg(windows)]
+    pub(crate) fn ended(&self) -> Arc<std::sync::atomic::AtomicBool> {
+        self.ended.clone()
     }
 }
 
@@ -244,7 +249,7 @@ pub struct Ledger {
     pub(crate) database: Connection,
     key: Zeroizing<Vec<u8>>,
     pub(crate) protector: Box<dyn Protector>,
-    sessions: HashMap<String, String>,
+    sessions: HashMap<String, Session>,
     rates: HashMap<String, Bucket>,
     deadlines: HashMap<(String, String), ExecutionDeadline>,
     hold_deadlines: HashMap<(String, String), Instant>,
@@ -741,7 +746,16 @@ impl Ledger {
                 .query_row("SELECT pause_reason FROM control", [], |row| row.get(0))?;
         let hold_expires_at = self.hold_expiry();
         let tx = self.database.transaction()?;
-        tx.execute("UPDATE receipts SET request_rev=CAST(request_rev+1 AS INTEGER),state='uncertain',reason='restart_during_input',uncertain_scope='global',input_window_mac=NULL,executable_at=NULL,hold_expires_at=NULL,payload=NULL,bytes=0 WHERE state='executing'", [])?;
+        tx.execute("UPDATE receipts SET request_rev=CAST(request_rev+1 AS INTEGER),state='uncertain',reason='restart_during_input',
+                    uncertain_scope=CASE WHEN method IS 'clear_target' THEN NULL ELSE 'global' END,
+                    input_window_mac=NULL,executable_at=NULL,hold_expires_at=NULL,payload=NULL,bytes=0 WHERE state='executing'", [])?;
+        // Clear-result frames never carry a review scope. Preserve the receipt's
+        // outcome and revision while removing the old input gate metadata.
+        tx.execute(
+            "UPDATE receipts SET uncertain_scope=NULL,input_window_mac=NULL
+                    WHERE state='uncertain' AND uncertain_scope='global' AND method='clear_target'",
+            [],
+        )?;
         tx.execute(
             "UPDATE receipts SET request_rev=CAST(request_rev+1 AS INTEGER),state='expired',reason='restart_confirmation',executable_at=NULL,hold_expires_at=NULL,payload=NULL,bytes=0
              WHERE state='accepted'",
@@ -829,7 +843,7 @@ impl Ledger {
             .database
             .query_row(
                 "SELECT pair_id,id,request_rev,rev,accept_order,uncertain_scope
-             FROM receipts CROSS JOIN control WHERE state='uncertain'
+             FROM receipts CROSS JOIN control WHERE state='uncertain' AND uncertain_scope IS NOT NULL
              ORDER BY uncertain_scope,accept_order DESC LIMIT 1",
                 [],
                 |row| {
@@ -982,7 +996,7 @@ impl Ledger {
         )?;
         tx.commit()?;
         self.invalidate_device_images(old_pair);
-        self.sessions.remove(old_pair);
+        self.end_session(old_pair);
         self.rates.remove(old_pair);
         Ok(())
     }
@@ -1020,12 +1034,22 @@ impl Ledger {
     pub fn authenticate(&mut self, device: &str, token: &[u8]) -> Result<Session> {
         self.verify_pair_token(device, token)?;
         self.invalidate_device_images(device);
-        let id = Uuid::new_v4().to_string();
-        self.sessions.insert(device.to_owned(), id.clone());
-        Ok(Session {
+        self.end_session(device);
+        let session = Session {
             device: device.to_owned(),
-            id,
-        })
+            id: Uuid::new_v4().to_string(),
+            ended: Arc::default(),
+        };
+        self.sessions.insert(device.to_owned(), session.clone());
+        Ok(session)
+    }
+
+    fn end_session(&mut self, device: &str) {
+        if let Some(session) = self.sessions.remove(device) {
+            session
+                .ended
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
     }
 
     /// Authentication and metadata refresh share the ledger owner. Renaming
@@ -1052,7 +1076,7 @@ impl Ledger {
         if !self.healthy {
             return Err(Error::Protocol("STORAGE_UNAVAILABLE"));
         }
-        if self.sessions.get(&session.device) != Some(&session.id) {
+        if self.sessions.get(&session.device).map(Session::id) != Some(session.id()) {
             return Err(Error::Protocol("STALE_SESSION"));
         }
         let authorized: bool = self.database.query_row(
@@ -1095,6 +1119,9 @@ impl Ledger {
     fn submit_at(&mut self, session: &Session, submit: &Submit, now: Instant) -> Result<Receipt> {
         self.authorize(session)?;
         submit.validate()?;
+        if matches!(submit.op, Operation::ClearTarget) {
+            return Err(Error::Protocol("UNSUPPORTED"));
+        }
         if submit.session_id != session.id {
             return Err(Error::Protocol("STALE_SESSION"));
         }
@@ -1245,6 +1272,95 @@ impl Ledger {
             return self.find(&source, id);
         }
         self.find(&session.device, id)
+    }
+
+    pub(crate) fn clear_scope(&self, session: &Session) -> Result<ControlState> {
+        self.authorize(session)?;
+        let state = self.state()?;
+        if state.active_device_id.as_deref() != Some(session.device()) {
+            return Err(Error::Protocol("CLEAR_INACTIVE_DEVICE"));
+        }
+        if state.paused || state.target.is_none() || self.review_ticket()?.is_some() {
+            return Err(Error::Protocol("CLEAR_PAUSED"));
+        }
+        Ok(state)
+    }
+
+    fn clear_fingerprint(&self, ticket: &str) -> Vec<u8> {
+        self.mac(b"clear-target-ticket", ticket.as_bytes())
+    }
+
+    pub(crate) fn previous_clear(
+        &self,
+        session: &Session,
+        id: &str,
+        ticket: Option<&str>,
+    ) -> Result<Option<Receipt>> {
+        self.authorize(session)?;
+        validate_uuid(id)?;
+        let Some(receipt) = self.find(session.device(), id)? else {
+            return Ok(None);
+        };
+        if receipt.method.as_deref() != Some("clear_target") {
+            return Err(Error::Protocol("ID_CONFLICT"));
+        }
+        if let Some(ticket) = ticket {
+            let original: Vec<u8> = self.database.query_row(
+                "SELECT payload_mac FROM receipts WHERE pair_id=?1 AND id=?2",
+                params![session.device(), id],
+                |row| row.get(0),
+            )?;
+            if original != self.clear_fingerprint(ticket) {
+                return Err(Error::Protocol("ID_CONFLICT"));
+            }
+        }
+        Ok(Some(receipt))
+    }
+
+    pub(crate) fn begin_clear(
+        &mut self,
+        session: &Session,
+        id: String,
+        ticket: &str,
+        revision: &str,
+    ) -> Result<Execution> {
+        let control = self.clear_scope(session)?;
+        if control.state_rev != revision {
+            return Err(Error::Protocol("CLEAR_CHANGED"));
+        }
+        if self.transferred_source(session.device(), &id)?.is_some() {
+            return Err(Error::Protocol("ID_CONFLICT"));
+        }
+        let target = control.target.expect("checked scope");
+        let pending: u32 = self.database.query_row(
+            "SELECT pending_count FROM queue_totals WHERE singleton=1",
+            [],
+            |row| row.get(0),
+        )?;
+        if pending != 0 {
+            return Err(Error::Protocol("CLEAR_BUSY"));
+        }
+        let count: i64 = self.database.query_row(
+            "SELECT receipt_count-cancel_count FROM pairs WHERE id=?1",
+            [session.device()],
+            |row| row.get(0),
+        )?;
+        if count >= 1_000_000 {
+            return Err(Error::Protocol("RECEIPT_LIMIT"));
+        }
+        self.database.execute(
+            "INSERT INTO receipts(pair_id,id,payload_mac,original_target,execute_target,state,method,execution_stage,confirmed)
+             VALUES(?1,?2,?3,?4,?4,'executing','clear_target','prepared',0)",
+            params![session.device(), id, self.clear_fingerprint(ticket), target],
+        )?;
+        Ok(Execution {
+            device: session.device().into(),
+            id,
+            request_rev: 0,
+            target,
+            operation: Operation::ClearTarget,
+            image_authorization: None,
+        })
     }
 
     fn transferred_source(&self, pair_id: &str, id: &str) -> Result<Option<String>> {
@@ -1466,7 +1582,7 @@ impl Ledger {
         tx.execute("UPDATE receipts SET request_rev=CAST(request_rev+1 AS INTEGER),state='cancelled',reason='device_revoked',payload=NULL,bytes=0,executable_at=NULL,hold_expires_at=NULL WHERE pair_id=?1 AND state IN ('accepted','held')", [device])?;
         tx.execute("UPDATE control SET paused=1,pause_reason='device_revoked',active_device=NULL,rev=rev+1 WHERE active_device=?1", [device])?;
         tx.commit()?;
-        self.sessions.remove(device);
+        self.end_session(device);
         self.rates.remove(device);
         self.deadlines.retain(|(owner, _), _| owner != device);
         self.hold_deadlines.retain(|(owner, _), _| owner != device);
@@ -1700,6 +1816,7 @@ impl Ledger {
         let method = method.unwrap_or(match job.operation() {
             Operation::Key { .. } => "key",
             Operation::Image { .. } => "clipboard_image_path",
+            Operation::ClearTarget => "clear_target",
             Operation::Text { .. } | Operation::AutoText { .. } => "unicode",
         });
         let stage = "prepared";
@@ -1748,7 +1865,11 @@ impl Ledger {
         let review_hold_expires_at = self.hold_expiry();
         let result = (|| -> Result<()> {
             let tx = self.database.transaction()?;
-            let uncertainty = if state == State::Uncertain {
+            // Clear has its own terminal result. It never opens an input review
+            // or changes the text/image reception scope.
+            let uncertainty = if state == State::Uncertain
+                && !matches!(job.operation(), Operation::ClearTarget)
+            {
                 let known_window = tx.query_row(
                     "SELECT input_window_mac IS NOT NULL FROM receipts WHERE pair_id=?1 AND id=?2",
                     params![job.device, job.id],
@@ -1894,6 +2015,71 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn unverified_clear_keeps_reception_open_and_recovers_without_review() {
+        let (mut ledger, session, target, directory) = fixture();
+        let revision = ledger.state().unwrap().state_rev;
+        let id = Uuid::new_v4().to_string();
+        let job = ledger
+            .begin_clear(&session, id.clone(), "ticket", &revision)
+            .unwrap();
+        ledger
+            .finish(
+                &job,
+                InputOutcome::Uncertain {
+                    reason: "clear_readback_unavailable",
+                },
+            )
+            .unwrap();
+        assert!(!ledger.state().unwrap().paused);
+        assert_eq!(ledger.state().unwrap().state_rev, revision);
+        assert!(ledger.review_ticket().unwrap().is_none());
+        let receipt = ledger
+            .previous_clear(&session, &id, Some("ticket"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(receipt.st, State::Uncertain);
+        assert!(receipt.uncertain_scope.is_none());
+        let interrupted = Uuid::new_v4().to_string();
+        ledger
+            .begin_clear(&session, interrupted.clone(), "second ticket", &revision)
+            .unwrap();
+        let message = submit(&session, &target, "next dictated text".into());
+        assert_eq!(
+            ledger.submit(&session, &message).unwrap().st,
+            State::Accepted
+        );
+        // Simulate an earlier build's global review flag before reopening.
+        ledger
+            .database
+            .execute(
+                "UPDATE receipts SET uncertain_scope='global' WHERE id=?1",
+                [&id],
+            )
+            .unwrap();
+        drop(ledger);
+        let mut ledger = Ledger::open(
+            &directory.join("test.db"),
+            Zeroizing::new(vec![1; 32]),
+            Box::new(TestProtector),
+        )
+        .unwrap();
+        assert!(ledger.review_ticket().unwrap().is_none());
+        assert_eq!(
+            ledger.state().unwrap().pause_reason.as_deref(),
+            Some("startup")
+        );
+        for request in [id, interrupted] {
+            let receipt = ledger.find(session.device(), &request).unwrap().unwrap();
+            assert_eq!(receipt.st, State::Uncertain);
+            assert!(receipt.uncertain_scope.is_none());
+        }
+        let state = ledger.bind_target(&Uuid::new_v4().to_string()).unwrap();
+        assert!(!ledger.resume(&state.state_rev, false).unwrap().paused);
+        drop(ledger);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

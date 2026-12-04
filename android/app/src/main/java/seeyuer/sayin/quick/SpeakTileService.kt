@@ -13,7 +13,7 @@ class SpeakTileService : TileService() {
         qsTile?.apply {
             label = getString(R.string.app_name)
             state = if ((application as SayInApplication).model.speaking.busy) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-            if (Build.VERSION.SDK_INT >= 29) subtitle = getString(R.string.quick_tile_summary)
+            subtitle = getString(R.string.quick_tile_summary)
             updateTile()
         }
     }

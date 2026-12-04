@@ -156,8 +156,10 @@ internal fun PolishStatus(session: SpeakSession) {
     }
     val original = state.originalText
     val result = state.resultText
-    if (compare && original != null && result != null) {
-        OverlayBottomSheet(insideMargin = AppSheetInsideMargin, show = true, onDismissRequest = { compare = false }) {
+    val shownPair = rememberLastNonNull(if (original != null && result != null) original to result else null)
+    OverlayBottomSheet(insideMargin = AppSheetInsideMargin, show = compare && shownPair != null, onDismissRequest = { compare = false }) {
+        shownPair?.let { pair ->
+            val (original, result) = pair
             Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.polish_compare_title), style = MiuixTheme.textStyles.title2)

@@ -26,11 +26,14 @@ class TranslationLanguage internal constructor(val tag: String, val english: Str
 }
 
 enum class TranslationLanguageProfile {
-    HyMt3, Index;
+    HyMt3, Index, QwenMt, Azure, Google;
 
     private val tags: Set<String> get() = when (this) {
         HyMt3 -> translationLanguagesByTag.keys
         Index -> indexLanguageTags
+        QwenMt -> qwenMtLanguageTags
+        Azure -> azureLanguageTags
+        Google -> googleLanguageTags
     }
 
     val languages: List<TranslationLanguage> by lazy {
@@ -52,6 +55,29 @@ enum class TranslationLanguageProfile {
 
     private fun supportsSource(tag: String) = tag == TranslationDirection.AUTOMATIC_SOURCE || tag in tags
 }
+
+// Qwen-MT Flash languages available in the app's language catalog.
+private val qwenMtLanguageTags = """
+    af ar as az be bg bn ca ceb cs cy da de el en es et eu fa fi fr gl gu he hi hr hu hy
+    id is it ja jv ka km kn ko lo lt lv mk ml mr ms mt my nb ne nl nn or pl pt ro ru
+    sd si sk sl sr sv sw ta te th tl tr uk ur uz vi yue zh-Hans zh-Hant
+""".trim().split(Regex("\\s+")).toSet()
+
+// Azure Translator v3 languages available in the app's language catalog.
+private val azureLanguageTags = """
+    af am ar as az ba be bg bn bo ca ceb ckb cs cy da de el en es et eu fa fi fr ga gl
+    gu he hi hr ht hu hy id is it ja jv ka kk-Cyrl km kn ko ky lb lo lt lv mg mk ml
+    mn-Cyrl mn-Mong mr ms mt my nb ne nl or pa pl ps pt ro ru sa sd si sk sl so sq sr
+    su sv sw ta te tg th tk tl tr tt ug uk ur uz vi yue zh-Hans zh-Hant
+""".trim().split(Regex("\\s+")).toSet()
+
+// Google Cloud Translation Basic NMT languages available in the app's catalog.
+private val googleLanguageTags = """
+    af am ar as az ba be bg bn ca ceb ckb cs cy da de el en eo es et eu fa fi fr ga
+    gd gl gu he hi hr ht hu hy id is it ja jv ka kk-Cyrl km kn ko ku ky lb lo lt lv
+    mg mk ml mn-Cyrl mr ms mt my nb ne nl or pa pl ps pt ro ru sa sd si sk sl so sq
+    sr su sv sw ta te tg th tk tl tr tt ug uk ur uz vi yi yue zh-Hans zh-Hant
+""".trim().split(Regex("\\s+")).toSet()
 
 internal data class TranslationPrompt(val prefix: String, val suffix: String)
 

@@ -60,6 +60,7 @@
             android:windowSoftInputMode="stateAlwaysHidden" />
         <activity
             android:name=".MainActivity"
+            android:theme="@style/Theme.SayIn.Starting"
             android:launchMode="singleTop"
             android:exported="true"
             android:windowSoftInputMode="adjustResize">

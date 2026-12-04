@@ -43,7 +43,11 @@ class TranslationCatalog private constructor(val models: List<TranslationModel>,
     }
 }
 
-enum class TranslationEnd { Complete, Cancelled, Truncated, Error, InputTooLong, Timeout, ModelMissing, Integrity }
+enum class TranslationEnd {
+    Complete, Cancelled, Truncated, Error, InputTooLong, Timeout, ModelMissing, Integrity,
+    CloudNotConfigured, CloudAuthentication, CloudRateLimited, CloudNetwork, CloudService,
+    CloudQuotaExceeded, CloudInputTooLong, CloudGoogleConfiguration,
+}
 enum class TranslationStage { Verifying, Loading, Generating, Prefill, Decoding }
 data class TranslationProgress(val stage: TranslationStage, val fraction: Float = 0f)
 data class TranslationResult(

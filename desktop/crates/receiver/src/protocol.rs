@@ -31,6 +31,8 @@ pub enum Operation {
     Image {
         image: crate::images::ImageReference,
     },
+    #[serde(rename = "clear_target")]
+    ClearTarget,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -94,8 +94,7 @@ android {
 
     defaultConfig {
         applicationId = "seeyuer.sayin"
-        // The pinned LAN transport requires platform TLS 1.3 (Android 10+).
-        minSdk = 29
+        minSdk = 31
         targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"

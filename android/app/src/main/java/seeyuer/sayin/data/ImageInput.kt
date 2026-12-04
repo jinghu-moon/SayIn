@@ -30,7 +30,13 @@ internal enum class ImageIssue { INVALID, NOT_READY, NOT_SUPPORTED, CONNECTION, 
 private const val IMAGE_CONSUMED_STATE = "injected"
 
 internal const val MAX_IMAGE_BATCH_SIZE = 10
-internal data class ImageBatchProgress(val total: Int, val sent: Int = 0, val active: Boolean = false, val stopped: Boolean = false)
+internal data class ImageBatchProgress(
+    val total: Int,
+    val sent: Int = 0,
+    val active: Boolean = false,
+    val stopped: Boolean = false,
+    val previewUris: List<Uri> = emptyList(),
+)
 
 internal data class LocalImageDraft(val image: ImageReference, val preview: ByteArray)
 internal sealed interface ImageEvent {
@@ -180,7 +186,9 @@ internal class ImageInput(
         batchScope = null
         remainingImages.clear()
         if (progress.active) cancelPreparation()
-        state.update { it.copy(imageBatch = progress.copy(active = false, stopped = true), imageIssue = issue ?: it.imageIssue) }
+        state.update {
+            it.copy(imageBatch = progress.copy(active = false, stopped = true, previewUris = emptyList()), imageIssue = issue ?: it.imageIssue)
+        }
     }
 
     private fun select(images: List<Uri>) {
@@ -189,7 +197,11 @@ internal class ImageInput(
         val saved = host() ?: return
         remainingImages.clear()
         remainingImages.addAll(images.drop(1))
-        state.update { it.copy(imageBatch = images.size.takeIf { it > 1 }?.let(::ImageBatchProgress)) }
+        state.update {
+            it.copy(imageBatch = images.size.takeIf { size -> size > 1 }?.let { size ->
+                ImageBatchProgress(size, previewUris = remainingImages.toList())
+            })
+        }
         prepare(images.first(), saved)
     }
 
@@ -259,7 +271,7 @@ internal class ImageInput(
         val progress = state.value.imageBatch
         if (progress != null && !progress.active && !progress.stopped && progress.sent == 0) {
             batchScope = event.reception
-            state.update { it.copy(imageBatch = progress.copy(active = true)) }
+            state.update { it.copy(imageBatch = progress.copy(active = true, previewUris = emptyList())) }
         }
         val active = AtomicBoolean(true)
         val transfer = ImageTransfer(transport::openImages, saved.hostId, saved.deviceId, sessionId, token, event.reception,

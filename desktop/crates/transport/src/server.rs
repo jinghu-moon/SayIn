@@ -42,6 +42,8 @@ use voicelink_receiver::{
 };
 use zeroize::Zeroizing;
 
+#[cfg(windows)]
+mod clear_target;
 mod foreground;
 mod image_channel;
 #[cfg(test)]
@@ -1036,11 +1038,21 @@ async fn authenticated(
     let mut foreground = shared.foreground.subscribe();
     let mut display = foreground::Display::default();
     let image_binding = image_channel::ControlBinding::new(shared, &session)?;
+    #[cfg(windows)]
+    let clear_connection = clear_target::Connection::default();
+    let mut capabilities = vec!["text", "auto_text", "key_enter", "control", "query"];
+    if shared.receiver.image_store().is_some() {
+        capabilities.push("image");
+    }
+    #[cfg(windows)]
+    if shared.receiver.supports_clear_target() {
+        capabilities.push("input.clear.v1");
+    }
     send(socket,&json!({"v":3,"t":"welcome","session_id":session.id(),"host_id":shared.identity.host_id,
         "host_name":shared.computer_name,"host_kind":shared.computer_kind,"pair_id":session.device(),"state_rev":control.state_rev,
         "paused":control.paused,"pause_reason":control.pause_reason,"target":control.target,
         "image":image_binding.description(),
-        "capabilities":if shared.receiver.image_store().is_some() {vec!["text","auto_text","key_enter","control","query","image"]} else {vec!["text","auto_text","key_enter","control","query"]},"limits":{"max_message_bytes":65536,"max_submit_bytes":32768,
+        "capabilities":capabilities,"limits":{"max_message_bytes":65536,"max_submit_bytes":32768,
             "max_text_scalars":4000,"max_text_bytes":16384,"pending_ops":16,"pending_bytes":65536,"foreground_ttl_ms":5000}})).await?;
     let _online = OnlineDevice::register(shared, session.device())?;
     let sample = foreground.borrow_and_update().clone();
@@ -1073,6 +1085,8 @@ async fn authenticated(
                     tracked: &mut tracked,
                     rate: &mut control_rate,
                     first_application: &mut first_application,
+                    #[cfg(windows)]
+                    clear_connection: &clear_connection,
                     #[cfg(feature = "receipt-replay-fixture")]
                     old_receipt: &mut old_receipt,
                 };
@@ -1235,6 +1249,8 @@ struct DispatchState<'a> {
     tracked: &'a mut HashMap<String, Receipt>,
     rate: &'a mut Rate,
     first_application: &'a mut bool,
+    #[cfg(windows)]
+    clear_connection: &'a clear_target::Connection,
     #[cfg(feature = "receipt-replay-fixture")]
     old_receipt: &'a mut Option<Receipt>,
 }
@@ -1284,6 +1300,21 @@ async fn dispatch(
         return Ok(());
     }
     state.rate.take()?;
+    #[cfg(windows)]
+    if matches!(
+        kind,
+        "input.clear.prepare" | "input.clear" | "input.clear.query"
+    ) {
+        return clear_target::dispatch(
+            shared,
+            socket,
+            session,
+            value,
+            kind,
+            state.clear_connection,
+        )
+        .await;
+    }
     if kind == "ping" {
         let nonce = field(value, "nonce")?;
         if nonce.len() > 64 {

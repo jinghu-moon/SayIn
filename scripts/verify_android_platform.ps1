@@ -9,7 +9,7 @@ function Invoke-Checked([scriptblock]$Action) {
     if ($LASTEXITCODE -ne 0) { throw "Command failed with exit code $LASTEXITCODE" }
 }
 $api = [int](& $adb -s $DeviceSerial shell getprop ro.build.version.sdk)
-if ($api -notin @(29,37)) { throw 'Use the minimum supported API29 or permission-boundary API37 emulator.' }
+if ($api -notin @(31,37)) { throw 'Use the minimum supported API31 or permission-boundary API37 emulator.' }
 $metadata = Get-Content (Join-Path $projectRoot 'android/app/build/outputs/apk/imageTest/output-metadata.json') -Raw | ConvertFrom-Json
 if ($metadata.applicationId -ne 'seeyuer.sayin.imagetest') { throw 'Refusing the daily application.' }
 $directory = Join-Path $targetDirectory "android-platform-api$api-$([guid]::NewGuid())"

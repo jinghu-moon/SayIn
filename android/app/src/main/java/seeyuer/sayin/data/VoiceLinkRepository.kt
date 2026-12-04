@@ -44,6 +44,8 @@ internal data class ClientState(
     val target: String? = null,
     val foregroundApplication: ForegroundApplication? = null,
     val autoTextSupported: Boolean = false,
+    val clearTargetSupported: Boolean = false,
+    val clearTarget: ClearTargetState? = null,
     val active: Boolean = false,
     val revision: String? = null,
     val issue: ClientIssue? = null,
@@ -90,6 +92,10 @@ internal class VoiceLinkRepository(context: Context, private val discovery: Host
     private val queryCompleted: ((String) -> Unit)? = null,
 ) {
     private val app = context.applicationContext
+    private val clearRequests = app.getSharedPreferences("clear_target_requests", Context.MODE_PRIVATE)
+    private var clearScope: ReceptionScope? = null
+    private var clearTicket: String? = null
+    private var clearDeadline = 0L
     private val networkMonitor = LanNetwork(app) { enqueue(Event.NetworkChanged) }
     private var network: Network? = null
     private var networkKey = ""
@@ -261,6 +267,10 @@ internal class VoiceLinkRepository(context: Context, private val discovery: Host
         data class LoadSpeakingDraft(val reply: CompletableDeferred<SavedSpeakingDraft?>) : Event
         data class SaveSpeakingDraft(val draft: SavedSpeakingDraft) : Event
         data class Send(val draft: SavedSpeakingDraft, val expectedScope: ReceptionScope?, val destination: AutoSendDestination?) : Event
+        data class PrepareClear(val id: String, val target: ReceptionScope?) : Event
+        data class CommitClear(val id: String) : Event
+        data class DismissClear(val id: String) : Event
+        data class PollClear(val id: String, val generation: Long) : Event
         data class Action(val key: OutboxKey, val action: String) : Event
         data class Control(val name: String) : Event
         data class HideHistory(val keys: List<OutboxKey>) : Event
@@ -294,6 +304,9 @@ internal class VoiceLinkRepository(context: Context, private val discovery: Host
         return reply.await()
     }
     fun saveSpeakingDraft(draft: SavedSpeakingDraft) = enqueue(Event.SaveSpeakingDraft(draft))
+    fun prepareClear(id: String, target: ReceptionScope?) = enqueue(Event.PrepareClear(id, target))
+    fun commitClear(id: String) = enqueue(Event.CommitClear(id))
+    fun dismissClear(id: String) = enqueue(Event.DismissClear(id))
     fun send(draft: SavedSpeakingDraft, expectedScope: ReceptionScope? = mutable.value.receptionScope, destination: AutoSendDestination? = null) =
         enqueue(Event.Send(draft, expectedScope, destination))
     fun selectImages(images: List<Uri>) = enqueue(Event.Image(ImageEvent.Select(images.toList())))
@@ -325,6 +338,7 @@ internal class VoiceLinkRepository(context: Context, private val discovery: Host
     private suspend fun handle(event: Event) {
         if (!mutable.value.storageHealthy) {
             if (event is Event.Image) imageInput?.abandon(event.value)
+            if (event is Event.PrepareClear) prepareTargetClear(event)
             return
         }
         when (event) {
@@ -446,9 +460,12 @@ internal class VoiceLinkRepository(context: Context, private val discovery: Host
                     if (session != null) {
                         presentState(checkNotNull(currentPeer.receivedState))
                         currentPeer.welcome?.let { imageInput?.welcome(it) }
+                        val welcome = checkNotNull(currentPeer.welcome)
                         mutable.update { it.copy(connection = Connection.ONLINE,
-                            autoTextSupported = supportsAutoText(checkNotNull(currentPeer.welcome)),
+                            autoTextSupported = supportsAutoText(welcome),
+                            clearTargetSupported = supportsCapability(welcome, "input.clear.v1"),
                             recovering = currentPeer.queries.isNotEmpty()) }
+                        if (mutable.value.clearTargetSupported && !mutable.value.recovering) recoverTargetClear(currentPeer)
                     } else if (currentPeer.client == null && currentPeer.discoveryJob == null) connectHost()
                     else mutable.update { it.copy(connection = Connection.CONNECTING,
                         discovering = currentPeer.discoveryJob != null) }
@@ -562,6 +579,17 @@ internal class VoiceLinkRepository(context: Context, private val discovery: Host
                 catch (_: Exception) { storageFailed() }
             }
             is Event.Send -> saveAndSend(event)
+            is Event.PrepareClear -> prepareTargetClear(event)
+            is Event.CommitClear -> commitTargetClear(event.id)
+            is Event.DismissClear -> {
+                val current = mutable.value.clearTarget
+                if (current?.id == event.id && current.phase in setOf(ClearTargetPhase.Checking, ClearTargetPhase.Ready)) {
+                    clearTicket = null
+                    clearScope = null
+                    presentClear(null)
+                }
+            }
+            is Event.PollClear -> if (event.generation == currentPeer.generation) pollTargetClear(event.id)
             is Event.Action -> historyAction(event.key, event.action)
             is Event.Control -> control(event.name)
             is Event.HideHistory -> dao.hideAll(event.keys.distinct().take(100))
@@ -589,7 +617,9 @@ internal class VoiceLinkRepository(context: Context, private val discovery: Host
                     pairedTargets = it.pairedTargets.filterNot { target -> target.hostId == id },
                     pairingCompletedHostId = it.pairingCompletedHostId?.takeUnless { completed -> completed == id }, issue = null) }
             }
-            is Event.Image -> imageInput?.handle(event.value)
+            is Event.Image -> if (event.value !is ImageEvent.Send || !mutable.value.clearTargetBusy) {
+                imageInput?.handle(event.value)
+            }
             Event.StorageFailure -> storageFailed()
         }
     }
@@ -749,7 +779,12 @@ internal class VoiceLinkRepository(context: Context, private val discovery: Host
         val epoch = ++generation
         mutable.update { it.copy(connection = Connection.OFFLINE, discovering = false, connectionEpoch = epoch,
             paused = true, pauseReason = null, active = false, target = null, foregroundApplication = null,
-            autoTextSupported = false, revision = null, recovering = false) }
+            autoTextSupported = false, clearTargetSupported = false, revision = null, recovering = false,
+            clearTarget = it.clearTarget?.takeIf { clear ->
+                clear.phase in setOf(ClearTargetPhase.Executing, ClearTargetPhase.Unknown)
+            }?.copy(phase = ClearTargetPhase.Unknown)) }
+        clearTicket = null
+        clearScope = null
     }
     private fun disconnect(peer: ControlPeer = currentPeer) {
         if (peer === currentPeer) clearSelectedPeerState()
@@ -896,7 +931,8 @@ internal class VoiceLinkRepository(context: Context, private val discovery: Host
                         if (target.hostId == saved.hostId && target.pairId == saved.pairId) saved.target() else target
                     })
                     if (selected) updated.copy(connection = Connection.ONLINE, address = saved.address,
-                        port = saved.port, issue = null, recovering = true, autoTextSupported = autoTextSupported)
+                        port = saved.port, issue = null, recovering = true, autoTextSupported = autoTextSupported,
+                        clearTargetSupported = supportsCapability(value, "input.clear.v1"))
                     else updated
                 }
                 val id = UUID.randomUUID().toString()
@@ -939,10 +975,12 @@ internal class VoiceLinkRepository(context: Context, private val discovery: Host
                         // Each referenced status must have been durably processed first.
                         require(refs.isEmpty())
                         if (selected) mutable.update { it.copy(recovering = peer.queries.isNotEmpty()) }
+                        if (selected && mutable.value.clearTargetSupported) recoverTargetClear(peer)
                         retireIdlePrevious(peer)
                         queryCompleted?.invoke(reference)
                     }
                     "foreground" -> if (selected) applyForeground(value)
+                    "input.clear.result" -> if (selected) receiveTargetClear(value, peer)
                     "pong" -> if (selected) confirmForeground(value)
                     "err" -> {
                         // Keep payload/id intact; query on reconnect before any retry.
@@ -952,6 +990,12 @@ internal class VoiceLinkRepository(context: Context, private val discovery: Host
                         }
                         val rejected = (value.opt("ref") as? String)?.let { runCatching { validId(it) }.getOrNull() }
                             ?: (value.opt("id") as? String)?.let { runCatching { validId(it) }.getOrNull() }
+                        if (selected && rejected != null) {
+                            val clear = mutable.value.clearTarget
+                            if (clear?.id == rejected && clear.phase == ClearTargetPhase.Checking) {
+                                presentClear(clear.copy(phase = ClearTargetPhase.Rejected, reason = value.optString("code")))
+                            }
+                        }
                         if (rejected != null && peer.submitting.remove(rejected)) {
                             queryReceipt(rejected, peer)
                         }
@@ -961,9 +1005,118 @@ internal class VoiceLinkRepository(context: Context, private val discovery: Host
             }
         }
     }
-    private fun supportsAutoText(value: JSONObject): Boolean {
+    private fun supportsAutoText(value: JSONObject): Boolean = supportsCapability(value, "auto_text")
+
+    private fun supportsCapability(value: JSONObject, capability: String): Boolean {
         val capabilities = value.getJSONArray("capabilities")
-        return (0 until capabilities.length()).any { capabilities.getString(it) == "auto_text" }
+        return (0 until capabilities.length()).any { capabilities.getString(it) == capability }
+    }
+
+    private fun presentClear(clear: ClearTargetState?) {
+        mutable.update { it.copy(clearTarget = clear) }
+    }
+
+    private fun clearKey(peer: ControlPeer): String {
+        val paired = checkNotNull(peer.host)
+        return "${paired.hostId}/${paired.pairId}"
+    }
+
+    private fun prepareTargetClear(event: Event.PrepareClear) {
+        val state = mutable.value
+        val blocked = state.clearTargetCheckBlock(event.target)
+        if (blocked != null) {
+            // A submitted request still owns its result slot.
+            if (state.clearTarget?.phase != ClearTargetPhase.Executing) {
+                presentClear(ClearTargetState(event.id, ClearTargetPhase.Rejected, blocked))
+            }
+            return
+        }
+        clearScope = event.target
+        clearTicket = null
+        clearDeadline = SystemClock.elapsedRealtime() + CLEAR_TARGET_CHECK_TIMEOUT_MS
+        presentClear(ClearTargetState(event.id, ClearTargetPhase.Checking))
+        sendFrame(base("input.clear.prepare").put("ref", event.id))
+        scheduleClearPoll(event.id, CLEAR_TARGET_CHECK_TIMEOUT_MS)
+    }
+
+    private fun commitTargetClear(id: String) {
+        val state = mutable.value
+        val current = state.clearTarget?.takeIf { it.id == id && it.phase == ClearTargetPhase.Ready } ?: return
+        val ticket = clearTicket
+        clearTicket = null
+        if (ticket == null || clearScope != state.receptionScope || state.receptionScope == null ||
+            SystemClock.elapsedRealtime() >= current.expiresAt) {
+            presentClear(current.copy(phase = ClearTargetPhase.Rejected, reason = "CLEAR_CHANGED"))
+            return
+        }
+        if (!clearRequests.edit().putString(clearKey(currentPeer), id).commit()) {
+            presentClear(current.copy(phase = ClearTargetPhase.Rejected, reason = "STORAGE_UNAVAILABLE"))
+            return
+        }
+        clearDeadline = SystemClock.elapsedRealtime() + 5_000
+        presentClear(current.copy(phase = ClearTargetPhase.Executing))
+        sendFrame(base("input.clear").put("ref", id).put("ticket", ticket))
+        scheduleClearPoll(id)
+    }
+
+    private fun recoverTargetClear(peer: ControlPeer) {
+        val id = clearRequests.getString(clearKey(peer), null) ?: return
+        if (mutable.value.clearTarget?.id == id && mutable.value.clearTargetBusy) return
+        clearDeadline = SystemClock.elapsedRealtime() + 5_000
+        presentClear(ClearTargetState(id, ClearTargetPhase.Executing))
+        scheduleClearPoll(id, 0)
+    }
+
+    private fun scheduleClearPoll(id: String, wait: Long = 450) {
+        val generation = currentPeer.generation
+        scope.launch { delay(wait); enqueue(Event.PollClear(id, generation)) }
+    }
+
+    private fun pollTargetClear(id: String) {
+        val current = mutable.value.clearTarget?.takeIf { it.id == id } ?: return
+        val now = SystemClock.elapsedRealtime()
+        when (current.phase) {
+            ClearTargetPhase.Checking -> if (now >= clearDeadline) {
+                presentClear(current.copy(phase = ClearTargetPhase.Rejected, reason = "CLEAR_TIMEOUT"))
+            }
+            ClearTargetPhase.Executing -> if (now >= clearDeadline) {
+                presentClear(current.copy(phase = ClearTargetPhase.Unknown))
+            } else if (session != null) {
+                sendFrame(base("input.clear.query").put("ref", id))
+                scheduleClearPoll(id)
+            }
+            else -> Unit
+        }
+    }
+
+    private fun receiveTargetClear(value: JSONObject, peer: ControlPeer) {
+        val id = validId(value.getString("ref"))
+        val current = mutable.value.clearTarget?.takeIf { it.id == id } ?: return
+        val reason = (value.opt("reason") as? String)?.takeIf { it.length <= 128 }
+        val status = value.getString("status")
+        if (current.phase == ClearTargetPhase.Checking) {
+            if (status == "ready" && clearScope == mutable.value.receptionScope) {
+                val application = value.getString("application")
+                require(application.length in 1..96 && application.none(Char::isISOControl))
+                clearTicket = validId(value.getString("ticket"))
+                val ttl = value.getLong("ttl_ms").coerceIn(0, 15_000)
+                presentClear(current.copy(phase = ClearTargetPhase.Ready, application = application,
+                    expiresAt = SystemClock.elapsedRealtime() + ttl))
+            } else {
+                val phase = if (status == "already_empty") ClearTargetPhase.Empty else ClearTargetPhase.Rejected
+                presentClear(current.copy(phase = phase, reason = reason ?: "CLEAR_CHANGED"))
+            }
+        } else if (current.phase in setOf(ClearTargetPhase.Executing, ClearTargetPhase.Unknown)) {
+            val phase = when (status) {
+                "cleared" -> ClearTargetPhase.Cleared
+                "rejected" -> ClearTargetPhase.Rejected
+                "uncertain" -> ClearTargetPhase.Uncertain
+                "not_found" -> ClearTargetPhase.Unknown
+                else -> return
+            }
+            if (clearRequests.getString(clearKey(peer), null) == id) clearRequests.edit().remove(clearKey(peer)).commit()
+            presentClear(current.copy(phase = phase, reason = reason))
+        }
     }
 
     private suspend fun retireIdlePrevious(peer: ControlPeer) {
@@ -1107,7 +1260,7 @@ internal class VoiceLinkRepository(context: Context, private val discovery: Host
     private suspend fun saveAndSend(event: Event.Send) {
         val draft = event.draft
         traceText(draft.id, "actor")
-        if (event.expectedScope == null || mutable.value.receptionScope != event.expectedScope ||
+        if (mutable.value.clearTargetBusy || event.expectedScope == null || mutable.value.receptionScope != event.expectedScope ||
             event.destination != null && mutable.value.autoSendDestination != event.destination) {
             mutable.update { it.copy(issue = ClientIssue.NOT_READY, rejectedDraft = draft.id, rejectedDraftScope = event.expectedScope) }; return
         }

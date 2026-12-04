@@ -1,15 +1,20 @@
 package seeyuer.sayin
 
+import android.animation.AnimatorSet
+import android.animation.ObjectAnimator
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.content.Intent
+import android.view.View
+import android.view.animation.DecelerateInterpolator
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
+import androidx.core.animation.doOnEnd
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.appcompat.app.AppCompatActivity
 import androidx.activity.compose.setContent
@@ -28,7 +33,27 @@ class MainActivity : AppCompatActivity() {
     private var sharedText by mutableStateOf<String?>(null)
     private var shareVersion by mutableStateOf(0)
     override fun onCreate(savedInstanceState: Bundle?) {
+        setTheme(R.style.Theme_SayIn)
         super.onCreate(savedInstanceState)
+        splashScreen.setOnExitAnimationListener { screen ->
+            val fadeOut = ObjectAnimator.ofFloat(screen, View.ALPHA, 0f)
+            AnimatorSet().apply {
+                val icon = screen.iconView
+                if (icon == null) {
+                    play(fadeOut)
+                } else {
+                    playTogether(
+                        fadeOut,
+                        ObjectAnimator.ofFloat(icon, View.SCALE_X, 1.08f),
+                        ObjectAnimator.ofFloat(icon, View.SCALE_Y, 1.08f),
+                    )
+                }
+                duration = 200L
+                interpolator = DecelerateInterpolator()
+                doOnEnd { screen.remove() }
+                start()
+            }
+        }
         enableEdgeToEdge()
         settingsRequested = intent.settingsRoute()
         sharedImage = intent.imageUri()

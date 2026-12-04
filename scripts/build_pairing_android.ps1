@@ -4,7 +4,7 @@ $projectRoot = Split-Path $PSScriptRoot -Parent
 $sdkRoot = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
 $ndkBin = Join-Path $sdkRoot "ndk\$NdkVersion\toolchains\llvm\prebuilt\windows-x86_64\bin"
 $triple = if ($Abi -eq 'x86_64') { 'x86_64-linux-android' } else { 'aarch64-linux-android' }
-$linker = Join-Path $ndkBin "$($triple)29-clang.cmd"
+$linker = Join-Path $ndkBin "$($triple)31-clang.cmd"
 if (!(Test-Path -LiteralPath $linker)) { throw "Android NDK $NdkVersion is required." }
 $linkerVariable = 'CARGO_TARGET_'+$triple.Replace('-','_').ToUpperInvariant()+'_LINKER'
 $ccVariable = 'CC_'+$triple.Replace('-','_')

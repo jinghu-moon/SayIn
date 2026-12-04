@@ -43,6 +43,7 @@ import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
 import seeyuer.sayin.translation.TranslationDirection.Companion.AUTOMATIC_SOURCE
 import seeyuer.sayin.ui.AppSheetInsideMargin
 import seeyuer.sayin.ui.SpeakSession
+import seeyuer.sayin.ui.rememberLastNonNull
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -57,11 +58,11 @@ private enum class LanguageSide(@param:StringRes val title: Int) {
 }
 
 @Composable
-internal fun LocalTranslationDirectionPicker(session: SpeakSession) {
-    val profile = session.currentTranslationModel.languageProfile
-    val direction = session.translationDirection
+internal fun LocalTranslationDirectionPicker(session: SpeakSession, cloud: Boolean = false) {
+    val profile = session.translationProfileFor(cloud)
+    val direction = session.translationDirectionFor(cloud)
     val locale = LocalConfiguration.current.locales[0]
-    val enabled = session.canChangeModels
+    val enabled = session.canChangeModels && cloud == session.cloudTranslationSelected
     val reversed = direction.reversed()
     val canSwap = enabled && reversed != null
     val autoLabel = stringResource(R.string.local_model_auto_language)
@@ -87,8 +88,10 @@ internal fun LocalTranslationDirectionPicker(session: SpeakSession) {
     }
 
     val side = picker
+    val shownSide = rememberLastNonNull(side)
     OverlayBottomSheet(insideMargin = AppSheetInsideMargin, show = side != null, onDismissRequest = { picker = null }) {
-        if (side != null) key(side) {
+        if (shownSide != null) key(shownSide) {
+            val side = shownSide
             val searchState = rememberTextFieldState()
             val current = if (side == LanguageSide.Source) direction.source else direction.target
             val other = if (side == LanguageSide.Source) direction.target else direction.source

@@ -6,7 +6,7 @@ android {
     testBuildType = providers.gradleProperty("translationBenchmarkBuildType").getOrElse("debug")
     defaultConfig {
         applicationId = "seeyuer.sayin.translationbench"
-        minSdk = 29
+        minSdk = 31
         targetSdk = 37
         versionCode = 1
         versionName = "0.1"

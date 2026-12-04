@@ -21,6 +21,10 @@ use std::{
 };
 
 pub trait InputAdapter: Send + 'static {
+    #[cfg(windows)]
+    fn supports_clear_target(&self) -> bool {
+        false
+    }
     fn preflight(&mut self, job: &Execution) -> std::result::Result<(), &'static str>;
     /// Snapshot of the foreground identity validated by preflight, if available.
     fn prepared_application(&self) -> Option<crate::history::TargetApplication> {
@@ -53,6 +57,32 @@ enum Command {
 enum Work {
     Prepare(Execution),
     Execute(Execution),
+    #[cfg(windows)]
+    Clear(
+        Execution,
+        crate::windows_clear::PreparedClear,
+        u64,
+        [Arc<AtomicBool>; 2],
+    ),
+}
+
+#[cfg(windows)]
+struct ClearTicket {
+    session: String,
+    revision: String,
+    token: String,
+    generation: u64,
+    prepared: crate::windows_clear::PreparedClear,
+}
+
+impl Work {
+    fn job(self) -> Execution {
+        match self {
+            Work::Prepare(job) | Work::Execute(job) => job,
+            #[cfg(windows)]
+            Work::Clear(job, ..) => job,
+        }
+    }
 }
 
 struct Coordinator {
@@ -62,6 +92,8 @@ struct Coordinator {
     in_flight: bool,
     shutting_down: bool,
     observers: Vec<notifications::Sender<()>>,
+    #[cfg(windows)]
+    clear_ticket: Option<ClearTicket>,
 }
 
 impl Coordinator {
@@ -89,9 +121,7 @@ impl Coordinator {
                             work
                         }
                     };
-                    let job = match work {
-                        Work::Prepare(job) | Work::Execute(job) => job,
-                    };
+                    let job = work.job();
                     let _ = self.ledger.hold(&job, "input_worker_unavailable");
                     self.paused.pause();
                     let _ = self.ledger.pause();
@@ -113,6 +143,8 @@ struct Handle {
     sender: mpsc::SyncSender<Command>,
     paused: Arc<InputGate>,
     closed: AtomicBool,
+    #[cfg(windows)]
+    supports_clear_target: bool,
 }
 impl Drop for Handle {
     fn drop(&mut self) {
@@ -139,6 +171,8 @@ pub struct Receiver {
 impl Receiver {
     /// Ledger creation/opening belongs off the GUI thread at service startup.
     pub fn start(ledger: Ledger, mut adapter: impl InputAdapter) -> Result<Self> {
+        #[cfg(windows)]
+        let supports_clear_target = adapter.supports_clear_target();
         let image_store = ledger.image_store.clone();
         let (sender, commands) = mpsc::sync_channel::<Command>(64);
         let (input, jobs) = mpsc::sync_channel::<Work>(1);
@@ -182,6 +216,15 @@ impl Receiver {
                             continue;
                         }
                         Work::Execute(job) => job,
+                        #[cfg(windows)]
+                        Work::Clear(job, prepared, generation, ended) => {
+                            let outcome =
+                                prepared.execute(job.id(), &input_paused, generation, &ended);
+                            if results.send(Command::Finished(job, outcome)).is_err() {
+                                break;
+                            }
+                            continue;
+                        }
                     };
                     let outcome = if !job.image_authorized() {
                         InputOutcome::Failed {
@@ -217,7 +260,10 @@ impl Receiver {
             })?;
         let coordinator_paused = paused.clone();
         thread::Builder::new().name("voicelink-ledger".into()).spawn(move || {
-            let mut owner = Coordinator { ledger, paused: coordinator_paused, input, in_flight:false, shutting_down:false, observers:Vec::new() };
+            let mut owner = Coordinator { ledger, paused: coordinator_paused, input, in_flight:false, shutting_down:false, observers:Vec::new(),
+                #[cfg(windows)]
+                clear_ticket: None,
+            };
             let mut pending = None;
             let mut shutdown_reply=None;
             let mut needs_dispatch=false;
@@ -264,7 +310,7 @@ impl Receiver {
                                 Ok(true)=>{
                                     if let Err(error)=owner.input.try_send(Work::Execute(job)) {
                                         let work=match error { mpsc::TrySendError::Full(work)|mpsc::TrySendError::Disconnected(work)=>work };
-                                        let job=match work { Work::Prepare(job)|Work::Execute(job)=>job };
+                                        let job=work.job();
                                         let _=owner.ledger.finish(&job,InputOutcome::Failed{reason:"input_worker_unavailable"});
                                         owner.in_flight=false;
                                     }
@@ -313,6 +359,8 @@ impl Receiver {
                 sender,
                 paused,
                 closed: AtomicBool::new(false),
+                #[cfg(windows)]
+                supports_clear_target,
             }),
         })
     }
@@ -518,6 +566,122 @@ impl Receiver {
     }
     pub async fn submit(&self, session: Session, submit: Submit) -> Result<Receipt> {
         self.mutate(move |owner| owner.ledger.submit(&session, &submit))
+            .await
+    }
+
+    #[cfg(windows)]
+    pub fn supports_clear_target(&self) -> bool {
+        self.handle.supports_clear_target
+    }
+
+    #[cfg(windows)]
+    pub async fn prepare_clear(&self, session: Session) -> Result<(String, String)> {
+        if !self.supports_clear_target() {
+            return Err(Error::Protocol("CLEAR_UNSUPPORTED"));
+        }
+        let owner_session = session.clone();
+        let (revision, generation) = self
+            .call(move |owner| {
+                if owner.paused.is_paused() || owner.shutting_down {
+                    return Err(Error::Protocol("CLEAR_PAUSED"));
+                }
+                owner.clear_ticket = None;
+                Ok((
+                    owner.ledger.clear_scope(&owner_session)?.state_rev,
+                    owner.paused.snapshot(),
+                ))
+            })
+            .await?;
+        let (response, wait) = oneshot::channel();
+        thread::Builder::new()
+            .name("sayin-clear-prepare".into())
+            .spawn(move || {
+                let _ = response.send(crate::windows_clear::prepare());
+            })?;
+        let prepared = wait.await.map_err(|_| Error::Unavailable)??;
+        self.call(move |owner| {
+            if owner.paused.snapshot() != generation
+                || owner.ledger.clear_scope(&session)?.state_rev != revision
+            {
+                return Err(Error::Protocol("CLEAR_CHANGED"));
+            }
+            let token = uuid::Uuid::new_v4().to_string();
+            let application = prepared.application.clone();
+            owner.clear_ticket = Some(ClearTicket {
+                session: session.id().into(),
+                revision,
+                token: token.clone(),
+                generation,
+                prepared,
+            });
+            Ok((token, application))
+        })
+        .await
+    }
+
+    #[cfg(windows)]
+    pub async fn commit_clear(
+        &self,
+        session: Session,
+        id: String,
+        token: String,
+        disconnected: Arc<AtomicBool>,
+    ) -> Result<Receipt> {
+        crate::protocol::validate_uuid(&token)?;
+        self.mutate(move |owner| {
+            if let Some(receipt) = owner.ledger.previous_clear(&session, &id, Some(&token))? {
+                return Ok(receipt);
+            }
+            if owner.in_flight {
+                return Err(Error::Protocol("CLEAR_BUSY"));
+            }
+            let ticket = owner
+                .clear_ticket
+                .as_ref()
+                .filter(|ticket| ticket.session == session.id() && ticket.token == token)
+                .ok_or(Error::Protocol("CLEAR_CHANGED"))?;
+            if ticket.generation != owner.paused.snapshot()
+                || ticket.prepared.expired()
+                || disconnected.load(Ordering::Acquire)
+                || owner.shutting_down
+            {
+                return Err(Error::Protocol("CLEAR_CHANGED"));
+            }
+            let ticket = owner.clear_ticket.take().expect("matched clear ticket");
+            let job = owner
+                .ledger
+                .begin_clear(&session, id.clone(), &token, &ticket.revision)?;
+            owner.in_flight = true;
+            if let Err(error) = owner.input.try_send(Work::Clear(
+                job,
+                ticket.prepared,
+                ticket.generation,
+                [disconnected, session.ended()],
+            )) {
+                let job = match error {
+                    mpsc::TrySendError::Full(work) | mpsc::TrySendError::Disconnected(work) => {
+                        work.job()
+                    }
+                };
+                owner.in_flight = false;
+                return owner.ledger.finish(
+                    &job,
+                    InputOutcome::Failed {
+                        reason: "input_worker_unavailable",
+                    },
+                );
+            }
+            owner
+                .ledger
+                .previous_clear(&session, &id, None)?
+                .ok_or(Error::Unavailable)
+        })
+        .await
+    }
+
+    #[cfg(windows)]
+    pub async fn query_clear(&self, session: Session, id: String) -> Result<Option<Receipt>> {
+        self.call(move |owner| owner.ledger.previous_clear(&session, &id, None))
             .await
     }
     pub fn image_store(&self) -> Option<crate::images::storage::ImageStore> {

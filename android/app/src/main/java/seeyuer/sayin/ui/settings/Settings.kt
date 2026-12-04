@@ -3,8 +3,6 @@ package seeyuer.sayin.ui.settings
 import android.Manifest
 import android.app.StatusBarManager
 import android.content.ComponentName
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import androidx.annotation.StringRes
 import android.app.usage.UsageStatsManager
@@ -67,6 +65,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import seeyuer.sayin.ui.AppSheetInsideMargin
@@ -75,7 +74,6 @@ import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.sp
-import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -103,6 +101,7 @@ import seeyuer.sayin.data.OutboxKey
 import seeyuer.sayin.data.RootClipboardClient
 import seeyuer.sayin.designsystem.Appearance
 import seeyuer.sayin.designsystem.AppearanceMode
+import seeyuer.sayin.designsystem.SettingsSegmentedControl
 import seeyuer.sayin.designsystem.YuePalette
 import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
 import seeyuer.sayin.quick.QuickActivity
@@ -110,6 +109,8 @@ import seeyuer.sayin.quick.BallGeometry
 import seeyuer.sayin.quick.QuickEntryService
 import seeyuer.sayin.quick.SpeakTileService
 import seeyuer.sayin.polish.PolishConfigState
+import seeyuer.sayin.polish.PolishConfig
+import seeyuer.sayin.translation.CloudTranslationProvider
 import seeyuer.sayin.ui.shortTitleRes
 import seeyuer.sayin.ui.titleRes
 import seeyuer.sayin.ui.SpeakInputSource
@@ -150,6 +151,7 @@ internal enum class SettingsRoute(val parent: SettingsRoute?) {
     Cloud(Recognition),
     Hotwords(Recognition),
     Translation(Root),
+    TranslationService(Translation),
     Polish(Root),
     PolishServices(Polish),
     PolishUsage(Polish),
@@ -194,10 +196,31 @@ internal fun SettingsHost(
 ) {
     var route by rememberSaveable { mutableStateOf(initialRoute) }
     var modelOrigin by rememberSaveable(initialRoute) { mutableStateOf<SettingsRoute?>(null) }
+    var editedTranslationProvider by rememberSaveable { mutableStateOf(CloudTranslationProvider.Qwen) }
+    var editedTranslationAccountId by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(initialRoute) { route = initialRoute }
     var cloudDetail by rememberSaveable { mutableStateOf<CloudProvider?>(null) }
     val editedProvider = cloudDetail ?: cloudState.profiles.selected
     val cloudEditor = remember(cloudState.profiles, editedProvider) { CloudEditorState(cloudState.profiles, editedProvider) }
+    val translationAccount = session.translationAccounts(editedTranslationProvider).firstOrNull {
+        it.id == editedTranslationAccountId
+    }
+    val translationPreset = remember(editedTranslationProvider) {
+        editedTranslationProvider.credentialProvider?.let {
+            PolishConfig.preset(it).copy(model = editedTranslationProvider.model)
+        }
+    }
+    val translationEditor = remember(editedTranslationProvider, translationAccount, route == SettingsRoute.TranslationService) {
+        (translationAccount ?: translationPreset)?.let { PolishEditorState(it, creating = translationAccount == null) }
+    }
+    val translationEditorDirty = translationEditor != null &&
+        (translationEditor.baseUrl != (translationAccount ?: translationPreset)?.baseUrl ||
+            translationEditor.key != translationAccount?.key.orEmpty())
+    val translationApi = session.translationApiSettingsFor(editedTranslationProvider)
+    val apiCredentials = translationApi?.credentials
+    val apiEditor = remember(editedTranslationProvider, apiCredentials, route == SettingsRoute.TranslationService) {
+        translationApi?.let { TranslationApiEditor(editedTranslationProvider, apiCredentials) }
+    }
     val hotwordsDraft = remember(cloudState.profiles.hotwords) { HotwordsDraft(cloudState.profiles) }
     var confirmLeave by remember { mutableStateOf(false) }
     var confirmClearUsage by remember { mutableStateOf(false) }
@@ -207,15 +230,21 @@ internal fun SettingsHost(
     }
     val modelBack = modelOrigin
     fun leave() {
-        route = if (route == SettingsRoute.LocalModels && modelBack != null) modelBack
-            else route.parent ?: SettingsRoute.Root
+        route = when {
+            route == SettingsRoute.LocalModels && modelBack != null -> modelBack
+            else -> route.parent ?: SettingsRoute.Root
+        }
     }
     fun hasUnsavedChanges() = when (route) {
         SettingsRoute.Cloud -> cloudEditor.dirty
+        SettingsRoute.TranslationService -> apiEditor?.dirty ?: translationEditorDirty
         SettingsRoute.Hotwords -> hotwordsDraft.dirty
         else -> false
     }
-    fun requestBack() { if (hasUnsavedChanges()) confirmLeave = true else leave() }
+    fun requestBack() {
+        if (route == SettingsRoute.TranslationService && (translationApi?.busy ?: session.polish.saving)) return
+        if (hasUnsavedChanges()) confirmLeave = true else leave()
+    }
     val rootList = rememberLazyListState()
     val cloudRecognitionScroll = rememberScrollState()
     val scrollStates = remember { mutableMapOf<SettingsRoute, androidx.compose.foundation.ScrollState>() }
@@ -255,7 +284,11 @@ internal fun SettingsHost(
         Column(Modifier.fillMaxSize().background(MiuixTheme.colorScheme.background)) {
             Box(Modifier.fillMaxWidth().height(52.dp)) {
             if (currentRoute == SettingsRoute.Root) RootTopBar()
-            else SettingsTopBar(stringResource(if (currentRoute == SettingsRoute.Cloud) editedProvider.titleRes() else currentRoute.titleRes()), onBack = ::requestBack, actions = {
+            else SettingsTopBar(stringResource(when (currentRoute) {
+                SettingsRoute.Cloud -> editedProvider.titleRes()
+                SettingsRoute.TranslationService -> editedTranslationProvider.detailTitleRes()
+                else -> currentRoute.titleRes()
+            }), onBack = ::requestBack, actions = {
                 when (currentRoute) {
                     SettingsRoute.Storage, SettingsRoute.StorageData -> StorageRefreshButton(storage)
                     SettingsRoute.Cloud -> TextButton(
@@ -265,6 +298,34 @@ internal fun SettingsHost(
                         minHeight = 40.dp,
                         colors = plainTextButtonColors(),
                     )
+                    SettingsRoute.TranslationService -> if (apiEditor != null && translationApi != null) TextButton(
+                        stringResource(R.string.settings_hotwords_save),
+                        onClick = { apiEditor.save(session) },
+                        enabled = apiEditor.dirty && apiEditor.key.isNotBlank() &&
+                            !translationApi.busy && !translationApi.readFailed && session.canChangeModels,
+                        minHeight = 40.dp,
+                        colors = plainTextButtonColors(),
+                    ) else translationEditor?.let { editor -> TextButton(
+                        stringResource(R.string.settings_hotwords_save),
+                        onClick = {
+                            val provider = editedTranslationProvider
+                            val config = editor.build()
+                            if (provider.endpoint(config) == null) {
+                                editor.localError = R.string.settings_translation_cloud_invalid_config
+                            } else {
+                                session.polish.save(config, activateIfUnselected = false) { error ->
+                                    if (error == null) {
+                                        session.selectTranslationAccount(provider, config.id)
+                                        editedTranslationAccountId = config.id
+                                    } else editor.localError = R.string.polish_save_failed
+                                }
+                            }
+                        },
+                        enabled = translationEditorDirty && editor.key.isNotBlank() &&
+                            !session.polish.saving && session.canChangeModels,
+                        minHeight = 40.dp,
+                        colors = plainTextButtonColors(),
+                    ) }
                     SettingsRoute.PolishUsage, SettingsRoute.StoragePolishUsage -> TextButton(
                         stringResource(R.string.polish_stats_clear),
                         onClick = { confirmClearUsage = true },
@@ -335,8 +396,28 @@ internal fun SettingsHost(
                         onOpenHotwords = { route = SettingsRoute.Hotwords },
                         modifier = pageModifier, scroll = scrollFor(SettingsRoute.Cloud))
                     SettingsRoute.Hotwords -> HotwordsPage(cloudState, hotwordsDraft, modifier = pageModifier, scroll = scrollFor(SettingsRoute.Hotwords))
-                    SettingsRoute.Translation -> TranslationPage(session, { openModels(SettingsRoute.Translation) },
+                    SettingsRoute.Translation -> TranslationPage(session, { openModels(SettingsRoute.Translation) }, { provider ->
+                        editedTranslationProvider = provider
+                        editedTranslationAccountId = session.translationAccountFor(provider)?.id
+                        scrollStates.remove(SettingsRoute.TranslationService)
+                        route = SettingsRoute.TranslationService
+                    },
                         modifier = pageModifier, scroll = scrollFor(SettingsRoute.Translation))
+                    SettingsRoute.TranslationService -> TranslationServiceDetails(
+                        session, editedTranslationProvider, translationAccount,
+                        baseUrl = translationEditor?.baseUrl,
+                        dirty = apiEditor?.dirty ?: translationEditorDirty,
+                        modifier = pageModifier, scroll = scrollFor(SettingsRoute.TranslationService),
+                    ) {
+                        if (apiEditor != null) TranslationApiServiceFields(session, apiEditor)
+                        else if (translationEditor != null) CloudTranslationServiceFields(
+                            session, editedTranslationProvider, translationEditor, editedTranslationAccountId,
+                            onSelectAccount = { id ->
+                                if (id != null) session.selectTranslationAccount(editedTranslationProvider, id)
+                                editedTranslationAccountId = id
+                            },
+                        )
+                    }
                     SettingsRoute.Polish -> PolishSettingsPage(session, pageModifier, scrollFor(SettingsRoute.Polish),
                         openServices = { route = SettingsRoute.PolishServices },
                         openUsage = { route = SettingsRoute.PolishUsage },
@@ -412,7 +493,11 @@ internal fun SettingsHost(
                 modifier = Modifier.weight(1f).testTag("settings-keep-editing"))
             TextButton(stringResource(R.string.settings_discard_changes), onClick = {
                 confirmLeave = false
-                if (route == SettingsRoute.Cloud) cloudEditor.reset(cloudState.profiles) else hotwordsDraft.reset(cloudState.profiles)
+                when (route) {
+                    SettingsRoute.Cloud -> cloudEditor.reset(cloudState.profiles)
+                    SettingsRoute.Hotwords -> hotwordsDraft.reset(cloudState.profiles)
+                    else -> Unit
+                }
                 leave()
             }, modifier = Modifier.weight(1f).testTag("settings-discard-changes"))
         }
@@ -445,6 +530,7 @@ private fun SettingsRoute.titleRes(): Int = when (this) {
     SettingsRoute.Cloud -> R.string.settings_cloud_title
     SettingsRoute.Hotwords -> R.string.settings_hotwords_title
     SettingsRoute.Translation -> R.string.settings_translation
+    SettingsRoute.TranslationService -> R.string.settings_cloud_service
     SettingsRoute.Polish -> R.string.settings_polish
     SettingsRoute.PolishServices -> R.string.polish_services
     SettingsRoute.PolishUsage -> R.string.polish_stats
@@ -487,23 +573,23 @@ private fun RootTopBar() {
 
 @Composable
 private fun SettingsTopBar(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
-    SmallTopAppBar(
-        title = "",
-        modifier = Modifier.fillMaxWidth(),
-        navigationIcon = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack, modifier = Modifier.size(48.dp).testTag("settings-back")) {
-                    Icon(VoiceLinkIcon.ArrowLeft.vector, stringResource(R.string.settings_back), Modifier.size(22.dp))
-                }
-                Text(title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            }
-        },
-        navigationIconPadding = 4.dp,
-        actionIconPadding = 20.dp,
-        actions = actions,
-        defaultWindowInsetsPadding = false,
-        color = MiuixTheme.colorScheme.background,
-    )
+    Row(
+        Modifier.fillMaxSize().padding(start = 4.dp, end = 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack, modifier = Modifier.size(48.dp).testTag("settings-back")) {
+            Icon(VoiceLinkIcon.ArrowLeft.vector, stringResource(R.string.settings_back), Modifier.size(22.dp))
+        }
+        Text(
+            title,
+            Modifier.weight(1f).padding(end = 8.dp),
+            fontSize = 20.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically, content = actions)
+    }
 }
 
 @Composable
@@ -708,10 +794,21 @@ private fun RootPage(
             stringResource(R.string.settings_engine_local_no_model)
         else -> stringResource(R.string.settings_engine_local_no_selection)
     }
-    val translationProfile = session.currentTranslationModel.languageProfile
+    val translationProfile = session.translationProfileFor(session.cloudTranslationSelected)
     val translationDirection = session.translationDirection
     val locale = LocalConfiguration.current.locales[0]
     val translationSummary = when {
+        session.cloudTranslationSelected && !session.translationServiceReady(session.cloudTranslationProvider) ->
+            stringResource(R.string.settings_translation_cloud_missing)
+        session.cloudTranslationSelected -> stringResource(
+            R.string.settings_translation_summary_model,
+            translationProfile.language(translationDirection.source)?.displayName(locale)
+                ?: stringResource(R.string.local_model_auto_language),
+            checkNotNull(translationProfile.language(translationDirection.target)).displayName(locale),
+            if (session.cloudTranslationProvider.usesDedicatedKey) {
+                stringResource(session.cloudTranslationProvider.titleRes())
+            } else session.cloudTranslationProvider.model,
+        )
         !session.localModels.initialized -> stringResource(R.string.settings_translation_summary_loading)
         session.translationModelReady -> stringResource(
             R.string.settings_translation_summary_model,
@@ -948,13 +1045,34 @@ private fun cloudIssueText(issue: CloudIssue): String = stringResource(when (iss
 private fun TranslationPage(
     session: SpeakSession,
     onOpenModels: () -> Unit,
+    onOpenService: (CloudTranslationProvider) -> Unit,
     modifier: Modifier,
     scroll: androidx.compose.foundation.ScrollState,
 ) {
-    Column(modifier.verticalScroll(scroll).padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 16.dp)) {
-        TranslationModelSettingsContent(session, onOpenModels)
-        Spacer(Modifier.height(8.dp))
-        ModelFootnote(VoiceLinkIcon.Shield, stringResource(R.string.settings_translation_private))
+    val cloudScroll = rememberScrollState()
+    SettingsSegmentedControl(
+        first = false,
+        second = true,
+        selected = session.cloudTranslationSelected,
+        onSelect = session::selectCloudTranslation,
+        label = { cloud -> stringResource(if (cloud) R.string.settings_translation_cloud else R.string.settings_translation_local) },
+        enabled = session.canChangeModels,
+        icon = { cloud -> if (cloud) VoiceLinkIcon.Cloud else VoiceLinkIcon.Phone },
+        modifier = modifier,
+        selectorModifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp),
+    ) { cloud ->
+        Column(
+            Modifier.fillMaxSize().verticalScroll(if (cloud) cloudScroll else scroll)
+                .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (cloud) {
+                CloudTranslationSettingsContent(session, onOpenService)
+            } else {
+                TranslationModelSettingsContent(session, onOpenModels)
+                ModelFootnote(VoiceLinkIcon.Shield, stringResource(R.string.settings_translation_private))
+            }
+        }
     }
 }
 
@@ -1952,94 +2070,6 @@ private fun LicensesPage(modifier: Modifier) {
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun DiagnosticsPage(state: ClientState, modifier: Modifier, scroll: androidx.compose.foundation.ScrollState) {
-    val context = LocalContext.current
-    val copied = remember { mutableStateOf(false) }
-    val overlay = Settings.canDrawOverlays(context)
-    val notifications = NotificationManagerCompat.from(context).areNotificationsEnabled()
-    val localNetwork = ContextCompat.checkSelfPermission(context, "android.permission.ACCESS_LOCAL_NETWORK") ==
-        android.content.pm.PackageManager.PERMISSION_GRANTED
-    val target = state.foregroundApplication?.name?.takeIf { it.isNotBlank() }
-        ?: stringResource(R.string.settings_diagnostics_none)
-    val computer = state.address.takeIf { it.isNotBlank() } ?: stringResource(R.string.settings_diagnostics_none)
-    val localeTag = LocalConfiguration.current.locales[0].toLanguageTag()
-    val rows = listOf(
-        stringResource(R.string.settings_diagnostics_version) to BuildConfig.VERSION_NAME,
-        stringResource(R.string.settings_diagnostics_build) to BuildConfig.BUILD_TYPE,
-        stringResource(R.string.settings_diagnostics_android) to "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
-        stringResource(R.string.settings_diagnostics_device) to "${Build.MANUFACTURER} ${Build.MODEL}",
-        stringResource(R.string.settings_diagnostics_locale) to localeTag,
-    )
-    val connectionRows = listOf(
-        stringResource(R.string.settings_diagnostics_state) to state.connection.name,
-        stringResource(R.string.settings_diagnostics_target) to target,
-        stringResource(R.string.settings_diagnostics_computer) to computer,
-        stringResource(R.string.settings_diagnostics_active) to trueFalse(state.active),
-        stringResource(R.string.settings_diagnostics_paused) to trueFalse(state.paused),
-        stringResource(R.string.settings_diagnostics_storage) to
-            stringResource(if (state.storageHealthy) R.string.settings_diagnostics_healthy else R.string.settings_diagnostics_unhealthy),
-    )
-    val permissionRows = listOf(
-        stringResource(R.string.settings_diagnostics_overlay) to yesNo(overlay),
-        stringResource(R.string.settings_diagnostics_notification) to yesNo(notifications),
-        stringResource(R.string.settings_diagnostics_local_network) to yesNo(localNetwork),
-    )
-    val diagnostics = buildString {
-        rows.forEach { appendLine("${it.first}: ${it.second}") }
-        appendLine()
-        connectionRows.forEach { appendLine("${it.first}: ${it.second}") }
-        appendLine()
-        permissionRows.forEach { appendLine("${it.first}: ${it.second}") }
-    }
-    Column(modifier.verticalScroll(scroll).padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SectionLabel(stringResource(R.string.settings_diagnostics_app), Modifier.padding(start = 4.dp))
-        SettingsCard { rows.forEach { DiagnosticRow(it.first, it.second) } }
-        SectionLabel(stringResource(R.string.settings_diagnostics_connection), Modifier.padding(start = 4.dp))
-        SettingsCard { connectionRows.forEach { DiagnosticRow(it.first, it.second) } }
-        SectionLabel(stringResource(R.string.settings_diagnostics_permissions), Modifier.padding(start = 4.dp))
-        SettingsCard { permissionRows.forEach { DiagnosticRow(it.first, it.second) } }
-        Button(
-            onClick = {
-                context.getSystemService(ClipboardManager::class.java)
-                    ?.setPrimaryClip(ClipData.newPlainText("SayIn diagnostics", diagnostics))
-                copied.value = true
-            },
-            minHeight = 48.dp,
-            cornerRadius = 16.dp,
-            colors = ButtonDefaults.buttonColorsPrimary(),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Icon(VoiceLinkIcon.Copy.vector, null, Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(if (copied.value) R.string.settings_diagnostics_copied else R.string.settings_diagnostics_copy))
-        }
-        TextButton(stringResource(R.string.settings_diagnostics_open_settings), onClick = {
-            runCatching {
-                context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                    Uri.parse("package:${context.packageName}")))
-            }
-        }, minHeight = 44.dp, colors = plainTextButtonColors(), modifier = Modifier.fillMaxWidth())
-    }
-}
-
-@Composable
-private fun yesNo(value: Boolean): String =
-    stringResource(if (value) R.string.settings_diagnostics_yes else R.string.settings_diagnostics_no)
-
-@Composable
-private fun trueFalse(value: Boolean): String =
-    stringResource(if (value) R.string.settings_diagnostics_true else R.string.settings_diagnostics_false)
-
-@Composable
-private fun DiagnosticRow(label: String, value: String) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary, modifier = Modifier.weight(1f))
-        Text(value, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 12.dp))
     }
 }
 

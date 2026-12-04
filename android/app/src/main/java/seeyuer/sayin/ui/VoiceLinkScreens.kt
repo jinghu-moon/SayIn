@@ -88,6 +88,7 @@ internal fun VoiceLinkContent(
     autoRecordVersion: Int = 0,
     connectionPage: (@Composable () -> Unit)? = null,
     onSendSelection: (() -> Unit)? = null,
+    clearTargetRepository: seeyuer.sayin.data.VoiceLinkRepository? = null,
 ) {
     var pageName by rememberSaveable { mutableStateOf(MobilePage.Speak.name) }
     val page = MobilePage.valueOf(pageName)
@@ -97,6 +98,9 @@ internal fun VoiceLinkContent(
     }
     var showConnection by remember { mutableStateOf(false) }
     var showImage by remember { mutableStateOf(false) }
+    // Keep the page in the covered state until the image sheet has finished sliding out.
+    var imageSheetVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(showImage) { if (showImage) imageSheetVisible = true }
     var previewImageId by remember { mutableStateOf<String?>(null) }
     var settingsSubpage by remember { mutableStateOf(false) }
     var settingsEntry by remember { mutableStateOf(SettingsRoute.Root) }
@@ -153,7 +157,6 @@ internal fun VoiceLinkContent(
     }
     SideEffect { session.updateReceiver(state) }
     var keepAwake by remember { mutableStateOf(preferences.getBoolean("keep_awake", false)) }
-    RefreshImeInsetsAfterLayout()
     val view = LocalView.current
     // Read the raw IME inset before the Scaffold's imePadding consumes it: the input-assist sheet
     // renders in an overlay window that receives no IME insets of its own.
@@ -208,6 +211,7 @@ internal fun VoiceLinkContent(
                 when (currentPage) {
                     MobilePage.Speak -> SpeakPage(state, session, phrases, onSend,
                         onSendSelection = onSendSelection,
+                        clearTargetRepository = clearTargetRepository,
                         autoRecordVersion = autoRecordVersion,
                         cloudConfig = cloudState.config.takeIf { !cloudState.busy && cloudState.issue != seeyuer.sayin.asr.CloudIssue.Storage },
                         onConfigureCloud = { openSettingsPage(SettingsRoute.Cloud) },
@@ -215,7 +219,7 @@ internal fun VoiceLinkContent(
                         onSendPolicySettings = { openSettingsPage(SettingsRoute.SendPolicy) },
                         onConfigurePolish = { openSettingsPage(SettingsRoute.Polish) },
                         onConnect = { showConnection = true },
-                        connectionOpen = showConnection || showImage,
+                        connectionOpen = showConnection || showImage || imageSheetVisible,
                         onImage = { session.cancelAutoSend(); showImage = true },
                         quick = quick, onExpand = { onExpand(null) }, onDismiss = onDismiss,
                         onRequestAction = onHistoryAction, pageActive = currentPage == page,
@@ -266,12 +270,13 @@ internal fun VoiceLinkContent(
             }
         }
         ImageInputSheet(showImage, state, !session.busy && !session.requestLocked,
-            onDismiss = { onCancelImage(); showImage = false }, onSelectImage, onSendImage, onCancelImage, onClearImage,
-            onPreview = { previewImageId = it })
+            onDismiss = { showImage = false }, onSelectImage, onSendImage, onCancelImage, onClearImage,
+            onPreview = { previewImageId = it },
+            onDismissFinished = { imageSheetVisible = false; onCancelImage() })
         previewImageId?.let { id -> ImagePreviewDialog(id, loadDraftImage) { previewImageId = null } }
+        val shownShareText = rememberLastNonNull(pendingShareText)
         OverlayBottomSheet(insideMargin = AppSheetInsideMargin, show = pendingShareText != null, onDismissRequest = { pendingShareText = null }) {
-            val text = pendingShareText
-            if (text != null) Column(Modifier.fillMaxWidth().navigationBarsPadding()
+            shownShareText?.let { text -> Column(Modifier.fillMaxWidth().navigationBarsPadding()
                 .padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.share_text_title), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                 Text(stringResource(R.string.share_text_conflict), fontSize = 13.sp,
@@ -293,15 +298,18 @@ internal fun VoiceLinkContent(
                     modifier = Modifier.fillMaxWidth(), minHeight = 48.dp)
             }
         }
+        }
         OverlayBottomSheet(insideMargin = AppSheetInsideMargin, show = showConnection, onDismissRequest = { showConnection = false }) {
             Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp).testTag("connection-sheet")) {
                 Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(stringResource(R.string.mobile_connection_title), Modifier.weight(1f),
                         fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                    IconButton(onClick = { showConnection = false }, modifier = Modifier.size(48.dp).testTag("close-connection")) {
-                        Icon(VoiceLinkIcon.Close.vector, stringResource(R.string.connection_close))
-                    }
+                    SheetCloseButton(
+                        { showConnection = false },
+                        stringResource(R.string.connection_close),
+                        Modifier.testTag("close-connection"),
+                    )
                 }
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                     ConnectionDetails(state, onReconnect, connectionActions)

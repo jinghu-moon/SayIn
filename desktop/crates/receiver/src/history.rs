@@ -4,7 +4,7 @@ use crate::{
     ledger::Ledger,
     protocol::{Operation, Receipt, State},
 };
-use rusqlite::{OptionalExtension as _, params};
+use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
@@ -130,12 +130,10 @@ impl Ledger {
     /// The exact latest uncertain result, independent of paging and filters.
     /// Deleted/expired history must never fall back to a different old message.
     pub fn review_history(&self) -> Result<Option<HistoryEntry>> {
-        let order: Option<i64> = self.database.query_row(
-            "SELECT accept_order FROM receipts WHERE state='uncertain'
-             ORDER BY CASE uncertain_scope WHEN 'global' THEN 0 ELSE 1 END, accept_order DESC LIMIT 1",
-            [], |row| row.get(0),
-        ).optional()?;
-        let Some(order) = order else { return Ok(None) };
+        let Some(ticket) = self.review_ticket()? else {
+            return Ok(None);
+        };
+        let order = ticket.accept_order;
         let page = self.history(&HistoryQuery {
             before: Some(order + 1),
             state: Some(State::Uncertain),

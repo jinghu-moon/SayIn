@@ -3,40 +3,33 @@ package seeyuer.sayin.ui.settings
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
-import android.os.Environment
-import android.provider.Settings
 import android.text.format.Formatter
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -46,8 +39,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -55,11 +50,13 @@ import seeyuer.sayin.R
 import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
 import seeyuer.sayin.models.*
 import seeyuer.sayin.ui.AppSheetInsideMargin
+import seeyuer.sayin.ui.SheetCloseButton
 import seeyuer.sayin.ui.SpeakSession
-import seeyuer.sayin.ui.plainTextButtonColors
+import seeyuer.sayin.ui.rememberLastNonNull
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.PressFeedbackType
 import top.yukonga.miuix.kmp.window.WindowDialog
 
 @Composable
@@ -73,6 +70,7 @@ internal fun TranslationModelSettingsContent(session: SpeakSession, openManageme
     }
 }
 
+/** A lightweight picker used while choosing the active model, not a storage editor. */
 @Composable
 internal fun ModelSelectionSheet(
     session: SpeakSession,
@@ -83,50 +81,45 @@ internal fun ModelSelectionSheet(
 ) {
     val models = session.localModels
     val selected = session.selectedLocalModel(category)
-    val installed = models.catalog.entries(category).filter { it.id in models.installed }
     var detailId by rememberSaveable(category, show) { mutableStateOf<String?>(null) }
     val detail = models.catalog.entries(category).firstOrNull { it.id == detailId }
     OverlayBottomSheet(insideMargin = AppSheetInsideMargin, show = show, onDismissRequest = dismiss) {
         Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 16.dp),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(detail?.name ?: stringResource(R.string.local_model_choose), style = MiuixTheme.textStyles.title2)
-            if (detail != null && onImportFolder != null) {
-                ModelDetails(detail, ModelStatus.Available, !models.busy, onImportFolder)
+            ModelSheetHeader(
+                title = detail?.name ?: stringResource(R.string.local_model_choose),
+                onClose = if (detail == null) dismiss else ({ detailId = null }),
+            )
+            if (detail != null) {
+                ModelDetail(
+                    model = detail,
+                    status = session.modelStatus(detail),
+                    importEnabled = !models.busy,
+                    importFolder = { onImportFolder?.invoke() },
+                    changeEnabled = session.canChangeModels,
+                    onUse = { if (session.activateLocalModel(detail)) detailId = null },
+                    onDelete = null,
+                    deleteEnabled = false,
+                )
             } else {
-                if (installed.isNotEmpty()) SettingsCard {
-                    installed.forEachIndexed { index, model ->
-                        if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                        BasicComponent(
-                            modifier = Modifier.testTag("local-model-use-${model.id}"),
-                            title = model.name,
-                            summary = modelMetadata(model),
-                            enabled = session.canChangeModels,
-                            endActions = if (model.id == selected?.id) {
-                                { Icon(VoiceLinkIcon.Check.vector, stringResource(R.string.local_model_selected),
-                                    Modifier.size(20.dp), tint = MiuixTheme.colorScheme.primary) }
-                            } else null,
-                            onClick = {
-                                val accepted = when (category) {
-                                    ModelCategory.Recognition -> session.selectRecognitionModel(model)
-                                    ModelCategory.Translation -> session.selectTranslationModel(model.id)
-                                }
-                                if (accepted) dismiss()
-                            },
-                        )
-                    }
-                }
-                if (onImportFolder != null) {
-                    val available = models.catalog.entries(category).filter { it.id !in models.installed }
-                    if (available.isNotEmpty()) SettingsCard {
-                        available.forEachIndexed { index, model ->
-                            if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                            ModelListRow(model, ModelStatus.Available) { detailId = model.id }
-                        }
-                    }
-                    ModelAction(R.string.local_model_import, VoiceLinkIcon.Folder, onImportFolder, enabled = !models.busy,
-                        primary = true)
+                models.catalog.entries(category).forEach { model ->
+                    val status = session.modelStatus(model)
+                    ModelRowCard(
+                        model = model,
+                        status = status,
+                        chevron = status == ModelStatus.Available,
+                        tag = if (model.id == selected?.id || status == ModelStatus.Installed ||
+                            status == ModelStatus.Selected) "local-model-use-${model.id}" else null,
+                        onClick = {
+                            if (model.id in models.installed) {
+                                if (session.activateLocalModel(model)) dismiss()
+                            } else {
+                                detailId = model.id
+                            }
+                        },
+                    )
                 }
             }
         }
@@ -145,6 +138,7 @@ internal fun LocalModelStoragePage(
     var detailId by rememberSaveable { mutableStateOf<String?>(null) }
     var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
     val detail = models.catalog.all.firstOrNull { it.id == detailId }
+    val shownDetail = rememberLastNonNull(detail)
     val confirm = models.catalog.all.firstOrNull { it.id == deleteId && it.id in models.installed }
     val requester = remember(focusCategory) { BringIntoViewRequester() }
     var placed by remember(focusCategory) { mutableStateOf(false) }
@@ -153,47 +147,71 @@ internal fun LocalModelStoragePage(
         if (focusCategory == ModelCategory.Translation && placed) requester.bringIntoView()
     }
 
-    Column(modifier.verticalScroll(scroll).padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        ModelStorageSummary(models, openFolder)
+    Column(
+        modifier.verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        ModelStorageSummary(models)
         for (category in ModelCategory.entries) {
-            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val heading = if (category == focusCategory) {
                     Modifier.bringIntoViewRequester(requester).onGloballyPositioned { placed = true }
                 } else Modifier
-                ModelSectionLabel(category.title, heading)
-                SettingsCard {
-                    models.catalog.entries(category).forEachIndexed { index, model ->
-                        if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                        ModelListRow(model, session.modelStatus(model)) { detailId = model.id }
-                    }
+                ModelSectionLabel(category.title, heading.padding(start = 4.dp, top = 6.dp))
+                models.catalog.entries(category).forEach { model ->
+                    ModelRowCard(
+                        model = model,
+                        status = session.modelStatus(model),
+                        tag = "local-model-manage-${model.id}",
+                        onClick = { detailId = model.id },
+                    )
                 }
             }
         }
     }
     OverlayBottomSheet(insideMargin = AppSheetInsideMargin, show = detail != null, onDismissRequest = { detailId = null }) {
-        if (detail != null) key(detail.id) {
-            Column(
-                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(detail.name, style = MiuixTheme.textStyles.title2)
-                val status = session.modelStatus(detail)
-                ModelDetails(detail, status, !models.busy, {
-                    detailId = null
-                    openFolder()
-                }, onDelete = {
-                    detailId = null
-                    deleteId = detail.id
-                }, deleteEnabled = session.canChangeModels)
+        shownDetail?.let { model ->
+            key(model.id) {
+                Column(
+                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    ModelSheetHeader(model.name) { detailId = null }
+                    ModelDetail(
+                        model = model,
+                        status = session.modelStatus(model),
+                        importEnabled = !models.busy,
+                        importFolder = {
+                            if (detail != null) {
+                                detailId = null
+                                openFolder()
+                            }
+                        },
+                        changeEnabled = session.canChangeModels,
+                        onUse = { if (detail != null && session.activateLocalModel(detail)) detailId = null },
+                        onDelete = {
+                            if (detail != null) {
+                                detailId = null
+                                deleteId = detail.id
+                            }
+                        },
+                        deleteEnabled = session.canChangeModels,
+                    )
+                }
             }
         }
     }
     ModelImportPreview(models, openFolder)
-    ModelProgressSheet(models)
+    ModelProgressSheet(session)
     WindowDialog(
         title = stringResource(R.string.local_model_delete),
-        summary = confirm?.let { stringResource(R.string.local_model_delete_summary, it.name) },
+        summary = confirm?.let {
+            stringResource(
+                if (models.storage.isReference(it)) R.string.local_model_delete_reference_summary
+                else R.string.local_model_delete_summary,
+                it.name,
+            )
+        },
         show = confirm != null,
         onDismissRequest = { deleteId = null },
     ) {
@@ -209,51 +227,52 @@ internal fun LocalModelStoragePage(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ModelStorageSummary(models: LocalModelManager, openFolder: () -> Unit) {
+private fun ModelStorageSummary(models: LocalModelManager) {
     val context = LocalContext.current
     val bytes = ModelCategory.entries.associateWith { category ->
         models.catalog.entries(category).sumOf { models.installed[it.id] ?: 0L }
     }
     val total = bytes.values.sum()
-    val primary = MiuixTheme.colorScheme.primary
-    val translationColor = primary.copy(alpha = .44f)
-    Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(14.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                itemVerticalAlignment = Alignment.CenterVertically) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ModelIcon(VoiceLinkIcon.Database, accent = true)
-                    Column {
-                        val count = models.installed.size
-                        ModelNote(if (models.initialized) pluralStringResource(R.plurals.local_model_storage_count, count, count)
-                            else stringResource(R.string.local_model_total))
-                        Text(
-                            if (models.initialized) Formatter.formatFileSize(context, total)
-                            else stringResource(R.string.settings_storage_calculating),
-                            fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.testTag("local-model-storage-total"),
-                        )
-                    }
-                }
-                Button(openFolder, Modifier.testTag("local-model-import"), enabled = !models.busy,
-                    insideMargin = PaddingValues(horizontal = 11.dp, vertical = 8.dp), colors = ButtonDefaults.buttonColorsPrimary()) {
-                    Icon(VoiceLinkIcon.Folder.vector, null, Modifier.size(16.dp), tint = MiuixTheme.colorScheme.onPrimary)
-                    Spacer(Modifier.width(5.dp))
-                    Text(stringResource(R.string.local_model_import_short), fontSize = 13.sp, color = MiuixTheme.colorScheme.onPrimary)
-                }
+    val scheme = MiuixTheme.colorScheme
+    val translationColor = scheme.primary.copy(alpha = .38f)
+    Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(horizontal = 18.dp, vertical = 18.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                val count = models.installed.size
+                Text(
+                    if (models.initialized) pluralStringResource(R.plurals.local_model_storage_count, count, count)
+                    else stringResource(R.string.local_model_total),
+                    fontSize = 13.sp,
+                    color = scheme.onSurfaceSecondary,
+                )
+                Text(
+                    if (models.initialized) Formatter.formatFileSize(context, total)
+                    else stringResource(R.string.settings_storage_calculating),
+                    fontSize = 34.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.testTag("local-model-storage-total"),
+                )
             }
             if (models.initialized) {
-                Row(Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp))
-                    .background(MiuixTheme.colorScheme.surfaceContainerHigh)) {
+                Row(
+                    Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp))
+                        .background(scheme.surfaceContainerHigh),
+                ) {
                     for ((category, size) in bytes) if (size > 0) {
-                        val color = if (category == ModelCategory.Recognition) primary else translationColor
+                        val color = if (category == ModelCategory.Recognition) scheme.primary else translationColor
                         Box(Modifier.weight(size.toFloat()).fillMaxHeight().background(color))
                     }
                 }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     for ((category, size) in bytes) {
-                        ModelLegend(if (category == ModelCategory.Recognition) primary else translationColor,
-                            stringResource(category.title), Formatter.formatFileSize(context, size))
+                        ModelLegend(
+                            if (category == ModelCategory.Recognition) scheme.primary else translationColor,
+                            stringResource(category.title),
+                            Formatter.formatFileSize(context, size),
+                        )
                     }
                 }
                 val referenced = models.catalog.all.count { models.storage.isReference(it) }
@@ -266,264 +285,346 @@ private fun ModelStorageSummary(models: LocalModelManager, openFolder: () -> Uni
 }
 
 @Composable
-private fun ModelListRow(model: LocalModel, status: ModelStatus, onClick: () -> Unit) {
+private fun ModelRowCard(
+    model: LocalModel,
+    status: ModelStatus,
+    onClick: () -> Unit,
+    tag: String? = null,
+    chevron: Boolean = true,
+) {
     val scheme = MiuixTheme.colorScheme
-    val contentAlpha = if (status == ModelStatus.Available) 0.55f else 1f
-    Row(
-        Modifier.fillMaxWidth()
-            .clickable(onClick = onClick)
-            .heightIn(min = 68.dp)
-            .padding(horizontal = 12.dp, vertical = 10.dp)
-            .testTag("local-model-manage-${model.id}"),
-        verticalAlignment = Alignment.CenterVertically,
+    Card(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().then(if (tag == null) Modifier else Modifier.testTag(tag)),
+        insideMargin = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        pressFeedbackType = PressFeedbackType.Sink,
     ) {
-        Box(Modifier.alpha(contentAlpha)) {
-            ModelIcon(
-                model.category.icon,
-                accent = status == ModelStatus.Selected,
-                dashed = status == ModelStatus.Available,
-                size = 38.dp,
-            )
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f).alpha(contentAlpha), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(
-                model.name,
-                fontSize = MiuixTheme.textStyles.headline1.fontSize,
-                fontWeight = FontWeight.Medium,
-            )
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                status.label?.let { label ->
-                    ModelStatusIcon(status)
-                    Text(
-                        stringResource(label),
-                        fontSize = 11.5.sp,
-                        fontWeight = if (status == ModelStatus.Selected) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (status == ModelStatus.Selected) scheme.primary else scheme.onSurfaceSecondary,
-                    )
-                    Text(stringResource(R.string.local_model_meta_separator), fontSize = 11.5.sp, color = scheme.onSurfaceSecondary.copy(alpha = .55f))
-                }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ModelIconTile(model.category.icon)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    model.name,
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 Text(
                     modelMetadata(model),
                     fontSize = 11.5.sp,
                     color = scheme.onSurfaceSecondary,
                     maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            ModelStatusPill(status)
+            if (chevron) {
+                Spacer(Modifier.width(2.dp))
+                Icon(
+                    VoiceLinkIcon.ChevronRight.vector, null, Modifier.size(16.dp),
+                    tint = scheme.onSurfaceSecondary.copy(alpha = .6f),
                 )
             }
         }
-        Spacer(Modifier.width(8.dp))
-        Icon(
-            VoiceLinkIcon.ChevronRight.vector, null, Modifier.size(17.dp),
-            tint = scheme.onSurfaceSecondary.copy(alpha = .72f),
-        )
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ModelStatusIcon(status: ModelStatus) {
-    val scheme = MiuixTheme.colorScheme
-    when (status) {
-        ModelStatus.Selected -> Box(
-            Modifier.size(14.dp).clip(CircleShape).background(scheme.primary),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(VoiceLinkIcon.Check.vector, null, Modifier.size(9.dp), tint = scheme.onPrimary)
-        }
-        ModelStatus.Installed -> Box(
-            Modifier.size(14.dp).clip(CircleShape)
-                .border(1.dp, scheme.onSurfaceSecondary.copy(alpha = .45f), CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                VoiceLinkIcon.Check.vector, null, Modifier.size(9.dp),
-                tint = scheme.onSurfaceSecondary.copy(alpha = .8f),
-            )
-        }
-        ModelStatus.Available -> Icon(
-            VoiceLinkIcon.Download.vector, null, Modifier.size(13.dp),
-            tint = scheme.onSurfaceSecondary,
-        )
-        ModelStatus.Loading -> Unit
-    }
-}
-
-@Composable
-private fun ModelDetails(
+private fun ModelDetail(
     model: LocalModel,
     status: ModelStatus,
     importEnabled: Boolean,
     importFolder: () -> Unit,
-    onDelete: (() -> Unit)? = null,
-    deleteEnabled: Boolean = false,
+    changeEnabled: Boolean,
+    onUse: (() -> Unit)?,
+    onDelete: (() -> Unit)?,
+    deleteEnabled: Boolean,
 ) {
     val context = LocalContext.current
     var filesOpen by rememberSaveable(model.id) { mutableStateOf(false) }
     var linkFailed by remember(model.id) { mutableStateOf(false) }
-    SettingsCard { ModelOverview(model, stringResource(model.mode), status.label, status == ModelStatus.Selected) }
+
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+            Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ModelChip(stringResource(model.mode), model.category.icon, accent = true)
+            ModelChip(model.precision)
+            ModelChip(Formatter.formatFileSize(context, model.bytes))
+        }
+        ModelStatusPill(status)
+    }
+    Text(
+        stringResource(model.description),
+        fontSize = 13.sp,
+        lineHeight = 19.sp,
+        color = MiuixTheme.colorScheme.onSurfaceSecondary,
+    )
 
     val links = remember(model) { model.sources() }
     if (links.isNotEmpty()) {
         ModelSectionLabel(R.string.local_model_sources)
-        SettingsCard {
+        Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(vertical = 4.dp)) {
             links.forEachIndexed { index, link ->
                 if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                 BasicComponent(
                     title = stringResource(link.title),
-                    summary = stringResource(when {
-                        link.url.endsWith(".tar.bz2") -> R.string.local_model_archive_file
-                        link.url.endsWith(".gguf") -> R.string.local_model_gguf_file
-                        else -> R.string.local_model_file_list
-                    }),
+                    summary = stringResource(
+                        when {
+                            link.url.endsWith(".tar.bz2") -> R.string.local_model_archive_file
+                            link.url.endsWith(".gguf") -> R.string.local_model_gguf_file
+                            else -> R.string.local_model_file_list
+                        },
+                    ),
                     modifier = Modifier.testTag("local-model-source-${link.title}"),
                     insideMargin = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     startAction = {
-                        Box(Modifier.size(32.dp).clip(RoundedCornerShape(9.dp))
-                            .background(MiuixTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
-                            Image(painterResource(link.logo), null, Modifier.size(19.dp),
-                                colorFilter = if (link.logo == R.drawable.model_source_github)
-                                    ColorFilter.tint(MiuixTheme.colorScheme.onSurface) else null)
+                        Box(
+                            Modifier.size(32.dp).clip(RoundedCornerShape(9.dp))
+                                .background(MiuixTheme.colorScheme.surfaceContainerHigh),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Image(
+                                painterResource(link.logo), null, Modifier.size(19.dp),
+                                colorFilter = if (link.logo == R.drawable.model_source_github) {
+                                    ColorFilter.tint(MiuixTheme.colorScheme.onSurface)
+                                } else {
+                                    null
+                                },
+                            )
                         }
                     },
-                    endActions = { Icon(VoiceLinkIcon.ExternalLink.vector, null, Modifier.size(17.dp),
-                        tint = MiuixTheme.colorScheme.primary) },
-                    onClick = {
-                        try {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link.url)))
-                            linkFailed = false
-                        } catch (_: ActivityNotFoundException) {
-                            linkFailed = true
-                        }
+                    endActions = {
+                        Icon(
+                            VoiceLinkIcon.ExternalLink.vector, null, Modifier.size(17.dp),
+                            tint = MiuixTheme.colorScheme.primary,
+                        )
                     },
+                    onClick = { linkFailed = !openSource(context, link.url) },
                 )
             }
         }
         if (linkFailed) ModelNote(stringResource(R.string.open_link_unavailable))
     }
-    SettingsCard {
-        BasicComponent(
-            title = stringResource(R.string.local_model_files_count, model.files.size),
-            modifier = Modifier.testTag("local-model-files-toggle-${model.id}"),
-            startAction = { ModelIcon(VoiceLinkIcon.File) },
-            endActions = { Icon(VoiceLinkIcon.ChevronDown.vector, null,
+
+    Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
+        Row(
+            Modifier.fillMaxWidth()
+                .clickable { filesOpen = !filesOpen }
+                .testTag("local-model-files-toggle-${model.id}")
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ModelIconTile(VoiceLinkIcon.File, size = 38.dp, accent = false)
+            Spacer(Modifier.width(12.dp))
+            Text(
+                stringResource(R.string.local_model_files),
+                Modifier.weight(1f),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Surface(shape = CircleShape, color = MiuixTheme.colorScheme.background) {
+                Text(
+                    model.files.size.toString(),
+                    Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    fontSize = 12.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceSecondary,
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            Icon(
+                VoiceLinkIcon.ChevronDown.vector, null,
                 Modifier.size(16.dp).rotate(if (filesOpen) 180f else 0f),
-                tint = MiuixTheme.colorScheme.onSurfaceSecondary) },
-            onClick = { filesOpen = !filesOpen },
-        )
-        if (filesOpen) {
-            SelectionContainer {
-                Text(model.fileTree(), fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 18.sp,
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
-                        .testTag("local-model-files-${model.id}"))
+                tint = MiuixTheme.colorScheme.onSurfaceSecondary,
+            )
+        }
+        AnimatedVisibility(
+            visible = filesOpen,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
+            ModelFileTree(model)
+        }
+    }
+
+    if (status == ModelStatus.Available) {
+        ModelFootnote(VoiceLinkIcon.InfoCircle, stringResource(R.string.local_model_folder_hint))
+        PrimaryAction(stringResource(R.string.local_model_import), VoiceLinkIcon.Folder, importEnabled, importFolder)
+    } else {
+        if (status == ModelStatus.Installed && onUse != null) {
+            PrimaryAction(stringResource(R.string.local_model_use), VoiceLinkIcon.Check, changeEnabled, onUse)
+        }
+        if (onDelete != null) {
+            TextButton(
+                stringResource(R.string.local_model_delete),
+                onDelete,
+                Modifier.fillMaxWidth().height(48.dp).testTag("local-model-delete"),
+                enabled = deleteEnabled,
+                colors = destructiveTextButtonColors(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModelFileTree(model: LocalModel) {
+    val scheme = MiuixTheme.colorScheme
+    val rows = remember(model) { model.treeRows() }
+    Column(
+        Modifier.fillMaxWidth()
+            .testTag("local-model-files-${model.id}")
+            .semantics(mergeDescendants = true) {}
+            .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        rows.forEach { row ->
+            Row(
+                Modifier.padding(start = (row.depth * 20).dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    (if (row.folder) VoiceLinkIcon.Folder else VoiceLinkIcon.File).vector, null,
+                    Modifier.size(13.dp),
+                    tint = scheme.onSurfaceSecondary.copy(alpha = .8f),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    row.label,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.5.sp,
+                    color = scheme.onSurfaceSecondary,
+                )
             }
         }
     }
-    when (status) {
-        ModelStatus.Installed, ModelStatus.Selected -> if (onDelete != null) ModelAction(
-            R.string.local_model_delete, VoiceLinkIcon.Clear, onDelete,
-            Modifier.testTag("local-model-delete"), enabled = deleteEnabled, destructive = true,
-        )
-        ModelStatus.Available -> {
-            ModelNote(stringResource(if (model.archive != null) R.string.local_model_extract_hint else R.string.local_model_folder_hint))
-            ModelAction(R.string.local_model_import, VoiceLinkIcon.Folder, importFolder, enabled = importEnabled, primary = true)
-        }
-        ModelStatus.Loading -> Unit
-    }
 }
 
 @Composable
-private fun ModelOverview(model: LocalModel, title: String, @StringRes status: Int?, accentStatus: Boolean = true) {
-    BasicComponent(
-        title = title,
-        summary = modelMetadata(model),
-        startAction = { ModelIcon(model.category.icon, accent = true) },
-        endActions = status?.let { { ModelBadge(it, accentStatus) } },
-        modifier = Modifier.testTag("local-model-card-${model.id}"),
-    )
-    Text(stringResource(model.description), Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
-        fontSize = 13.sp, lineHeight = 18.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
-}
-
-@Composable
-private fun ModelAction(
-    @StringRes title: Int,
+private fun PrimaryAction(
+    text: String,
     icon: VoiceLinkIcon,
+    enabled: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    primary: Boolean = false,
-    destructive: Boolean = false,
 ) {
     val scheme = MiuixTheme.colorScheme
-    val contentColor = when {
-        !enabled -> scheme.onSurfaceSecondary
-        primary -> scheme.onPrimary
-        destructive -> scheme.error
-        else -> scheme.primary
-    }
     Button(
-        onClick, modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
+        onClick,
+        Modifier.fillMaxWidth().height(50.dp),
         enabled = enabled,
-        colors = when {
-            primary -> ButtonDefaults.buttonColorsPrimary()
-            destructive -> ButtonDefaults.buttonColors(color = scheme.errorContainer)
-            else -> ButtonDefaults.buttonColors(color = scheme.primary.copy(alpha = .09f))
-        },
+        colors = ButtonDefaults.buttonColorsPrimary(),
     ) {
-        Icon(icon.vector, null, Modifier.size(17.dp), tint = contentColor)
-        Spacer(Modifier.width(7.dp))
-        Text(stringResource(title), color = contentColor)
+        Icon(icon.vector, null, Modifier.size(18.dp), tint = scheme.onPrimary)
+        Spacer(Modifier.width(8.dp))
+        Text(text, fontSize = 15.sp, color = scheme.onPrimary)
     }
 }
 
+/** Shared sheet header: a large left-aligned title with an optional close button. */
 @Composable
-private fun ModelIcon(
-    icon: VoiceLinkIcon,
-    accent: Boolean = false,
-    dashed: Boolean = false,
-    size: Dp = 33.dp,
-) {
-    val scheme = MiuixTheme.colorScheme
-    val shape = RoundedCornerShape(9.dp)
-    val base = Modifier.size(size).then(
-        if (dashed) Modifier.drawBehind {
-            val strokePx = 1.dp.toPx()
-            val inset = strokePx / 2f
-            drawRoundRect(
-                color = scheme.onSurfaceSecondary.copy(alpha = .45f),
-                topLeft = Offset(inset, inset),
-                size = Size(this.size.width - strokePx, this.size.height - strokePx),
-                cornerRadius = CornerRadius(9.dp.toPx() - inset),
-                style = Stroke(
-                    width = strokePx,
-                    pathEffect = PathEffect.dashPathEffect(
-                        floatArrayOf(4.dp.toPx(), 3.dp.toPx()),
-                        0f,
-                    ),
-                ),
-            )
-        } else Modifier.clip(shape)
-            .background(if (accent) scheme.primary.copy(alpha = .12f) else scheme.surfaceContainerHigh),
-    )
-    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
-        Box(base, contentAlignment = Alignment.Center) {
-            Icon(
-                icon.vector, null, Modifier.size(size * 0.56f),
-                tint = if (accent) scheme.primary else scheme.onSurfaceSecondary,
+internal fun ModelSheetHeader(title: String, onClose: (() -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            title,
+            Modifier.weight(1f),
+            fontSize = 24.sp,
+            lineHeight = 30.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (onClose != null) {
+            Spacer(Modifier.width(10.dp))
+            SheetCloseButton(
+                onClose,
+                stringResource(R.string.local_model_close_result),
+                Modifier.testTag("local-model-sheet-close"),
             )
         }
     }
 }
 
 @Composable
-private fun ModelBadge(@StringRes status: Int, active: Boolean) {
+internal fun ModelIconTile(icon: VoiceLinkIcon, size: Dp = 40.dp, accent: Boolean = true) {
     val scheme = MiuixTheme.colorScheme
+    Box(
+        Modifier.size(size).clip(RoundedCornerShape(size * .27f))
+            .background(if (accent) scheme.primary.copy(alpha = .10f) else scheme.background),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            icon.vector, null, Modifier.size(size * .52f),
+            tint = if (accent) scheme.primary else scheme.onSurfaceSecondary,
+        )
+    }
+}
+
+@Composable
+private fun ModelChip(text: String, icon: VoiceLinkIcon? = null, accent: Boolean = false) {
+    val scheme = MiuixTheme.colorScheme
+    Surface(shape = CircleShape, color = scheme.surface) {
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (icon != null) {
+                Icon(
+                    icon.vector, null, Modifier.size(14.dp),
+                    tint = if (accent) scheme.primary else scheme.onSurfaceSecondary,
+                )
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(text, fontSize = 12.5.sp, color = scheme.onSurface, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun ModelStatusPill(status: ModelStatus) {
+    val label = status.label ?: return
+    val scheme = MiuixTheme.colorScheme
+    val selected = status == ModelStatus.Selected
     Text(
-        stringResource(status), Modifier.clip(RoundedCornerShape(6.dp))
-            .background(if (active) scheme.primary.copy(alpha = .12f) else scheme.surfaceContainerHigh)
-            .padding(horizontal = 6.dp, vertical = 3.dp),
-        fontSize = 11.sp, color = if (active) scheme.primary else scheme.onSurfaceSecondary,
+        stringResource(label),
+        Modifier.clip(CircleShape)
+            .background(if (selected) scheme.primary.copy(alpha = .12f) else scheme.background)
+            .then(
+                if (selected) Modifier
+                else Modifier.border(1.dp, scheme.outline.copy(alpha = .55f), CircleShape),
+            )
+            .padding(horizontal = 9.dp, vertical = 4.dp),
+        fontSize = 11.5.sp,
+        fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+        color = if (selected) scheme.primary else scheme.onSurfaceSecondary,
+        maxLines = 1,
     )
+}
+
+@Composable
+private fun destructiveTextButtonColors() = ButtonDefaults.textButtonColors(
+    color = Color.Transparent,
+    disabledColor = Color.Transparent,
+    textColor = MiuixTheme.colorScheme.error,
+    disabledTextColor = MiuixTheme.colorScheme.onSurfaceSecondary.copy(alpha = .45f),
+)
+
+private fun openSource(context: android.content.Context, url: String): Boolean = try {
+    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    true
+} catch (_: ActivityNotFoundException) {
+    false
+}
+
+@Composable
+internal fun rememberModelFolderPicker(models: LocalModelManager): () -> Unit {
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        uri?.let(models::scanFolder)
+    }
+    return { if (!models.busy) launcher.launch(null) }
 }
 
 @Composable
@@ -531,7 +632,7 @@ internal fun modelMetadata(model: LocalModel) = stringResource(
     R.string.local_model_meta, model.precision, Formatter.formatFileSize(LocalContext.current, model.bytes),
 )
 
-private enum class ModelStatus(@StringRes val label: Int?) {
+internal enum class ModelStatus(@StringRes val label: Int?) {
     Loading(null),
     Available(R.string.local_model_not_imported),
     Installed(R.string.local_model_imported),
@@ -550,6 +651,12 @@ private fun SpeakSession.modelStatus(model: LocalModel): ModelStatus = when {
     model.id in localModels.installed -> ModelStatus.Installed
     localModels.initialized -> ModelStatus.Available
     else -> ModelStatus.Loading
+}
+
+/** Selects an imported model in the category that owns it; recognition preparation stays asynchronous. */
+internal fun SpeakSession.activateLocalModel(model: LocalModel): Boolean = when (model.category) {
+    ModelCategory.Recognition -> selectRecognitionModel(model)
+    ModelCategory.Translation -> selectTranslationModel(model.id)
 }
 
 private val ModelCategory.title get() = if (this == ModelCategory.Recognition)
@@ -581,202 +688,33 @@ private fun LocalModel.sources(): List<ModelSource> = buildList {
     }
 }
 
+private data class ModelTreeRow(val label: String, val depth: Int, val folder: Boolean)
 
-@Composable
-internal fun rememberModelFolderPicker(models: LocalModelManager): () -> Unit {
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        uri?.let(models::scanFolder)
-    }
-    return { if (!models.busy) launcher.launch(null) }
+/** Top-level files first, then each folder with its files indented by one level. */
+private fun LocalModel.treeRows(): List<ModelTreeRow> = buildList {
+    files.filter { '/' !in it.path }.sortedBy { it.path }.forEach { add(ModelTreeRow(it.path, 0, false)) }
+    files.filter { '/' in it.path }
+        .groupBy { it.path.substringBeforeLast('/') }
+        .toSortedMap()
+        .forEach { (directory, group) ->
+            add(ModelTreeRow("$directory/", 0, true))
+            group.sortedBy { it.path }.forEach { add(ModelTreeRow(it.path.substringAfterLast('/'), 1, false)) }
+        }
 }
 
 @Composable
-internal fun ModelImportPreview(models: LocalModelManager, chooseAgain: () -> Unit) {
-    val result = models.scan
-    val context = LocalContext.current
-    var reference by rememberSaveable(result) { mutableStateOf(false) }
-    val canReference = result?.candidates?.isNotEmpty() == true &&
-        result.candidates.all { it.sourceDirectory != null }
-    var allFilesAccess by remember { mutableStateOf(hasAllFilesAccess()) }
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        allFilesAccess = hasAllFilesAccess()
-    }
-    OverlayBottomSheet(insideMargin = AppSheetInsideMargin, show = result != null, onDismissRequest = models::dismissScan) {
-        if (result != null) Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(stringResource(R.string.local_model_scan_title), style = MiuixTheme.textStyles.title2)
-            if (result.candidates.isEmpty() && result.installed.isEmpty() && result.problems.isEmpty()) {
-                ModelNote(stringResource(R.string.local_model_unsupported))
-            }
-            result.candidates.forEach { candidate ->
-                BasicComponent(title = candidate.model.label, summary = Formatter.formatFileSize(context, candidate.model.bytes),
-                    startAction = startIcon(candidate.model.icon))
-            }
-            result.installed.forEach {
-                BasicComponent(title = it.label, summary = stringResource(R.string.local_model_already_installed), startAction = startIcon(VoiceLinkIcon.Check))
-            }
-            result.duplicates.forEach {
-                BasicComponent(title = it.label, summary = stringResource(R.string.local_model_duplicate), startAction = startIcon(VoiceLinkIcon.Alert))
-            }
-            result.problems.forEach {
-                BasicComponent(title = it.model.label,
-                    summary = stringResource(R.string.local_model_invalid_files) + "\n" + it.files.joinToString("\n"),
-                    startAction = startIcon(VoiceLinkIcon.Alert))
-            }
-            if (result.candidates.isNotEmpty()) {
-                TabRowWithContour(
-                    tabs = listOf(
-                        stringResource(R.string.local_model_import_mode_copy),
-                        stringResource(R.string.local_model_import_mode_reference),
-                    ),
-                    selectedTabIndex = if (reference) 1 else 0,
-                    onTabSelected = { reference = it == 1 },
-                    modifier = Modifier.fillMaxWidth().testTag("local-model-import-mode"),
-                )
-                if (reference) {
-                    ModelNote(stringResource(when {
-                        !canReference -> R.string.local_model_reference_unavailable
-                        !allFilesAccess -> R.string.local_model_reference_permission
-                        else -> R.string.local_model_import_reference_summary
-                    }))
-                    if (canReference && !allFilesAccess) {
-                        TextButton(
-                            stringResource(R.string.local_model_grant_all_files),
-                            {
-                                val direct = Intent(
-                                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                                    Uri.parse("package:${context.packageName}"),
-                                )
-                                runCatching { permissionLauncher.launch(direct) }
-                                    .onFailure { permissionLauncher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
-                            },
-                            Modifier.fillMaxWidth().testTag("local-model-all-files"),
-                            colors = plainTextButtonColors(),
-                        )
-                    }
-                } else {
-                    ModelNote(stringResource(
-                        R.string.local_model_import_copy_summary,
-                        Formatter.formatFileSize(context, result.candidates.sumOf { it.model.bytes }),
-                    ))
-                }
-                val count = result.candidates.size
-                val bytes = result.candidates.sumOf { it.model.bytes }
-                Button(
-                    onClick = { models.importScanned(if (reference) ModelImportMode.Reference else ModelImportMode.Copy) },
-                    modifier = Modifier.fillMaxWidth().testTag("local-model-commit"),
-                    enabled = !reference || (canReference && allFilesAccess),
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                ) {
-                    if (reference) {
-                        Text(pluralStringResource(R.plurals.local_model_reference_count, count, count, Formatter.formatFileSize(context, bytes)))
-                    } else {
-                        Text(pluralStringResource(R.plurals.local_model_import_count, count, count, Formatter.formatFileSize(context, bytes)))
-                    }
-                }
-            } else {
-                TextButton(stringResource(R.string.local_model_choose_again), {
-                    models.dismissScan()
-                    chooseAgain()
-                }, Modifier.fillMaxWidth())
-            }
-        }
-    }
-}
-
-private fun hasAllFilesAccess(): Boolean =
-    Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
-@Composable
-internal fun ModelProgressSheet(models: LocalModelManager) {
-    val context = LocalContext.current
-    val progress = models.progress
-    val deleting = models.deleting
-    val count = models.importedCount
-    val completion = if (count > 0) pluralStringResource(R.plurals.local_model_import_complete, count, count) else null
-    LaunchedEffect(count) {
-        if (completion != null) {
-            Toast.makeText(context, completion, Toast.LENGTH_SHORT).show()
-            models.consumeImportResult()
-        }
-    }
-    val title = when {
-        models.scanning -> stringResource(R.string.local_model_scanning)
-        progress != null && progress.reference -> stringResource(R.string.local_model_verifying_reference)
-        progress != null -> stringResource(R.string.local_model_copying, progress.model.name)
-        deleting != null -> stringResource(R.string.settings_translation_deleting)
-        else -> null
-    }
-    OverlayBottomSheet(insideMargin = AppSheetInsideMargin, show = title != null, allowDismiss = false) {
-        if (title != null) Column(
-            Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(title, style = MiuixTheme.textStyles.title2)
-            if (progress != null) {
-                ModelNote(stringResource(when {
-                    progress.reference && progress.publishing -> R.string.local_model_publishing
-                    progress.reference -> R.string.local_model_reference_verify
-                    progress.publishing -> R.string.local_model_publishing
-                    progress.copied >= progress.model.bytes -> R.string.local_model_verifying
-                    else -> R.string.local_model_copy_verify
-                }))
-                LinearProgressIndicator(Modifier.fillMaxWidth(),
-                    (progress.copied.toDouble() / progress.model.bytes).toFloat().coerceIn(0f, 1f))
-                ModelNote(stringResource(R.string.local_model_progress_bytes,
-                    Formatter.formatFileSize(context, progress.copied),
-                    Formatter.formatFileSize(context, progress.model.bytes)))
-            } else {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-            }
-            if (models.scanning || progress != null) {
-                TextButton(stringResource(R.string.assist_cancel), models::cancelImport, Modifier.fillMaxWidth(),
-                    enabled = progress?.publishing != true, colors = plainTextButtonColors())
-            }
-        }
-    }
-    OverlayBottomSheet(insideMargin = AppSheetInsideMargin, show = !models.busy && models.problems.isNotEmpty(), onDismissRequest = models::dismissProblems) {
-        Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(stringResource(R.string.local_model_operation_failed), style = MiuixTheme.textStyles.title2)
-            ModelOperationErrors(models.problems)
-            TextButton(stringResource(R.string.local_model_close_result), models::dismissProblems, Modifier.fillMaxWidth())
-        }
-    }
-}
-
-@Composable
-private fun ModelOperationErrors(problems: List<ModelOperationProblem>) {
-    SettingsCard {
-        problems.forEach { problem ->
-            val reason = stringResource(when (problem.error) {
-                ModelOperationError.ReadFolder -> R.string.local_model_read_error
-                ModelOperationError.Space -> R.string.local_model_space_error
-                ModelOperationError.Integrity -> R.string.local_model_integrity_error
-                ModelOperationError.Copy -> R.string.local_model_copy_error
-                ModelOperationError.Reference -> R.string.local_model_reference_error
-                ModelOperationError.Delete -> R.string.settings_translation_delete_failed
-            })
-            BasicComponent(
-                title = problem.model?.name,
-                summary = reason,
-                startAction = startIcon(VoiceLinkIcon.Alert),
-            )
-        }
-    }
-}
-
-@Composable
-private fun ModelNote(text: String) = Text(text, fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
+internal fun ModelNote(text: String) = Text(
+    text,
+    fontSize = 13.sp,
+    lineHeight = 18.sp,
+    color = MiuixTheme.colorScheme.onSurfaceSecondary,
+)
 
 @Composable
 internal fun ModelSectionLabel(@StringRes title: Int, modifier: Modifier = Modifier) {
     Text(
         stringResource(title),
-        modifier = modifier.padding(start = 5.dp),
+        modifier.padding(start = 5.dp),
         fontSize = 13.sp,
         fontWeight = FontWeight.Medium,
         color = MiuixTheme.colorScheme.onSurfaceSecondary,
@@ -788,7 +726,11 @@ private fun ModelLegend(color: Color, label: String, value: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(7.dp).clip(RoundedCornerShape(2.dp)).background(color))
         Spacer(Modifier.width(5.dp))
-        Text(stringResource(R.string.local_model_legend, label, value), fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
+        Text(
+            stringResource(R.string.local_model_legend, label, value),
+            fontSize = 12.sp,
+            color = MiuixTheme.colorScheme.onSurfaceSecondary,
+        )
     }
 }
 
@@ -810,17 +752,4 @@ internal val LocalModel.description get() = when (id) {
     "qwen-06", "qwen-17" -> R.string.local_model_qwen
     "fun-int8" -> R.string.local_model_fun
     else -> R.string.local_model_hy
-}
-
-private val LocalModel.icon get() = category.icon
-
-private fun LocalModel.fileTree(): String = buildString {
-    append("./")
-    files.groupBy { it.path.substringBeforeLast('/', "") }.forEach { (directory, group) ->
-        if (directory.isNotEmpty()) append("\n  $directory/")
-        for (file in group) {
-            append(if (directory.isEmpty()) "\n  " else "\n    ")
-            append(file.path.substringAfterLast('/'))
-        }
-    }
 }
