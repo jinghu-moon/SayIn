@@ -1,5 +1,7 @@
 package seeyuer.sayin.data
 
+import kotlinx.serialization.Serializable
+
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -13,11 +15,15 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import seeyuer.sayin.config.AppConfigRepository
+import seeyuer.sayin.config.ConfigStoreState
 
 /** A phrase keeps the user's exact body; only its identity and list position are metadata. */
+@Serializable
 internal data class StoredPhrase(val id: String, val text: String)
 
 /** Revision is the persisted optimistic-concurrency token for reorder and clear-all. */
+@Serializable
 internal data class PhraseLibraryState(
     val revision: Long = 0,
     val phrases: List<StoredPhrase> = emptyList(),
@@ -188,9 +194,11 @@ internal object PhraseCodec {
  * be loaded, [issue] becomes true and writes are refused instead of silently replacing user data.
  */
 internal class PhraseLibrary(
-    private val storage: PhraseStorage,
+    private val repository: AppConfigRepository?,
     private val scope: CoroutineScope,
+    private val storage: PhraseStorage? = null,
 ) {
+    constructor(storage: PhraseStorage, scope: CoroutineScope) : this(null, scope, storage)
     /**
      * Storage I/O never runs on the caller's dispatcher. Phase 3 calls writes from a UI
      * `rememberCoroutineScope()`, so Keystore/AtomicFile work must be owned here instead of blocking
@@ -217,8 +225,26 @@ internal class PhraseLibrary(
     }
 
     private suspend fun load() {
+        if (repository != null) {
+            repository.state.collect { config ->
+                when (config) {
+                    is ConfigStoreState.Ready -> {
+                        mutableState.value = config.envelope.config.lexicon.phrases
+                        mutableIssue.value = false
+                        mutableReady.value = true
+                    }
+                    is ConfigStoreState.Unavailable -> {
+                        mutableState.value = PhraseLibraryState()
+                        mutableIssue.value = true
+                        mutableReady.value = true
+                    }
+                    ConfigStoreState.Loading -> Unit
+                }
+            }
+            return
+        }
         try {
-            mutableState.value = withContext(storageDispatcher) { storage.load() } ?: PhraseLibraryState()
+            mutableState.value = withContext(storageDispatcher) { requireNotNull(storage).load() } ?: PhraseLibraryState()
             mutableIssue.value = false
         } catch (error: Exception) {
             mutableIssue.value = true
@@ -303,6 +329,20 @@ internal class PhraseLibrary(
 
     private suspend fun submit(decide: (PhraseLibraryState) -> Decision): PhraseWriteResult {
         start()
+        if (repository != null) {
+            var decision: PhraseWriteResult = PhraseWriteResult.UNAVAILABLE
+            val result = repository.update { config ->
+                val current = config.lexicon.phrases
+                when (val next = decide(current)) {
+                    is Decision.Rejected -> { decision = next.result; config }
+                    is Decision.Committed -> {
+                        decision = PhraseWriteResult.SAVED
+                        config.copy(lexicon = config.lexicon.copy(phrases = next.state.copy(revision = current.revision + 1)))
+                    }
+                }
+            }.await()
+            return if (result.isSuccess) decision else PhraseWriteResult.UNAVAILABLE
+        }
         loadJob?.join()
         return writeLock.withLock {
             if (!mutableReady.value || mutableIssue.value) return@withLock PhraseWriteResult.UNAVAILABLE
@@ -311,7 +351,7 @@ internal class PhraseLibrary(
                 is Decision.Committed -> {
                     val next = decision.state.copy(revision = mutableState.value.revision + 1)
                     try {
-                        withContext(storageDispatcher) { storage.save(next) }
+                        withContext(storageDispatcher) { requireNotNull(storage).save(next) }
                     } catch (error: Exception) {
                         // Keep the old file and in-memory state; the editor can retry.
                         return@withLock PhraseWriteResult.UNAVAILABLE

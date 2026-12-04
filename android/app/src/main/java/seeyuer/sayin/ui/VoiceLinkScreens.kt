@@ -1,5 +1,9 @@
 package seeyuer.sayin.ui
 
+import seeyuer.sayin.config.configForDisplay
+import seeyuer.sayin.config.updateCore
+import seeyuer.sayin.config.userConfiguration
+
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.selection.selectable
@@ -45,6 +49,7 @@ import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
 import seeyuer.sayin.designsystem.slideBetweenPages
 import seeyuer.sayin.ui.settings.SettingsHost
 import seeyuer.sayin.ui.settings.SettingsRoute
+import seeyuer.sayin.ui.settings.ConfigurationRecovery
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
@@ -114,7 +119,7 @@ internal fun VoiceLinkContent(
     }
     var openPhrases by remember { mutableStateOf(false) }
     val context = LocalContext.current
-    val preferences = remember(context) { context.getSharedPreferences("presentation", 0) }
+    val configuration = context.userConfiguration
     val cloudState by cloudSettings.state.collectAsStateWithLifecycle()
     val source = session.source
     val sendMode = session.sendMode
@@ -156,7 +161,7 @@ internal fun VoiceLinkContent(
         }
     }
     SideEffect { session.updateReceiver(state) }
-    var keepAwake by remember { mutableStateOf(preferences.getBoolean("keep_awake", false)) }
+    val keepAwake = configuration.configForDisplay()?.core?.ui?.keepAwake ?: false
     val view = LocalView.current
     // Read the raw IME inset before the Scaffold's imePadding consumes it: the input-assist sheet
     // renders in an overlay window that receives no IME insets of its own.
@@ -173,7 +178,10 @@ internal fun VoiceLinkContent(
         topBar = {
             // Same status-bar spacer on every page and while the IME is open: the bar itself lives
             // inside each page, so its height never changes and typing cannot push it away.
-            if (!quick) Spacer(Modifier.statusBarsPadding())
+            Column {
+                if (!quick) Spacer(Modifier.statusBarsPadding())
+                ConfigurationRecovery(configuration, session)
+            }
         },
         bottomBar = {
             // Keep the bar composed at the window bottom. The IME window slides over it instead of
@@ -253,8 +261,7 @@ internal fun VoiceLinkContent(
                             clientState = state,
                             keepAwake = keepAwake,
                             onKeepAwake = {
-                                keepAwake = it
-                                preferences.edit().putBoolean("keep_awake", it).apply()
+                                configuration.updateCore { core -> core.copy(ui = core.ui.copy(keepAwake = it)) }
                             },
                             onSubpageChange = { settingsSubpage = it },
                             initialRoute = settingsEntry,

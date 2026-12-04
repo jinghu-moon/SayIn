@@ -10,6 +10,7 @@ import java.util.UUID
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
 import seeyuer.sayin.asr.*
 import seeyuer.sayin.data.*
@@ -17,6 +18,7 @@ import seeyuer.sayin.translation.*
 
 class TranslationSessionInstrumentedTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
+    @Before fun resetConfiguration() = resetIsolatedConfiguration()
     private fun main(action: () -> Unit) = instrumentation.runOnMainSync(action)
     private fun waitFor(condition: () -> Boolean) {
         val deadline = System.nanoTime() + 8_000_000_000L
@@ -75,6 +77,9 @@ class TranslationSessionInstrumentedTest {
                 assertTrue(session.selectTranslationDirection(newDirection))
                 assertEquals("English", session.displayedDraft.text)
                 assertEquals(TranslationDirection.Default, session.savedState.translationDirection)
+            }
+            awaitConfigurationWrites()
+            main {
                 session.toggleTranslation()
                 assertEquals("原文", session.displayedDraft.text)
                 engine.result = CompletableDeferred()
@@ -204,7 +209,9 @@ class TranslationSessionInstrumentedTest {
 
     @Test fun newRecordingWaitsForNativeStopBeforeOpeningMicrophone() {
         val engine = Engine(); val recognition = Recognition(); lateinit var session: SpeakSession
-        main { session = session(engine, recognition); session.selectSource(SpeakInputSource.Local); session.translateDraft() }
+        main { session = session(engine, recognition); session.selectSource(SpeakInputSource.Local) }
+        awaitConfigurationWrites()
+        main { session.translateDraft() }
         try {
             waitFor { engine.calls == 1 }
             main { session.start(null); assertEquals(0, recognition.starts); assertTrue(session.preparingToRecord) }
@@ -225,8 +232,10 @@ class TranslationSessionInstrumentedTest {
                 assertTrue(session.canUndo)
                 session.undo(); assertEquals("原文", session.displayedDraft.text); assertNull(session.translation.ticket)
                 session.redo(); assertEquals("Original English", session.displayedDraft.text); assertTrue(session.canSendRepresentation)
-                session.selectSource(SpeakInputSource.Local); session.start(null)
+                session.selectSource(SpeakInputSource.Local)
             }
+            awaitConfigurationWrites()
+            main { session.start(null) }
             waitFor { recognition.starts == 1 }
             main {
                 recognition.state.value = RecognitionState(session = 1, phase = RecognitionPhase.Listening, transcript = "discard")
@@ -249,9 +258,12 @@ class TranslationSessionInstrumentedTest {
             waitFor { engine.calls == 1 }
             engine.result.complete(TranslationResult(TranslationEnd.Complete, "English"))
             waitFor { session.translation.complete }
+            val target = session.translationModels.first { it.id != session.currentTranslationModel.id }
             main {
-                val target = session.translationModels.first { it.id != session.currentTranslationModel.id }
                 assertTrue(session.selectTranslationModel(target.id))
+            }
+            awaitConfigurationWrites()
+            main {
                 assertEquals(target.id, session.currentTranslationModel.id)
                 assertEquals("English", session.displayedDraft.text)
                 assertTrue(session.canSendRepresentation)
@@ -264,7 +276,9 @@ class TranslationSessionInstrumentedTest {
 
     @Test fun recordingPreventsModelSwitchAndDelete() {
         val engine = Engine(); val recognition = Recognition(); lateinit var session: SpeakSession
-        main { session = session(engine, recognition); session.selectSource(SpeakInputSource.Local); session.start(null) }
+        main { session = session(engine, recognition); session.selectSource(SpeakInputSource.Local) }
+        awaitConfigurationWrites()
+        main { session.start(null) }
         try {
             waitFor { recognition.starts == 1 }
             main {

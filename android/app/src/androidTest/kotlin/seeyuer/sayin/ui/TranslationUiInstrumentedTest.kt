@@ -19,6 +19,7 @@ import java.util.UUID
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
@@ -31,6 +32,7 @@ import seeyuer.sayin.ui.settings.TranslationModelSettingsContent
 import top.yukonga.miuix.kmp.basic.Scaffold
 
 class TranslationUiInstrumentedTest {
+    @Before fun resetConfiguration() = resetIsolatedConfiguration()
     private lateinit var session: SpeakSession
     @get:Rule(order = 0) val foreground = object : ExternalResource() {
         override fun before() {
@@ -75,12 +77,15 @@ class TranslationUiInstrumentedTest {
             compose.onNodeWithTag("translation-language-auto").assertDoesNotExist()
             compose.onNodeWithTag("translation-language-search").performTextInput("Japanese")
             compose.onNodeWithTag("translation-language-ja").performClick()
+            awaitConfigurationWrites()
             compose.runOnIdle { assertEquals(TranslationDirection("auto", "ja"), session.translationDirection) }
             compose.onNodeWithTag("translation-source").performClick()
             compose.onNodeWithTag("translation-language-search").performTextInput("français")
             compose.onNodeWithTag("translation-language-fr").performClick()
+            awaitConfigurationWrites()
             compose.runOnIdle { assertEquals(TranslationDirection("fr", "ja"), session.translationDirection) }
             compose.onNodeWithTag("translation-swap").performClick()
+            awaitConfigurationWrites()
             compose.runOnIdle { assertEquals(TranslationDirection("ja", "fr"), session.translationDirection) }
         } finally { compose.runOnIdle { if (::session.isInitialized) session.close() } }
     }
@@ -127,6 +132,7 @@ class TranslationUiInstrumentedTest {
                     }
                 }
             }
+            awaitConfigurationWrites()
             compose.onNodeWithTag("translate-draft").performClick()
             compose.waitUntil(5000) { engine.calls == 1 }
             compose.runOnIdle { engine.partial("The meeting") }

@@ -1,5 +1,7 @@
 package seeyuer.sayin.polish
 
+import kotlinx.serialization.Serializable
+
 import java.security.MessageDigest
 import java.util.Locale
 
@@ -33,6 +35,7 @@ internal enum class PolishTranslateStyle(val id: String, val line: String) {
     val revision: String get() = "translate.style.${id.substringAfterLast('.')}-1"
 }
 
+@Serializable
 internal enum class PolishScene(val id: String, val prompt: String) {
     Chat("chat", "场景补充：即时聊天。保留口语语气、表情、@提及和原有换行，输出可直接发送的短句；句末不加句号（问号、感叹号和句中逗号照常保留）；不添加问候、称呼或签名，不改成邮件腔，不主动分段或列清单。"),
     Email("email", "场景补充：邮件或正式消息。保留原文的事实、称呼和署名，只做必要的标点和句子完整性修正；不编造收件人、主题、称呼或结尾，不添加客套话，不主动提升正式程度。"),

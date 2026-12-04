@@ -127,13 +127,7 @@ internal class PolishClient(
         return builder.build()
     }
 
-    private fun endpoint(): String {
-        val base = config.normalizedBaseUrl
-        return when (config.protocol) {
-            PolishProtocol.Chat -> if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
-            PolishProtocol.Messages -> if (base.endsWith("/messages")) base else "$base/messages"
-        }
-    }
+    private fun endpoint(): String = seeyuer.sayin.config.polishRequestUrl(config.normalizedBaseUrl, config.protocol)
 
     private fun chatBody(system: String, user: String, maxTokens: Int, stream: Boolean): JSONObject {
         val body = JSONObject()

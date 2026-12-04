@@ -6,12 +6,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
+import seeyuer.sayin.config.AppConfig
+import seeyuer.sayin.config.AuthScope
+import seeyuer.sayin.config.ConfigStoreState
+import seeyuer.sayin.config.PolishPreferences
+import seeyuer.sayin.config.PolishProfile
+import seeyuer.sayin.config.ServiceAccount
+import seeyuer.sayin.config.ServiceSecret
+import seeyuer.sayin.config.canonicalPolishUrl
+import seeyuer.sayin.config.updateCore
+import seeyuer.sayin.config.userConfiguration
 
 internal sealed interface PolishTestState {
     data object Idle : PolishTestState
@@ -20,14 +29,12 @@ internal sealed interface PolishTestState {
     data class Failure(val kind: PolishFailure) : PolishTestState
 }
 
-internal class PolishManager(context: Context) {
+internal class PolishManager(context: Context, private val scope: CoroutineScope) {
     private val appContext = context.applicationContext
-    private val configStore = PolishConfigStore(appContext)
+    private val repository = appContext.userConfiguration
     private val usageStore = PolishUsageStore(appContext)
     private val catalogStore = PolishCatalogStore.shared(appContext)
     val catalogState = catalogStore.state
-    private val preferences = appContext.getSharedPreferences("polish", Context.MODE_PRIVATE)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     var state by mutableStateOf<PolishConfigState>(PolishConfigState.Missing)
         private set
@@ -40,6 +47,7 @@ internal class PolishManager(context: Context) {
     private var testGeneration = 0
     private val usageChanges = MutableStateFlow(0L)
     val usageVersion = usageChanges.asStateFlow()
+    private var writingConfigurations = false
     var saving by mutableStateOf(true)
         private set
     var configWriteFailed by mutableStateOf(false)
@@ -61,21 +69,15 @@ internal class PolishManager(context: Context) {
     var customModelsError by mutableStateOf<String?>(null)
         private set
     var onConfigurationChanged: (() -> Unit)? = null
-    var targetLanguage by mutableStateOf(preferences.getString("target_language", "en") ?: "en")
+    private var selectedPreferences by mutableStateOf(PolishPreferences())
+    val targetLanguage get() = selectedPreferences.targetLanguage
+    val appRulesEnabled get() = selectedPreferences.appRulesEnabled
+    val appRules get() = selectedPreferences.appRules
+    val customRewrite get() = selectedPreferences.customRewrite
+    var hotwords by mutableStateOf("")
         private set
-    var appRulesEnabled by mutableStateOf(preferences.getBoolean("app_rules", true))
-        private set
-    var appRules by mutableStateOf<Map<String, PolishScene>>(loadAppRules())
-        private set
-    var customRewrite by mutableStateOf(preferences.getString("custom_rewrite", "").orEmpty())
-        private set
-    var hotwords by mutableStateOf(preferences.getString("hotwords", "").orEmpty())
-        private set
-    var streamingPreview by mutableStateOf(preferences.getBoolean("streaming_preview", false))
-        private set
-    var autoPolish by mutableStateOf(false)
-        private set
-    private var autoFingerprint: String? = preferences.getString("auto_fingerprint", null)
+    val streamingPreview get() = selectedPreferences.streaming
+    val autoPolish get() = selectedPreferences.auto
     private var customModelsGeneration = 0
     private var modelListConfig by mutableStateOf<PolishConfig?>(null)
 
@@ -87,31 +89,45 @@ internal class PolishManager(context: Context) {
         modelListConfig = null
     }
 
-    val config: PolishConfig? get() = configurations.firstOrNull { it.id == activeId }
+    val config: PolishConfig? get() = configurations.firstOrNull { it.id == activeId && it.key.isNotBlank() }
     val ready: Boolean get() = config != null
-    val autoPolishBound: Boolean get() = autoPolish && config != null && autoFingerprint == config?.fingerprint
+    val autoPolishBound: Boolean get() = autoPolish && ready
 
     init {
         scope.launch {
-            when (val loaded = withContext(Dispatchers.IO) { configStore.load() }) {
-                PolishConfigLoad.Missing -> {
-                    configurations = emptyList(); activeId = null; state = PolishConfigState.Missing
-                }
-                PolishConfigLoad.Corrupt -> {
-                    configurations = emptyList(); activeId = null; state = PolishConfigState.Corrupt
-                }
-                is PolishConfigLoad.Ready -> {
-                    configurations = loaded.set.configurations
-                    activeId = loaded.set.activeId
-                    state = loaded.set.active?.let { PolishConfigState.Ready(it) } ?: PolishConfigState.Missing
+            repository.state.collect { committed ->
+                when (committed) {
+                    is ConfigStoreState.Ready -> {
+                        publish(committed.envelope.config)
+                        if (!writingConfigurations) saving = false
+                    }
+                    is ConfigStoreState.Unavailable -> {
+                        publish(AppConfig())
+                        state = PolishConfigState.Corrupt
+                        saving = false
+                    }
+                    ConfigStoreState.Loading -> Unit
                 }
             }
-            saving = false
+        }
+        scope.launch {
             runCatching { withContext(Dispatchers.IO) { usageStore.recover() } }
             usageChanges.update { it + 1 }
             catalogStore.initialize()
-            autoPolish = preferences.getBoolean("auto", false) &&
-                config?.fingerprint == autoFingerprint
+        }
+    }
+
+    private fun publish(value: AppConfig) {
+        val previous = config
+        val oldList = configurations
+        selectedPreferences = value.core.polish
+        hotwords = value.lexicon.polishHotwords
+        configurations = selectedPreferences.profiles.mapNotNull { profile -> value.account(profile.accountId)?.polishConfig(profile) }
+        activeId = selectedPreferences.activeId
+        state = config?.let { PolishConfigState.Ready(it) } ?: PolishConfigState.Missing
+        if (previous != config) onConfigurationChanged?.invoke()
+        if (oldList != configurations) {
+            resetEditorResults()
             syncCatalogWork()
         }
     }
@@ -127,7 +143,8 @@ internal class PolishManager(context: Context) {
         modelListConfig == modelListBinding(config) && customModelsError != null
 
     fun refreshCustomModels(config: PolishConfig) {
-        if (!config.provider.usesGateway || config.protocol != PolishProtocol.Chat) return
+        if (!config.provider.usesGateway || config.protocol != PolishProtocol.Chat ||
+            requestAccount(config)?.secret == null) return
         invalidateCustomModels()
         val generation = customModelsGeneration
         modelListConfig = modelListBinding(config)
@@ -166,50 +183,32 @@ internal class PolishManager(context: Context) {
     }
 
     fun reload() {
+        val read = repository.retryRead()
         scope.launch {
-            when (val loaded = withContext(Dispatchers.IO) { configStore.load() }) {
-                PolishConfigLoad.Missing -> {
-                    configurations = emptyList(); activeId = null; state = PolishConfigState.Missing
-                }
-                PolishConfigLoad.Corrupt -> {
-                    configurations = emptyList(); activeId = null; state = PolishConfigState.Corrupt
-                }
-                is PolishConfigLoad.Ready -> {
-                    configurations = loaded.set.configurations
-                    activeId = loaded.set.activeId
-                    state = loaded.set.active?.let { PolishConfigState.Ready(it) } ?: PolishConfigState.Missing
-                }
-            }
-            configWriteFailed = false
-            testedConfig = null
-            testState = PolishTestState.Idle
+            configWriteFailed = read.await().isFailure
+            resetEditorResults()
         }
     }
 
     fun selectConfig(id: String) {
         if (activeId == id || configurations.none { it.id == id }) return
-        persistConfigurations(configurations, id)
+        persistConfiguration { current ->
+            val preferences = current.core.polish
+            if (preferences.profiles.none { it.accountId == id }) current
+            else current.copy(core = current.core.copy(polish = preferences.copy(activeId = id, auto = false)))
+        }
     }
 
     fun updateTargetLanguage(value: String) {
-        if (PolishPrompts.validateTargetLanguage(value) != null) return
-        targetLanguage = value
-        preferences.edit().putString("target_language", value).apply()
+        if (PolishPrompts.validateTargetLanguage(value) == null) updatePreferences { it.copy(targetLanguage = value) }
     }
 
-    fun updateAppRules(value: Boolean) {
-        appRulesEnabled = value
-        preferences.edit().putBoolean("app_rules", value).apply()
-    }
+    fun updateAppRules(value: Boolean) { updatePreferences { it.copy(appRulesEnabled = value) } }
 
     fun updateAppRule(application: String, scene: PolishScene?) {
         val key = application.trim().lowercase(java.util.Locale.ROOT)
         if (key.isBlank()) return
-        val next = if (scene == null) appRules - key else appRules + (key to scene)
-        appRules = next
-        val json = org.json.JSONObject()
-        next.forEach { (name, value) -> json.put(name, value.id) }
-        preferences.edit().putString("app_rules_map", json.toString()).apply()
+        updatePreferences { old -> old.copy(appRules = if (scene == null) old.appRules - key else old.appRules + (key to scene)) }
     }
 
     fun sceneFor(application: String?): PolishScene? {
@@ -219,80 +218,80 @@ internal class PolishManager(context: Context) {
         return PolishScene.forApplication(application)
     }
 
-    private fun loadAppRules(): Map<String, PolishScene> = runCatching {
-        val raw = preferences.getString("app_rules_map", null) ?: return emptyMap()
-        val json = org.json.JSONObject(raw)
-        buildMap {
-            val iterator = json.keys()
-            while (iterator.hasNext()) {
-                val key = iterator.next()
-                PolishScene.entries.firstOrNull { it.id == json.optString(key) }?.let { put(key, it) }
-            }
-        }
-    }.getOrDefault(emptyMap())
-
-    fun updateCustomRewrite(value: String) {
-        customRewrite = value.take(2000)
-        preferences.edit().putString("custom_rewrite", customRewrite).apply()
-    }
+    fun updateCustomRewrite(value: String) { updatePreferences { it.copy(customRewrite = value.take(2000)) } }
 
     fun updateHotwords(value: String) {
-        hotwords = value.take(1000)
-        preferences.edit().putString("hotwords", hotwords).apply()
+        repository.update { it.copy(lexicon = it.lexicon.copy(polishHotwords = value.take(1000))) }
     }
 
-    fun updateStreamingPreview(value: Boolean) {
-        streamingPreview = value
-        preferences.edit().putBoolean("streaming_preview", value).apply()
-    }
+    fun updateStreamingPreview(value: Boolean) { updatePreferences { it.copy(streaming = value) } }
 
     fun updateAutoPolish(value: Boolean) {
-        if (value && config == null) return
-        autoPolish = value
-        autoFingerprint = if (value) config?.fingerprint else null
-        preferences.edit().putBoolean("auto", value)
-            .putString("auto_fingerprint", autoFingerprint).apply()
+        if (!value || ready) updatePreferences { it.copy(auto = value && it.activeId != null) }
     }
+
+    private fun updatePreferences(change: (PolishPreferences) -> PolishPreferences) =
+        repository.updateCore { it.copy(polish = change(it.polish)) }
 
     fun save(config: PolishConfig, activateIfUnselected: Boolean = true, onSaved: (String?) -> Unit = {}) {
         if (saving) return
         val error = config.validate()
         if (error != null) { onSaved(error); return }
+        val url = canonicalPolishUrl(config.baseUrl) ?: run { onSaved("url"); return }
         val old = configurations.firstOrNull { it.id == config.id }
         if (old == null && configurations.size >= 32) { onSaved("limit"); return }
-        val stored = config.copy(revision = (old?.revision ?: 0L) + 1, name = config.name.ifBlank { config.model })
-        val next = if (old == null) configurations + stored else configurations.map { if (it.id == stored.id) stored else it }
-        persistConfigurations(next, activeId ?: stored.id.takeIf { activateIfUnselected }, onSaved)
+        val scope = AuthScope.Polish(config.provider, config.protocol, config.auth, url)
+        persistConfiguration(onSaved) { current ->
+            val before = current.core.polish
+            val previous = current.account(config.id)
+            if (previous != null && previous.scope !is AuthScope.Polish) return@persistConfiguration current
+            val previousProfile = before.profiles.firstOrNull { it.accountId == config.id }
+            val account = ServiceAccount(config.id, config.name.ifBlank { config.model }, scope, ServiceSecret.Key(config.key))
+                .forEditedScope(previous)
+            val profile = PolishProfile(config.id, config.model.trim(), config.apiVersion, config.maxTokensField, config.thinking,
+                (previousProfile?.revision ?: 0L) + 1)
+            val profiles = if (previousProfile == null) before.profiles + profile
+                else before.profiles.map { if (it.accountId == config.id) profile else it }
+            val active = before.activeId ?: config.id.takeIf { activateIfUnselected }
+            val preferences = before.copy(profiles = profiles, activeId = active,
+                auto = before.auto && before.activeId == active && active != config.id)
+            val translation = current.core.translation
+            val compatible = translation.accounts.filter { (provider, id) ->
+                id != account.id || provider.endpoint(account.polishConfig(profile, eligibilityOnly = true)) != null
+            }
+            current.copy(
+                core = current.core.copy(polish = preferences, translation = translation.copy(accounts = compatible)),
+                accounts = current.accounts.filterNot { it.id == account.id } + account,
+            )
+        }
     }
 
     fun deleteConfig(id: String, onSaved: (String?) -> Unit = {}) {
         if (configurations.none { it.id == id }) return
-        persistConfigurations(configurations.filterNot { it.id == id }, activeId.takeUnless { it == id }, onSaved)
+        persistConfiguration(onSaved) { current ->
+            val before = current.core.polish
+            val active = before.activeId.takeUnless { it == id }
+            val preferences = before.copy(profiles = before.profiles.filterNot { it.accountId == id },
+                activeId = active, auto = before.auto && active != null)
+            val translation = current.core.translation
+            current.copy(
+                core = current.core.copy(polish = preferences, translation = translation.copy(accounts = translation.accounts.filterValues { it != id })),
+                accounts = current.accounts.filterNot { it.id == id },
+            )
+        }
     }
 
-    private fun persistConfigurations(next: List<PolishConfig>, nextActive: String?, onSaved: (String?) -> Unit = {}) {
+    private fun persistConfiguration(onSaved: (String?) -> Unit = {}, change: (AppConfig) -> AppConfig) {
         if (saving) return
         saving = true
+        writingConfigurations = true
         configWriteFailed = false
-        val previous = config
+        val savingConfig = repository.update(change)
         scope.launch {
-            val result = runCatching {
-                withContext(Dispatchers.IO) {
-                    if (next.isEmpty()) configStore.clear()
-                    else configStore.save(PolishConfigSet(next, nextActive))
-                }
-            }
-            if (result.isSuccess) {
-                configurations = next
-                activeId = nextActive
-                state = config?.let { PolishConfigState.Ready(it) } ?: PolishConfigState.Missing
-                if (previous != config) {
-                    updateAutoPolish(false)
-                    onConfigurationChanged?.invoke()
-                }
-                syncCatalogWork()
-            }
+            val result = savingConfig.await()
+            result.getOrNull()?.let { publish(it.config) }
             configWriteFailed = result.isFailure
+            writingConfigurations = false
             saving = false
             onSaved(if (result.isSuccess) null else "write")
         }
@@ -308,11 +307,19 @@ internal class PolishManager(context: Context) {
         testGeneration++
     }
 
+    private fun requestAccount(config: PolishConfig): ServiceAccount? {
+        val url = canonicalPolishUrl(config.baseUrl) ?: return null
+        val committed = repository.committed?.config ?: return null
+        val account = ServiceAccount(config.id, config.name, AuthScope.Polish(config.provider, config.protocol, config.auth, url),
+            ServiceSecret.Key(config.key))
+        return account.forEditedScope(committed.account(config.id))
+    }
+
     fun test(config: PolishConfig) {
         if (testResultFor(config) == PolishTestState.Testing) return
         val generation = ++testGeneration
         testedConfig = config
-        testState = if (config.validate() == null) PolishTestState.Testing
+        testState = if (config.validate() == null && requestAccount(config)?.secret != null) PolishTestState.Testing
             else PolishTestState.Failure(PolishFailure.MissingConfig)
         if (testState != PolishTestState.Testing) return
         scope.launch {

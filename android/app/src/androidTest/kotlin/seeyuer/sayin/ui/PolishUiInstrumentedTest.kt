@@ -1,5 +1,8 @@
 package seeyuer.sayin.ui
 
+import kotlinx.coroutines.runBlocking
+import seeyuer.sayin.config.userConfiguration
+
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
@@ -90,9 +93,10 @@ class PolishUiInstrumentedTest {
                 compose.onNodeWithTag("polish-save").performScrollTo().performClick()
                 compose.waitUntil(5_000) { session.polish.configurations.size == before + index + 1 && !session.polish.saving }
             }
-            val loaded = seeyuer.sayin.polish.PolishConfigStore(compose.activity).load() as seeyuer.sayin.polish.PolishConfigLoad.Ready
-            assertEquals(listOf("Audit A", "Audit B"), loaded.set.configurations.takeLast(2).map { it.name })
-            assertEquals(listOf("first-key", "second-key"), loaded.set.configurations.takeLast(2).map { it.key })
+            val loaded = runBlocking { compose.activity.userConfiguration.retryRead().await().getOrThrow().config }
+            val descriptions = loaded.core.polish.profiles.takeLast(2).map { loaded.account(it.accountId)!!.polishConfig(it)!! }
+            assertEquals(listOf("Audit A", "Audit B"), descriptions.map { it.name })
+            assertEquals(listOf("first-key", "second-key"), descriptions.map { it.key })
         } finally {
             session.close()
         }

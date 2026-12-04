@@ -1595,6 +1595,16 @@
     <string name="clear_target_timeout">The computer did not respond in time. Check again.</string>
     <string name="clear_target_windows_terminal">Windows Terminal does not support clearing from SayIn yet. Use a standalone PowerShell console with the SayIn integration enabled.</string>
     <string name="clear_target_unsupported_application">This input field does not support clearing from SayIn.</string>
+    <string name="configuration_unavailable">Can’t read configuration</string>
+    <string name="configuration_recovery_description">Try reading the configuration again, or reset it to restore from a backup.</string>
+    <string name="configuration_cleanup_pending">Older configuration still needs to be removed.</string>
+    <string name="configuration_save_failed">Couldn’t save the change. Try changing the setting again.</string>
+    <string name="configuration_retry">Retry</string>
+    <string name="configuration_dismiss">Dismiss</string>
+    <string name="configuration_reset">Reset configuration</string>
+    <string name="configuration_reset_description">This clears settings, service credentials, and your phrase and terminology lists. Pairing, drafts, history, and the send queue stay on this phone.</string>
+    <string name="configuration_busy">Finish recording or loading the model, then try again.</string>
+    <string name="configuration_operation_failed">The configuration still can’t be read. Try again or reset it.</string>
 </resources>
 
 

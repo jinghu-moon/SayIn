@@ -63,7 +63,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import seeyuer.sayin.R
 import seeyuer.sayin.asr.CloudConfiguration
-import seeyuer.sayin.asr.CloudConfigurationStore
+import seeyuer.sayin.config.userConfiguration
+import kotlinx.coroutines.runBlocking
 import seeyuer.sayin.asr.CloudPrice
 import seeyuer.sayin.asr.CloudProvider
 import seeyuer.sayin.asr.CloudSettings
@@ -139,8 +140,8 @@ class MobileShellInstrumentedTest {
     }
 
     @Test fun cloudServiceListShowsAllProvidersAndSeparatesEditingFromSelection() {
-        val store = CloudConfigurationStore(context)
-        val original = store.load()
+        val repository = context.userConfiguration
+        val original = runBlocking { repository.readCommittedSnapshot().await().getOrThrow().config }
         val settings = compose.runOnUiThread { CloudSettings(context.applicationContext as android.app.Application) }
         var detail by mutableStateOf<CloudProvider?>(null)
         var openedPrice: String? = null
@@ -200,8 +201,8 @@ class MobileShellInstrumentedTest {
             compose.onNodeWithTag("cloud-qwen-key").assertDoesNotExist()
             val tencent = TencentCredentials("1251234567", "testTencentId", "tencent-test-secret")
             compose.runOnIdle { settings.saveCredentials(CloudProvider.Tencent) { tencent } }
-            compose.waitUntil(5_000) { !settings.state.value.busy && settings.state.value.profiles.tencent === tencent }
-            assertEquals(CloudProvider.Doubao, store.load()?.selected)
+            compose.waitUntil(5_000) { !settings.state.value.busy && settings.state.value.profiles.tencent?.appId == tencent.appId }
+            assertEquals(CloudProvider.Doubao, runBlocking { repository.readCommittedSnapshot().await().getOrThrow().config.core.asr.provider })
             compose.runOnIdle { detail = null }
             compose.onNodeWithTag("cloud-use-TencentGeneral").performClick()
             compose.waitUntil(5_000) { !settings.state.value.busy && settings.state.value.profiles.selected == CloudProvider.TencentGeneral }
@@ -212,10 +213,13 @@ class MobileShellInstrumentedTest {
             compose.onNodeWithTag("cloud-tencent-app-id").assertExists()
             compose.onNodeWithTag("cloud-cost-TencentGeneral").assertExists()
             compose.onNode(hasText("16k_zh")).assertExists()
-            assertEquals(CloudProvider.TencentGeneral, store.load()?.selected)
-            assertSame(tencent, settings.state.value.config?.credentials)
+            assertEquals(CloudProvider.TencentGeneral, runBlocking { repository.readCommittedSnapshot().await().getOrThrow().config.core.asr.provider })
+            val selected = settings.state.value.config?.credentials as TencentCredentials
+            assertEquals(tencent.appId, selected.appId)
+            assertEquals(tencent.secretId, selected.secretId)
+            assertEquals(tencent.secretKey, selected.secretKey)
         } finally {
-            if (original == null) store.clear() else store.save(original)
+            runBlocking { repository.update { original }.await().getOrThrow() }
         }
     }
 
@@ -464,6 +468,7 @@ class MobileShellInstrumentedTest {
             }
             compose.onNodeWithTag("nav-Settings").performClick()
             compose.onNodeWithText(context.getString(R.string.settings_translation)).performClick()
+            compose.waitUntil(5_000) { currentTestSession.localModels.initialized }
             compose.onNodeWithTag("local-model-card-${hy.id}").assertExists()
             compose.onNodeWithTag("local-model-use-${hy.id}").assertDoesNotExist()
             compose.onNodeWithTag("translation-manage-models").assertExists()
@@ -471,11 +476,13 @@ class MobileShellInstrumentedTest {
                 compose.onNodeWithTag("local-model-use-${it.id}").assertDoesNotExist()
             }
             compose.onNodeWithTag("local-model-use-${index.id}").performScrollTo().performClick()
+            awaitConfigurationWrites()
             compose.onNodeWithTag("local-model-card-${index.id}").assertExists()
             compose.onNodeWithTag("local-model-use-${index.id}").assertDoesNotExist()
             compose.onNodeWithTag("local-model-card-${hy.id}").assertDoesNotExist()
             compose.onNodeWithTag("local-model-use-${hy.id}").assertExists()
             compose.onNodeWithTag("local-model-use-${hy.id}").performScrollTo().performClick()
+            awaitConfigurationWrites()
             compose.onNodeWithTag("local-model-card-${hy.id}").assertExists()
             compose.onNodeWithTag("local-model-use-${index.id}").assertExists()
         } finally {
@@ -534,6 +541,7 @@ class MobileShellInstrumentedTest {
     }
     @get:Rule(order = 1) val compose = createAndroidComposeRule<ComponentActivity>()
     @Before fun keepTestActivityVisible() {
+        resetIsolatedConfiguration()
         compose.runOnUiThread {
             compose.activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
@@ -877,6 +885,7 @@ class MobileShellInstrumentedTest {
         compose.runOnIdle { assertEquals(SpeakInputSource.Cloud, currentTestSession.lastVoiceSource) }
         screenshot("recognition-segments-dark")
         compose.runOnIdle { currentTestSession.selectSource(SpeakInputSource.Keyboard) }
+        awaitConfigurationWrites()
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.waitForIdle()
         compose.onNodeWithTag("nav-Speak").performClick()
@@ -1032,6 +1041,7 @@ class MobileShellInstrumentedTest {
                 DraftToolEntry(it.tool, it.tool in setOf(DraftTool.Assist, DraftTool.Image, DraftTool.Clear))
             })
             DraftTools.setSide(context, DraftToolSurface.Page, DraftToolSide.Start)
+            awaitConfigurationWrites()
             setTestContent {
                 VoiceLinkTheme {
                     TestSpeakPage(ready(), TextFieldValue("保留草稿"), {}, {}, SpeakInputSource.Keyboard, {},
@@ -1041,7 +1051,7 @@ class MobileShellInstrumentedTest {
             val startLeft = compose.onNodeWithTag("open-assist").fetchSemanticsNode().boundsInRoot.left
             screenshot("draft-toolbar-short-start")
             compose.runOnIdle { DraftTools.setSide(context, DraftToolSurface.Page, DraftToolSide.End) }
-            compose.waitForIdle()
+            awaitConfigurationWrites()
             val endLeft = compose.onNodeWithTag("open-assist").fetchSemanticsNode().boundsInRoot.left
             screenshot("draft-toolbar-short-end")
             assertTrue("an end-aligned short row moves the first tool to the other edge", endLeft > startLeft + 100f)
@@ -1083,7 +1093,9 @@ class MobileShellInstrumentedTest {
             compose.onNodeWithTag("draft-side-right").assertDoesNotExist()
             fun toggleOff(id: String) {
                 val tag = "draft-tool-tile-$id"
-                revealDraftTool(tag).assertIsOn().performClick().assertIsOff()
+                val tile = revealDraftTool(tag).assertIsOn().performClick()
+                awaitConfigurationWrites()
+                tile.assertIsOff()
             }
             // Leave three tools visible to reveal the short-row options.
             defaultDraftTools().filter { it.visible && it.tool !in setOf(DraftTool.Assist, DraftTool.Image, DraftTool.Clear) }
@@ -1098,11 +1110,11 @@ class MobileShellInstrumentedTest {
             compose.onNodeWithTag("draft-side-right").assertExists()
             screenshot("draft-toolbar-settings")
             compose.onNodeWithTag("draft-side-right").performClick()
-            compose.waitForIdle()
+            awaitConfigurationWrites()
             assertEquals(DraftToolSide.End, DraftTools.sideFor(DraftToolSurface.Page).value)
             reset.performScrollTo()
             reset.assertIsEnabled().performClick()
-            compose.waitForIdle()
+            awaitConfigurationWrites()
             reset.assertIsNotEnabled()
             assertEquals(defaultDraftTools(), DraftTools.entriesFor(DraftToolSurface.Page).value)
             assertEquals(DraftTool.entries.map { it.id }, DraftTools.entriesFor(DraftToolSurface.Page).value.map { it.tool.id })
@@ -1119,9 +1131,11 @@ class MobileShellInstrumentedTest {
             val copy = revealDraftTool("draft-tool-tile-copy")
             val copyBounds = copy.assertIsOn().fetchSemanticsNode().boundsInRoot
             copy.performTouchInput { click() }
+            awaitConfigurationWrites()
             assertEquals(copyBounds, copy.assertIsOff().fetchSemanticsNode().boundsInRoot)
             assertFalse(DraftTools.entriesFor(DraftToolSurface.Quick).value.first { it.tool == DraftTool.Copy }.visible)
             copy.performTouchInput { click() }
+            awaitConfigurationWrites()
             assertEquals(copyBounds, copy.assertIsOn().fetchSemanticsNode().boundsInRoot)
             assertEquals(defaultQuickDraftTools(), DraftTools.entriesFor(DraftToolSurface.Quick).value)
             assertEquals(pageBeforeQuickEdit, DraftTools.entriesFor(DraftToolSurface.Page).value)
@@ -1129,8 +1143,11 @@ class MobileShellInstrumentedTest {
             reset.assertIsNotEnabled()
             revealDraftTool("draft-tool-tile-copy")
             copy.performTouchInput { click() }
+            awaitConfigurationWrites()
             reset.performScrollTo()
-            reset.assertIsEnabled().performClick().assertIsNotEnabled()
+            reset.assertIsEnabled().performClick()
+            awaitConfigurationWrites()
+            reset.assertIsNotEnabled()
             assertEquals(defaultQuickDraftTools(), DraftTools.entriesFor(DraftToolSurface.Quick).value)
             assertEquals(DraftToolSide.Start, DraftTools.sideFor(DraftToolSurface.Quick).value)
             screenshot("draft-toolbar-quick-settings")
@@ -1207,21 +1224,25 @@ class MobileShellInstrumentedTest {
                 screenshot("send-mode-sheet-$surface-manual")
                 override.assertDoesNotExist()
                 automatic.performClick()
+                awaitConfigurationWrites()
                 automatic.assertIsSelected()
                 wait.assertIsDisplayed().assertIsEnabled()
                 wait.performSemanticsAction(SemanticsActions.SetProgress) { it(newDelay.toFloat()) }
+                awaitConfigurationWrites()
                 screenshot("send-mode-sheet-$surface-automatic")
                 compose.runOnIdle {
                     assertEquals(SpeakSendMode.Automatic, currentTestSession.sendMode)
                     assertEquals(newDelay, currentTestSession.autoSendSeconds)
                     currentTestSession.setAppSendPolicy("Test editor", AppSendPolicy.Manual)
                 }
+                awaitConfigurationWrites()
                 override.assertIsDisplayed()
                 compose.runOnIdle {
                     assertEquals(SpeakSendMode.Manual, currentTestSession.effectiveSendMode())
                     currentTestSession.setAppSendPolicy("Test editor", AppSendPolicy.Inherit)
                 }
                 manual.performClick()
+                awaitConfigurationWrites()
                 wait.assertIsDisplayed().assertIsNotEnabled()
                 compose.onNodeWithText(context.getString(R.string.settings_send_policy_seconds, newDelay)).assertIsDisplayed()
                 compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
@@ -1281,13 +1302,16 @@ class MobileShellInstrumentedTest {
                 val cloud = compose.onNodeWithTag("engine-cloud")
                 val local = compose.onNodeWithTag("engine-local")
                 cloud.performClick()
+                awaitConfigurationWrites()
                 compose.mainClock.advanceTimeBy(1_000)
                 cloud.assertIsSelected()
                 compose.onNodeWithText(context.getString(R.string.settings_cloud_upload_note)).assertIsDisplayed()
                 local.performClick()
+                awaitConfigurationWrites()
                 compose.mainClock.advanceTimeBy(1_000)
                 local.assertIsSelected()
                 cloud.performClick()
+                awaitConfigurationWrites()
                 compose.mainClock.advanceTimeBy(1_000)
                 cloud.assertIsSelected()
                 compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
@@ -1307,6 +1331,7 @@ class MobileShellInstrumentedTest {
             ))
             compose.onNodeWithTag("engine").assert(!hasText(context.getString(R.string.speak_source_cloud)))
             compose.onNodeWithTag("engine").performTouchInput { longClick() }
+            awaitConfigurationWrites()
             compose.onNodeWithTag("engine-picker").assertDoesNotExist()
             compose.onNodeWithText(context.getString(R.string.draft_tool_engine_switched_local)).assertIsDisplayed()
             compose.runOnIdle {
@@ -1493,14 +1518,15 @@ class MobileShellInstrumentedTest {
                 repeat(6) { moveBy((end - start) / 6f, delayMillis = 20) }
                 up()
             }
-            compose.waitForIdle()
+            awaitConfigurationWrites()
             val after = DraftTools.entriesFor(DraftToolSurface.Page).value.map { it.tool.id }
             assertTrue("dragging must persist a new order", after != before)
             assertTrue("the dragged tool leaves its first slot", after.indexOf(DraftTool.Assist.id) > 0)
             assertFalse(previewAssistPrecedesImage())
-            DraftTools.init(context)
-            assertEquals(after, DraftTools.entriesFor(DraftToolSurface.Page).value.map { it.tool.id })
+            val saved = runBlocking { context.userConfiguration.retryRead().await().getOrThrow() }
+            assertEquals(after, saved.config.core.ui.home.tools.map { it.tool.id })
             revealDraftTool("draft-tool-tile-assist").assertIsOn().performClick()
+            awaitConfigurationWrites()
             grip.assertIsOff()
             compose.onNodeWithTag("draft-preview-tool-assist").assertDoesNotExist()
             val hiddenStart = grip.fetchSemanticsNode().boundsInRoot.center
@@ -1514,9 +1540,11 @@ class MobileShellInstrumentedTest {
                 repeat(6) { moveBy((hiddenEnd - hiddenStart) / 6f, delayMillis = 20) }
                 up()
             }
+            awaitConfigurationWrites()
             grip.assertIsOff()
             assertEquals(before, DraftTools.entriesFor(DraftToolSurface.Page).value.map { it.tool.id })
             grip.performTouchInput { click() }
+            awaitConfigurationWrites()
             grip.assertIsOn()
             assertTrue(previewAssistPrecedesImage())
             screenshot("draft-toolbar-reordered")
@@ -1548,7 +1576,7 @@ class MobileShellInstrumentedTest {
                     useUnmergedTree = true,
                 )
                     .performSemanticsAction(SemanticsActions.SetProgress) { it(value) }
-                compose.waitForIdle()
+                awaitConfigurationWrites()
             }
             fun preview() = compose.onNodeWithTag("draft-text-preview").assertIsDisplayed()
             fun previewLayout(): TextLayoutResult {
@@ -1561,7 +1589,7 @@ class MobileShellInstrumentedTest {
                 list.performScrollToNode(hasTestTag(tag))
                 compose.onNodeWithTag(tag).performClick()
                 compose.onNode(hasText(context.getString(option)) and hasClickAction()).performClick()
-                compose.waitForIdle()
+                awaitConfigurationWrites()
             }
             fun selectAlignment(option: Int) = selectDraftOption("settings-draft-text-alignment", option)
             fun selectAlgorithm(option: Int) = selectDraftOption("settings-draft-line-break", option)
@@ -1630,10 +1658,11 @@ class MobileShellInstrumentedTest {
             assertTrue("Android 版" in previewOn.text)
             list.performScrollToNode(hasTestTag(spacingTag))
             compose.onNodeWithTag(spacingTag).performClick()
+            awaitConfigurationWrites()
             val previewOff = previewLayout().layoutInput.text
             assertTrue("Android版" in previewOff.text)
             selectAlgorithm(R.string.settings_draft_line_break_knuth_plass)
-            compose.runOnIdle { DraftTextAppearance.init(context) }
+            runBlocking { context.userConfiguration.retryRead().await().getOrThrow() }
             assertEquals(
                 DraftTextSettings(1.2f, 1.4f, DraftTextAlignment.Center, paragraphSpacing = 10,
                     mixedScriptSpacing = false, lineBreakAlgorithm = DraftLineBreakAlgorithm.KnuthPlass),
@@ -1644,7 +1673,7 @@ class MobileShellInstrumentedTest {
 
             list.performScrollToNode(hasTestTag("settings-draft-text-reset"))
             compose.onNodeWithTag("settings-draft-text-reset").performClick()
-            compose.waitForIdle()
+            awaitConfigurationWrites()
             assertEquals(DraftTextSettings(), DraftTextAppearance.settingsFor(DraftToolSurface.Quick).value)
             assertTrue("Android 版" in previewLayout().layoutInput.text.text)
             assertEquals(DraftTextSettings(1.5f, 2f, DraftTextAlignment.Justify, paragraphSpacing = 24,
@@ -1889,11 +1918,13 @@ class MobileShellInstrumentedTest {
 
     private fun enableAutomaticSending() {
         compose.runOnIdle { currentTestSession.changeSendMode(SpeakSendMode.Automatic) }
+        awaitConfigurationWrites()
     }
 
     private fun selectRecognitionEngine(source: SpeakInputSource) {
         val label = if (source == SpeakInputSource.Cloud) R.string.settings_engine_cloud else R.string.settings_engine_local
         compose.onNode(hasText(context.getString(label)) and hasClickAction()).performClick()
+        awaitConfigurationWrites()
     }
 
     private lateinit var currentTestSession: SpeakSession

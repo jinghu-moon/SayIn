@@ -1,5 +1,9 @@
 package seeyuer.sayin.ui.settings
 
+import seeyuer.sayin.config.QuickBallConfig
+import seeyuer.sayin.config.configForDisplay
+import seeyuer.sayin.config.userConfiguration
+
 import android.Manifest
 import android.app.StatusBarManager
 import android.content.ComponentName
@@ -1085,7 +1089,8 @@ private fun BallPage(modifier: Modifier, scroll: androidx.compose.foundation.Scr
     val prefs = remember(context) { context.getSharedPreferences("presentation", 0) }
     var enabled by remember { mutableStateOf(prefs.getBoolean("quick_ball", false) && Settings.canDrawOverlays(context)) }
     var denied by remember { mutableStateOf(false) }
-    var hiddenPackages by remember { mutableStateOf(QuickEntryService.hiddenPackages(context)) }
+    val ball = context.userConfiguration.configForDisplay()?.core?.ui?.ball ?: QuickBallConfig()
+    var hiddenPackages by remember(ball.hiddenApps) { mutableStateOf(ball.hiddenApps) }
     var usageAccess by remember { mutableStateOf(ForegroundApp.hasAccess(context)) }
     var hiddenAppsOpen by remember { mutableStateOf(false) }
     val usageAccessPermission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -1115,7 +1120,6 @@ private fun BallPage(modifier: Modifier, scroll: androidx.compose.foundation.Scr
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 enabled = prefs.getBoolean("quick_ball", false) && Settings.canDrawOverlays(context)
-                hiddenPackages = QuickEntryService.hiddenPackages(context)
                 usageAccess = ForegroundApp.hasAccess(context)
                 if (enabled) denied = false
             }
@@ -1123,14 +1127,14 @@ private fun BallPage(modifier: Modifier, scroll: androidx.compose.foundation.Scr
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    var size by remember { mutableFloatStateOf(QuickEntryService.size(context).toFloat()) }
-    var opacity by remember { mutableFloatStateOf(QuickEntryService.peekAlpha(context) * 100f) }
-    var peek by remember { mutableFloatStateOf(QuickEntryService.peekFraction(context)) }
-    var iconFraction by remember { mutableFloatStateOf(QuickEntryService.iconFraction(context)) }
-    var keepWhole by remember { mutableStateOf(QuickEntryService.keepIconWhole(context)) }
-    var doubleAction by remember { mutableStateOf(QuickEntryService.doubleAction(context)) }
-    var backgroundColor by remember { mutableIntStateOf(QuickEntryService.ballBackground(context)) }
-    var iconColor by remember { mutableIntStateOf(QuickEntryService.ballIcon(context)) }
+    var size by remember(ball.size) { mutableFloatStateOf(ball.size.toFloat()) }
+    var opacity by remember(ball.alpha) { mutableFloatStateOf(ball.alpha * 100f) }
+    var peek by remember(ball.peek) { mutableFloatStateOf(ball.peek) }
+    var iconFraction by remember(ball.iconSize) { mutableFloatStateOf(ball.iconSize) }
+    var keepWhole by remember(ball.keepWhole) { mutableStateOf(ball.keepWhole) }
+    var doubleAction by remember(ball.doubleTap) { mutableStateOf(ball.doubleTap) }
+    var backgroundColor by remember(ball.background) { mutableIntStateOf(ball.background) }
+    var iconColor by remember(ball.icon) { mutableIntStateOf(ball.icon) }
     var customTarget by remember { mutableStateOf<BallColorTarget?>(null) }
     var draftColor by remember { mutableIntStateOf(0) }
     val backgroundOptions = listOf(

@@ -1,17 +1,22 @@
 package seeyuer.sayin.ui
 
+import kotlinx.serialization.Serializable
+
 import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.CoroutineScope
+import seeyuer.sayin.config.observe
+import seeyuer.sayin.config.userConfiguration
 import kotlinx.coroutines.flow.StateFlow
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.util.Locale
 import kotlin.math.roundToInt
 
+@Serializable
 internal enum class DraftTextAlignment(val id: String, val textAlign: TextAlign) {
     Left("left", TextAlign.Left),
     Center("center", TextAlign.Center),
@@ -23,6 +28,7 @@ internal enum class DraftTextAlignment(val id: String, val textAlign: TextAlign)
     }
 }
 
+@Serializable
 internal enum class DraftLineBreakAlgorithm(val id: String) {
     Default("default"),
     HighQuality("high_quality"),
@@ -33,6 +39,7 @@ internal enum class DraftLineBreakAlgorithm(val id: String) {
     }
 }
 
+@Serializable
 internal data class DraftTextSettings(
     val scale: Float = DraftTextAppearance.DEFAULT,
     val lineSpacing: Float = DraftTextAppearance.LINE_SPACING_DEFAULT,
@@ -64,63 +71,43 @@ internal object DraftTextAppearance {
 
     const val PAGE_BASE_SP = 22f
     const val QUICK_BASE_SP = 18f
-    private const val PREFS = "presentation"
+    private lateinit var settings: Map<DraftToolSurface, StateFlow<DraftTextSettings>>
 
-    private val page = MutableStateFlow(DraftTextSettings())
-    private val quick = MutableStateFlow(DraftTextSettings())
+    fun settingsFor(surface: DraftToolSurface): StateFlow<DraftTextSettings> = settings.getValue(surface)
 
-    fun settingsFor(surface: DraftToolSurface): StateFlow<DraftTextSettings> =
-        stateFor(surface)
-
-    private fun stateFor(surface: DraftToolSurface) = if (surface == DraftToolSurface.Page) page else quick
-
-    fun init(context: Context) {
-        val prefs = context.getSharedPreferences(PREFS, 0).all
-        for (surface in DraftToolSurface.entries) {
-            stateFor(surface).value = DraftTextSettings(
-                scale = normalize(prefs[sizeKey(surface)] as? Float),
-                lineSpacing = normalizeLineSpacing(prefs[spacingKey(surface)] as? Float),
-                alignment = DraftTextAlignment.fromId(prefs[alignmentKey(surface)] as? String),
-                paragraphSpacing = normalizeParagraphSpacing((prefs[paragraphSpacingKey(surface)] as? Int)?.toFloat()),
-                mixedScriptSpacing = prefs[mixedScriptSpacingKey(surface)] as? Boolean ?: MIXED_SCRIPT_SPACING_DEFAULT,
-                lineBreakAlgorithm = DraftLineBreakAlgorithm.fromId(prefs[lineBreakKey(surface)] as? String),
-            )
+    fun bind(context: Context, scope: CoroutineScope) {
+        settings = DraftToolSurface.entries.associateWith { surface ->
+            context.userConfiguration.observe(scope, DraftTextSettings()) { it.core.ui.profile(surface).text }
         }
     }
 
     fun setScale(context: Context, surface: DraftToolSurface, scale: Float) =
-        save(context, surface, stateFor(surface).value.copy(scale = scale))
+        update(context, surface) { it.copy(scale = normalize(scale)) }
 
     fun setLineSpacing(context: Context, surface: DraftToolSurface, spacing: Float) =
-        save(context, surface, stateFor(surface).value.copy(lineSpacing = spacing))
+        update(context, surface) { it.copy(lineSpacing = normalizeLineSpacing(spacing)) }
 
     fun setAlignment(context: Context, surface: DraftToolSurface, alignment: DraftTextAlignment) =
-        save(context, surface, stateFor(surface).value.copy(alignment = alignment))
+        update(context, surface) { it.copy(alignment = alignment) }
 
     fun setParagraphSpacing(context: Context, surface: DraftToolSurface, spacing: Int) =
-        save(context, surface, stateFor(surface).value.copy(paragraphSpacing = spacing))
+        update(context, surface) { it.copy(paragraphSpacing = normalizeParagraphSpacing(spacing.toFloat())) }
 
     fun setMixedScriptSpacing(context: Context, surface: DraftToolSurface, enabled: Boolean) =
-        save(context, surface, stateFor(surface).value.copy(mixedScriptSpacing = enabled))
+        update(context, surface) { it.copy(mixedScriptSpacing = enabled) }
 
     fun setLineBreakAlgorithm(context: Context, surface: DraftToolSurface, algorithm: DraftLineBreakAlgorithm) =
-        save(context, surface, stateFor(surface).value.copy(lineBreakAlgorithm = algorithm))
+        update(context, surface) { it.copy(lineBreakAlgorithm = algorithm) }
 
-    fun save(context: Context, surface: DraftToolSurface, settings: DraftTextSettings) {
-        val normalized = settings.copy(
+    private fun update(context: Context, surface: DraftToolSurface, change: (DraftTextSettings) -> DraftTextSettings) =
+        DraftTools.updateProfile(context, surface) { it.copy(text = change(it.text)) }
+
+    fun save(context: Context, surface: DraftToolSurface, settings: DraftTextSettings) = update(context, surface) {
+        settings.copy(
             scale = normalize(settings.scale),
             lineSpacing = normalizeLineSpacing(settings.lineSpacing),
             paragraphSpacing = normalizeParagraphSpacing(settings.paragraphSpacing.toFloat()),
         )
-        context.getSharedPreferences(PREFS, 0).edit()
-            .putFloat(sizeKey(surface), normalized.scale)
-            .putFloat(spacingKey(surface), normalized.lineSpacing)
-            .putString(alignmentKey(surface), normalized.alignment.id)
-            .putInt(paragraphSpacingKey(surface), normalized.paragraphSpacing)
-            .putBoolean(mixedScriptSpacingKey(surface), normalized.mixedScriptSpacing)
-            .putString(lineBreakKey(surface), normalized.lineBreakAlgorithm.id)
-            .apply()
-        stateFor(surface).value = normalized
     }
 
     fun reset(context: Context, surface: DraftToolSurface) = save(context, surface, DraftTextSettings())
@@ -155,22 +142,7 @@ internal object DraftTextAppearance {
         return (value.coerceIn(range) * 10f).roundToInt() / 10f
     }
 
-    private fun sizeKey(surface: DraftToolSurface): String =
-        if (surface == DraftToolSurface.Page) "draft_text_scale" else "quick_draft_text_scale"
 
-    private fun spacingKey(surface: DraftToolSurface): String =
-        if (surface == DraftToolSurface.Page) "draft_line_spacing" else "quick_draft_line_spacing"
-
-    private fun alignmentKey(surface: DraftToolSurface): String =
-        if (surface == DraftToolSurface.Page) "draft_text_alignment" else "quick_draft_text_alignment"
-
-    private fun paragraphSpacingKey(surface: DraftToolSurface): String =
-        if (surface == DraftToolSurface.Page) "draft_paragraph_spacing" else "quick_draft_paragraph_spacing"
-
-    private fun mixedScriptSpacingKey(surface: DraftToolSurface): String =
-        if (surface == DraftToolSurface.Page) "draft_mixed_script_spacing" else "quick_draft_mixed_script_spacing"
-
-    private fun lineBreakKey(surface: DraftToolSurface) = "${surface.id}_draft_line_break"
 }
 
 /** The preview and draft editor render exactly the same text style. */

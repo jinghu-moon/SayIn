@@ -1,8 +1,16 @@
 package seeyuer.sayin.ui
 
+import kotlinx.serialization.Serializable
+
 import android.content.Context
 import androidx.annotation.StringRes
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.StateFlow
+import seeyuer.sayin.config.DraftProfile
+import seeyuer.sayin.config.UiConfig
+import seeyuer.sayin.config.observe
+import seeyuer.sayin.config.updateCore
+import seeyuer.sayin.config.userConfiguration
 import seeyuer.sayin.R
 import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
 
@@ -10,6 +18,7 @@ import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
  * One configurable button in the draft card's tool row. The enum order is the default order;
  * the user's order and visibility are stored in [DraftTools].
  */
+@Serializable
 internal enum class DraftTool(val id: String, @StringRes val labelRes: Int) {
     Assist("assist", R.string.assist_open),
     Image("image", R.string.settings_draft_tool_image),
@@ -68,8 +77,10 @@ internal fun DraftTool.testTag(): String = when (this) {
 }
 
 /** Identity plus the user's visibility choice; the list position is the user's order. */
+@Serializable
 internal data class DraftToolEntry(val tool: DraftTool, val visible: Boolean)
 
+@Serializable
 internal enum class DraftHeaderItem(val id: String) {
     AppIcon("icon"),
     AppName("name"),
@@ -77,10 +88,12 @@ internal enum class DraftHeaderItem(val id: String) {
     Redo("redo"),
 }
 
+@Serializable
 internal data class DraftHeaderEntry(val item: DraftHeaderItem, val visible: Boolean = true)
 
 internal fun defaultHeaderEntries() = DraftHeaderItem.entries.map { DraftHeaderEntry(it) }
 
+@Serializable
 internal data class DraftHeaderSettings(
     val entries: List<DraftHeaderEntry> = defaultHeaderEntries(),
 ) {
@@ -109,6 +122,7 @@ internal fun moveHeaderEntry(
  * Where a short tool row sits. Start/End follow the interface direction, so the row honors
  * mirrored layouts while the LTR labels read as left/right.
  */
+@Serializable
 internal enum class DraftToolSide(val id: String) {
     Start("start"),
     End("end"),
@@ -192,94 +206,55 @@ internal fun moveDraftTool(entries: List<DraftToolEntry>, from: DraftTool, to: D
     return moved
 }
 
-/** Process-wide tool profiles, persisted with presentation prefs; the page and quick card differ. */
+/** The two tool profiles are projections of the same application configuration. */
 internal object DraftTools {
-    private const val PREFS = "presentation"
-    private fun entriesKey(surface: DraftToolSurface) =
-        if (surface == DraftToolSurface.Page) "draft_tools" else "quick_draft_tools"
-    private fun sideKey(surface: DraftToolSurface) =
-        if (surface == DraftToolSurface.Page) "draft_tool_side" else "quick_draft_tool_side"
-    private fun headerKey(surface: DraftToolSurface) = "${surface.id}_draft_header_items"
-    private val pageEntries = MutableStateFlow(defaultDraftTools())
-    private val quickEntries = MutableStateFlow(defaultQuickDraftTools())
-    private val pageSide = MutableStateFlow(DraftToolSide.Start)
-    private val quickSide = MutableStateFlow(DraftToolSide.Start)
-    private val pageHeader = MutableStateFlow(DraftHeaderSettings())
-    private val quickHeader = MutableStateFlow(DraftHeaderSettings())
+    private data class ToolViews(
+        val entries: StateFlow<List<DraftToolEntry>>,
+        val side: StateFlow<DraftToolSide>,
+        val header: StateFlow<DraftHeaderSettings>,
+    )
 
-    fun entriesFor(surface: DraftToolSurface) = if (surface == DraftToolSurface.Page) pageEntries else quickEntries
-    fun sideFor(surface: DraftToolSurface) = if (surface == DraftToolSurface.Page) pageSide else quickSide
-    fun headerFor(surface: DraftToolSurface) = if (surface == DraftToolSurface.Page) pageHeader else quickHeader
+    private lateinit var views: Map<DraftToolSurface, ToolViews>
 
-    fun init(context: Context) {
-        val prefs = context.getSharedPreferences(PREFS, 0)
-        val page = normalizeDraftTools(prefs.getString(entriesKey(DraftToolSurface.Page), null))
-        pageEntries.value = page
-        quickEntries.value = normalizeDraftTools(
-            prefs.getString(entriesKey(DraftToolSurface.Quick), null),
-            fallback = defaultQuickDraftTools(page),
-            missingVisible = false,
-        )
-        val pageSideValue = normalizeDraftToolSide(prefs.getString(sideKey(DraftToolSurface.Page), null))
-        pageSide.value = pageSideValue
-        quickSide.value = prefs.getString(sideKey(DraftToolSurface.Quick), null)
-            ?.let(::normalizeDraftToolSide) ?: pageSideValue
-        val values = prefs.all
-        for (surface in DraftToolSurface.entries) {
-            headerFor(surface).value = DraftHeaderSettings(
-                normalizeHeaderEntries(values[headerKey(surface)] as? String),
+    fun entriesFor(surface: DraftToolSurface) = views.getValue(surface).entries
+    fun sideFor(surface: DraftToolSurface) = views.getValue(surface).side
+    fun headerFor(surface: DraftToolSurface) = views.getValue(surface).header
+
+    fun bind(context: Context, scope: CoroutineScope) {
+        val config = context.userConfiguration
+        val defaults = UiConfig()
+        views = DraftToolSurface.entries.associateWith { surface ->
+            val profile = defaults.profile(surface)
+            ToolViews(
+                config.observe(scope, profile.tools) { it.core.ui.profile(surface).tools },
+                config.observe(scope, profile.side) { it.core.ui.profile(surface).side },
+                config.observe(scope, profile.header) { it.core.ui.profile(surface).header },
             )
         }
     }
 
-    fun setHeader(context: Context, surface: DraftToolSurface, value: DraftHeaderSettings) {
-        val normalized = normalizeHeaderEntries(encodeHeaderEntries(value.entries))
-        context.getSharedPreferences(PREFS, 0).edit()
-            .putString(headerKey(surface), encodeHeaderEntries(normalized))
-            .apply()
-        headerFor(surface).value = DraftHeaderSettings(normalized)
-    }
+    fun setHeader(context: Context, surface: DraftToolSurface, value: DraftHeaderSettings) =
+        updateProfile(context, surface) { it.copy(header = value) }
 
-    private fun encodeHeaderEntries(entries: List<DraftHeaderEntry>): String =
-        entries.joinToString(",") { "${it.item.id}:${if (it.visible) 1 else 0}" }
+    fun replace(context: Context, surface: DraftToolSurface, value: List<DraftToolEntry>) =
+        updateProfile(context, surface) { it.copy(tools = value) }
 
-    private fun normalizeHeaderEntries(raw: String?): List<DraftHeaderEntry> {
-        val known = DraftHeaderItem.entries.associateBy { it.id }
-        val result = mutableListOf<DraftHeaderEntry>()
-        val seen = mutableSetOf<DraftHeaderItem>()
-        raw?.split(',')?.forEach { token ->
-            val parts = token.split(':', limit = 2)
-            val item = parts.getOrNull(0)?.let(known::get) ?: return@forEach
-            if (!seen.add(item)) return@forEach
-            result += DraftHeaderEntry(item, visible = parts.getOrNull(1) != "0")
-        }
-        defaultHeaderEntries().forEach { if (seen.add(it.item)) result += it }
-        return result
-    }
-
-    /** Persists the normalized order and visibility and updates every observing screen. */
-    fun replace(context: Context, surface: DraftToolSurface, value: List<DraftToolEntry>) {
-        val normalized = normalizeDraftTools(
-            encodeDraftTools(value),
-            missingVisible = surface == DraftToolSurface.Page,
-        )
-        context.getSharedPreferences(PREFS, 0).edit()
-            .putString(entriesKey(surface), encodeDraftTools(normalized)).apply()
-        if (surface == DraftToolSurface.Page) pageEntries.value = normalized
-        else quickEntries.value = normalized
-    }
-
-    /** Persists the side used only while the selected profile's row is short enough to sit at one edge. */
-    fun setSide(context: Context, surface: DraftToolSurface, value: DraftToolSide) {
-        context.getSharedPreferences(PREFS, 0).edit().putString(sideKey(surface), value.id).apply()
-        if (surface == DraftToolSurface.Page) pageSide.value = value else quickSide.value = value
-    }
+    fun setSide(context: Context, surface: DraftToolSurface, value: DraftToolSide) =
+        updateProfile(context, surface) { it.copy(side = value) }
 
     fun defaultEntriesFor(surface: DraftToolSurface): List<DraftToolEntry> =
         if (surface == DraftToolSurface.Page) defaultDraftTools() else defaultQuickDraftTools()
 
-    fun reset(context: Context, surface: DraftToolSurface) {
-        replace(context, surface, defaultEntriesFor(surface))
-        setSide(context, surface, DraftToolSide.Start)
+    fun reset(context: Context, surface: DraftToolSurface) = updateProfile(context, surface) {
+        it.copy(tools = defaultEntriesFor(surface), side = DraftToolSide.Start)
     }
+
+    fun updateProfile(context: Context, surface: DraftToolSurface, change: (DraftProfile) -> DraftProfile) =
+        context.userConfiguration.updateCore { core ->
+            val ui = core.ui
+            val updated = change(ui.profile(surface))
+            core.copy(ui = if (surface == DraftToolSurface.Page) ui.copy(home = updated) else ui.copy(quick = updated))
+        }
 }
+
+internal fun UiConfig.profile(surface: DraftToolSurface) = if (surface == DraftToolSurface.Page) home else quick

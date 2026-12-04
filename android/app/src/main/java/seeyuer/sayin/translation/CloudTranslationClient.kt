@@ -1,5 +1,7 @@
 package seeyuer.sayin.translation
 
+import kotlinx.serialization.Serializable
+
 import java.io.IOException
 import java.io.InterruptedIOException
 import kotlin.coroutines.resume
@@ -242,6 +244,7 @@ internal class CloudTranslationClient(private val http: OkHttpClient = PolishCli
     }
 }
 
+@Serializable
 internal enum class CloudTranslationProvider(
     val credentialProvider: PolishProvider?,
     val model: String,
@@ -323,7 +326,7 @@ internal enum class CloudTranslationProvider(
         else -> tag
     }
 
-    private companion object {
-        val qwenWorkspaceHost = Regex("""[a-z0-9][a-z0-9-]*\.(cn-beijing|ap-southeast-1)\.maas\.aliyuncs\.com""")
+    companion object {
+        private val qwenWorkspaceHost = Regex("""[a-z0-9][a-z0-9-]*\.(cn-beijing|ap-southeast-1)\.maas\.aliyuncs\.com""")
     }
 }

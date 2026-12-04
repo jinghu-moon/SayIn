@@ -1,6 +1,6 @@
 # 98 Android 统一配置存储与配置备份
 
-状态：设计评审稿，待实现。第一道验收完成统一存储、统一账号和覆盖安装回归，第二道验收完成口令加密的导出与导入。
+阶段 0 已建立旧包基线。阶段 1 已完成统一存储、统一账号和覆盖安装回归。阶段 2 接入口令加密的导出与导入。 [旧包基线](research/98-android-configuration-baseline.md) · [统一存储验收](research/98-android-configuration-storage.md)
 
 ## 1. 目标和边界
 
@@ -209,7 +209,7 @@ body hex     = 7a3db0077f7937b1bc108a6a6a23d159647d2b4d37185062c54d39cf2aca7a2d9
 
 阶段 0 先归档重构前 APK、构建提交或工作区指纹、设备版本和基线采集步骤。隔离应用先用原入口写入真实格式的假凭据、非默认设置、配对、草稿、历史、发送队列与回执。生产首版以新默认配置建立唯一存储源，旧开发版设置和密钥在覆盖安装中重置。等值业务行为使用隔离夹具通过新仓库提交验证。
 
-新统一存储首次成功建立并可读后，按阶段 0 冻结的逐项清单清理退役设置键、加密文件及其 AtomicFile 残片和精确的旧 Keystore 别名。共享偏好文件只删已退役的键。清理失败记录类型化原因并可重试，从初始化流程幂等执行。当前配置专用路径与别名如下，测试 variant 使用自己的已知后缀。配对、草稿、历史与 Outbox 的存储均在清单范围外。 [CloudConfigurationStore.kt](../android/app/src/main/java/seeyuer/sayin/asr/CloudConfigurationStore.kt) · [PolishConfig.kt](../android/app/src/main/java/seeyuer/sayin/polish/PolishConfig.kt) · [TranslationApiSettings.kt](../android/app/src/main/java/seeyuer/sayin/translation/TranslationApiSettings.kt) · [PhraseStore.kt](../android/app/src/main/java/seeyuer/sayin/data/PhraseStore.kt) · [ProtectedStore.kt](../android/app/src/main/java/seeyuer/sayin/data/ProtectedStore.kt)
+新统一存储首次成功建立并可读后，按阶段 0 冻结的逐项清单清理退役设置键、加密文件及其 AtomicFile 残片和精确的旧 Keystore 别名。共享偏好文件只删已退役的键。清理失败记录类型化原因并可重试，从初始化流程幂等执行。当前配置专用路径与别名如下，测试 variant 使用自己的已知后缀。配对、草稿、历史与 Outbox 的存储均在清单范围外。 [RetiredConfiguration.kt](../android/app/src/main/java/seeyuer/sayin/config/RetiredConfiguration.kt) · [ProtectedStore.kt](../android/app/src/main/java/seeyuer/sayin/data/ProtectedStore.kt)
 
 | 旧文件 | 专用别名 |
 | --- | --- |

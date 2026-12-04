@@ -1,7 +1,11 @@
 package seeyuer.sayin.asr
 
+import kotlinx.serialization.Serializable
+
+@Serializable
 internal enum class DoubaoAuth { AppKey, AppIdToken }
 
+@Serializable
 internal enum class CloudProvider(val tencentModel: String? = null) {
     Doubao,
     Qwen,

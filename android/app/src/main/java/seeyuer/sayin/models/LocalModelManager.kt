@@ -31,6 +31,7 @@ internal class LocalModelManager(
     val catalog: LocalModelCatalog,
     val storage: LocalModelStorage,
     private val scope: CoroutineScope,
+    private val canStart: () -> Boolean,
     private val onInstalled: (List<LocalModel>) -> Unit,
 ) {
     var installed by mutableStateOf<Map<String, Long>>(emptyMap()); private set
@@ -57,7 +58,7 @@ internal class LocalModelManager(
     }
 
     fun scanFolder(tree: Uri) {
-        if (busy) return
+        if (busy || !canStart()) return
         scanGeneration++
         scanning = true
         scan = null
@@ -85,7 +86,7 @@ internal class LocalModelManager(
 
     fun importScanned(mode: ModelImportMode, selectedIds: Set<String>) {
         val candidates = scan?.candidates.orEmpty().filter { it.model.id in selectedIds }
-        if (busy || candidates.isEmpty()) return
+        if (busy || !canStart() || candidates.isEmpty()) return
         scan = null
         problems = emptyList()
         importResult = null
@@ -156,7 +157,7 @@ internal class LocalModelManager(
     }
 
     fun delete(model: LocalModel, beforeDelete: suspend () -> Unit) {
-        if (busy || model.id !in installed) return
+        if (busy || !canStart() || model.id !in installed) return
         deleting = model
         problems = emptyList()
         operation = scope.launch {

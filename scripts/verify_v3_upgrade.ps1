@@ -1,14 +1,14 @@
 param(
     [Parameter(Mandatory)][string]$DeviceSerial,
     [Parameter(Mandatory)][string]$V2Fixture,
-    [switch]$SkipInstall
+    [switch]$SkipInstall, [switch]$ConfigurationUpgrade
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $source = (Resolve-Path -LiteralPath $V2Fixture).Path
 $capture = Get-Content -LiteralPath (Join-Path $source 'result.json') -Raw | ConvertFrom-Json
 if (!$capture.retained_upgrade_fixture -or $capture.passed -ne 1 -or $capture.real_lan -or
-    $capture.suite -ne 'seeyuer.sayin.data.TransportInstrumentedTest') {
+    $capture.suite -notin @('seeyuer.sayin.data.TransportInstrumentedTest', 'seeyuer.sayin.data.TransportInstrumentedTest#nativeCodePairingPinnedTlsEncryptedOutboxAndReconnect')) {
     throw 'Pass the closed v2 fixture from verify_android_transport.ps1 -TransportOnly -KeepUpgradeFixture.'
 }
 $withImage = $capture.retained_upgrade_image -eq $true
@@ -57,11 +57,18 @@ try {
     & $adb -s $DeviceSerial reverse "tcp:$port" "tcp:$port"
     if ($LASTEXITCODE) { throw 'ADB reverse failed.' }
     $log = Join-Path $directory 'instrumentation.log'
+    $classes = 'seeyuer.sayin.data.UpgradeInstrumentedTest'
+    $expectedTests = 1
+    if ($ConfigurationUpgrade) {
+        $classes += ',seeyuer.sayin.data.ConfigurationUpgradeInstrumentedTest'
+        $expectedTests++
+    }
     & $adb -s $DeviceSerial shell am instrument -w -r -e upgradePort $port -e upgradeImage $withImage.ToString().ToLowerInvariant() `
-        -e class seeyuer.sayin.data.UpgradeInstrumentedTest `
+        -e configurationUpgrade $ConfigurationUpgrade.ToString().ToLowerInvariant() -e class $classes `
         seeyuer.sayin.imagetest.test/androidx.test.runner.AndroidJUnitRunner > $log 2>&1
     $output = Get-Content -LiteralPath $log -Raw
-    if ($LASTEXITCODE -or $output -notmatch 'OK \(1 test\)' -or $output -match 'INSTRUMENTATION_STATUS_CODE: -[34]') {
+    $expectedResult = if ($expectedTests -eq 1) { 'OK (1 test)' } else { "OK ($expectedTests tests)" }
+    if ($LASTEXITCODE -or !$output.Contains($expectedResult) -or $output -match 'INSTRUMENTATION_STATUS_CODE: -[34]') {
         throw "Upgrade instrumentation failed. See $log and $stderr"
     }
     Set-Content -LiteralPath (Join-Path $directory 'stop') -Value '' -NoNewline
@@ -74,15 +81,16 @@ try {
         if ($file.EndsWith('.dpapi') -and
             (Get-FileHash -LiteralPath (Join-Path $directory $file)).Hash -ne $before[$file]) { throw 'A protected v2 identity changed.' }
     }
-    $compareFlags = @(if ($withImage) { '--with-image' })
+    $compareFlags = @(if ($withImage) { '--with-image' }; if ($ConfigurationUpgrade) { '--configuration-upgrade' })
     & python (Join-Path $PSScriptRoot 'compare_upgrade_ledger.py') `
         (Join-Path $source 'receiver.sqlite3') (Join-Path $directory 'receiver.sqlite3') `
         --output (Join-Path $directory 'ledger-comparison.json') @compareFlags
     if ($LASTEXITCODE) { throw 'The upgraded ledger differs from the original snapshot.' }
     @{
         scope = 'isolated Android in-place upgrade; ADB reverse; loopback WSS; fake input adapter'
-        tests = 1
-        passed = 1
+        tests = $expectedTests
+        passed = $expectedTests
+        configuration_cleaned = [bool]$ConfigurationUpgrade
         fake_input_calls = $calls.fake_input_calls
         native_input_calls = $calls.native_input_calls
         original_pair_authenticated = $true
@@ -92,7 +100,7 @@ try {
         protected_identity_unchanged = $true
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $directory 'result.json') -Encoding utf8
     $receiptCount = if ($withImage) { 4 } else { 3 }
-    Write-Output "PASS: original pair authenticated and queried $receiptCount v2 receipts. Draft and history decrypted, no input replay. Evidence: $directory"
+    Write-Output "PASS: original pair authenticated and queried $receiptCount receipts. Draft and history decrypted, no input replay. Evidence: $directory"
 } finally {
     if ($locked) {
         if ($process -and !$process.HasExited) {

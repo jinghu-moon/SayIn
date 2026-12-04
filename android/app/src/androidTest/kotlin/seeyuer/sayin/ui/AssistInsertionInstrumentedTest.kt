@@ -6,15 +6,21 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import seeyuer.sayin.asr.*
+import seeyuer.sayin.config.userConfiguration
 import seeyuer.sayin.data.*
 
 /** Exercises the single-owner insertion transaction on the real Android session (no UI, no transport). */
 class AssistInsertionInstrumentedTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private fun main(action: () -> Unit) = instrumentation.runOnMainSync(action)
+    private fun awaitSettings() {
+        runBlocking { instrumentation.targetContext.userConfiguration.readCommittedSnapshot().await().getOrThrow() }
+        instrumentation.waitForIdleSync()
+    }
 
     private class Recognition : RecognitionEngine {
         override val state = MutableStateFlow(RecognitionState())
@@ -203,9 +209,10 @@ class AssistInsertionInstrumentedTest {
         lateinit var subject: SpeakSession
         main { subject = openSession(TextFieldValue("draft")) }
         try {
+            main { subject.selectSource(SpeakInputSource.Local) }
+            awaitSettings()
             main {
                 val ticket = subject.beginAssistInsertion()!!
-                subject.selectSource(SpeakInputSource.Local)
                 // Hold the service-acceptance boundary explicitly. A ready fake
                 // recognizer may otherwise start synchronously before this assertion.
                 var generation = 0L
@@ -290,6 +297,10 @@ class AssistInsertionInstrumentedTest {
             subject = openSession(TextFieldValue("auto send draft", TextRange(15, 15)))
             subject.onSendReady = { _, _ -> sends++ }
             subject.changeSendMode(SpeakSendMode.Automatic)
+        }
+        try {
+            awaitSettings()
+            main {
             subject.completeInput()
             assertNotNull(subject.interaction.countdown)
             assertEquals(AssistInsertResult.Inserted(16), subject.insertAssist(subject.beginAssistInsertion()!!, "!"))
@@ -307,8 +318,7 @@ class AssistInsertionInstrumentedTest {
             assertNull(subject.submitted)
             assertEquals(0, sends)
             assertTrue(subject.receiver.history.isEmpty())
-        }
-        try {
+            }
             main { assertNull(subject.interaction.countdown) }
         } finally { main { subject.close() } }
     }

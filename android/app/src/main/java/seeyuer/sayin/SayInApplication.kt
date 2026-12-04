@@ -12,7 +12,8 @@ import seeyuer.sayin.ui.DraftTools
 import seeyuer.sayin.ui.VoiceLinkViewModel
 import seeyuer.sayin.asr.CloudCostStore
 import seeyuer.sayin.asr.CloudSettings
-import seeyuer.sayin.data.EncryptedPhraseStorage
+import seeyuer.sayin.config.AppConfigRepository
+import seeyuer.sayin.config.EncryptedConfigFile
 import seeyuer.sayin.data.PhraseLibrary
 import seeyuer.sayin.designsystem.Appearance
 
@@ -25,17 +26,19 @@ class SayInApplication : Application(), ViewModelStoreOwner {
     internal val cloudCosts by lazy { CloudCostStore(this) }
     internal val cloudSettings get() = models[CloudSettings::class.java]
 
+    private val configurationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    internal val configuration by lazy { AppConfigRepository(EncryptedConfigFile(this), configurationScope) }
+
     /** One encrypted quick-phrase library for the full page and the quick card. */
     internal lateinit var phrases: PhraseLibrary
         private set
-    private val phraseScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
-        Appearance.init(this)
-        DraftTools.init(this)
-        DraftTextAppearance.init(this)
-        phrases = PhraseLibrary(EncryptedPhraseStorage(this), phraseScope).apply { start() }
+        Appearance.bind(this, configurationScope)
+        DraftTools.bind(this, configurationScope)
+        DraftTextAppearance.bind(this, configurationScope)
+        phrases = PhraseLibrary(configuration, configurationScope).apply { start() }
     }
 
     override fun onTrimMemory(level: Int) {

@@ -1,10 +1,15 @@
 package seeyuer.sayin.ui
 
+import kotlinx.serialization.Serializable
+
 import seeyuer.sayin.data.normalizedText
 import seeyuer.sayin.data.AutoSendDestination
 
+@Serializable
 internal enum class SpeakInputSource { Local, Cloud, Keyboard; val isRecognition get() = this != Keyboard }
+@Serializable
 internal enum class SpeakSendMode { Manual, Automatic }
+@Serializable
 internal enum class AppSendPolicy { Inherit, Automatic, Manual }
 internal enum class DraftReview { Manual, Empty, Invalid, Composing, Edited, TargetUnavailable, TargetChanged, Automatic }
 

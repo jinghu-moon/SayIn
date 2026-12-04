@@ -1,6 +1,5 @@
 package seeyuer.sayin.polish
 
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -10,30 +9,6 @@ import org.junit.Test
 class PolishConfigTest {
     private fun config(provider: PolishProvider = PolishProvider.DeepSeek) =
         PolishConfig.preset(provider).copy(key = "key")
-
-    @Test fun `json round trip preserves identity revision and key`() {
-        val original = config(PolishProvider.Anthropic).copy(name = "Claude work", revision = 7)
-        val parsed = PolishConfig.fromJson(JSONObject(original.toJson().toString()))
-        assertEquals(original, parsed)
-        assertEquals(original.id, parsed.id)
-        assertEquals("Claude work", parsed.name)
-        assertEquals(7L, parsed.revision)
-        assertEquals(original.fingerprint, parsed.fingerprint)
-    }
-
-    @Test fun `legacy v1 json gets a stable identity on migration`() {
-        val legacy = JSONObject(config().toJson().toString()).apply {
-            remove("id")
-            remove("name")
-            remove("revision")
-            put("version", 1)
-        }
-        val first = PolishConfig.fromJson(JSONObject(legacy.toString()))
-        val second = PolishConfig.fromJson(JSONObject(legacy.toString()))
-        assertTrue(first.id.isNotBlank())
-        assertNotEquals(first.id, second.id)
-        assertEquals(1L, first.revision)
-    }
 
     @Test fun `fingerprint changes with endpoint and model but not key`() {
         val base = config()
@@ -45,6 +20,9 @@ class PolishConfigTest {
     @Test fun `validation rejects insecure endpoints and blank keys`() {
         assertTrue(config().copy(baseUrl = "http://api.example.com").validate()!!.contains("HTTPS"))
         assertTrue(config().copy(key = "").validate()!!.contains("Key"))
+        for (base in listOf("https://user@api.example.com", "https://api.example.com?q=1", "https://api.example.com/#fragment")) {
+            assertTrue(config().copy(baseUrl = base).validate()!!.contains("HTTPS"))
+        }
         assertNull(config().copy(baseUrl = "http://127.0.0.1:8080").validate(allowLoopbackHttp = true))
         assertEquals("https://api.deepseek.com", config().copy(baseUrl = " https://api.deepseek.com/ ").normalizedBaseUrl)
     }
@@ -77,7 +55,6 @@ class PolishConfigTest {
                 preset
             }
             assertNull(configured.validate())
-            assertEquals(provider, PolishConfig.fromJson(configured.toJson()).provider)
             assertNull(configured.copy(baseUrl = "https://gateway.example/v1").officialCatalogProvider)
         }
         assertEquals("CNY", config(PolishProvider.Zai).preferredCurrency)

@@ -41,6 +41,8 @@ class UnifiedSpeakInstrumentedTest {
     private var receiver by mutableStateOf(ready())
     private var sends = 0
 
+    @Before fun resetConfiguration() = resetIsolatedConfiguration()
+
     private fun mount(initial: TextFieldValue = TextFieldValue()) {
         compose.setContent {
             val context = remember { object : ContextWrapper(compose.activity) {
@@ -62,6 +64,7 @@ class UnifiedSpeakInstrumentedTest {
             }
         }
         compose.waitForIdle()
+        awaitConfigurationWrites()
     }
     private fun listen(text: String) {
         compose.runOnIdle { session.start(null) }; compose.waitForIdle()
@@ -123,6 +126,7 @@ class UnifiedSpeakInstrumentedTest {
     @Test fun finalOnlyArmsCountdownForLongEnglishAndEntrySwitchCancels() {
         mount()
         compose.runOnIdle { session.changeSendMode(SpeakSendMode.Automatic) }
+        awaitConfigurationWrites()
         val text = "Please preserve this long English technical draft instead of guessing whether it should be sent."
         listen(text)
         compose.runOnIdle { assertNull(session.interaction.countdown); assertEquals(0, sends) }
@@ -134,7 +138,9 @@ class UnifiedSpeakInstrumentedTest {
 
     @Test fun continuousDictationDoesNotFinishOnSilence() {
         mount()
-        compose.runOnIdle { session.changeContinuousDictation(true); session.start(null) }
+        compose.runOnIdle { session.changeContinuousDictation(true) }
+        awaitConfigurationWrites()
+        compose.runOnIdle { session.start(null) }
         compose.runOnIdle { engine.emit(RecognitionPhase.Listening, "partial", speechPause = true) }
         compose.runOnIdle {
             assertEquals(RecognitionPhase.Listening, session.asr.phase)
@@ -146,10 +152,9 @@ class UnifiedSpeakInstrumentedTest {
 
     @Test fun tapRecordingFinishesWithoutPartialButHoldWaitsForRelease() {
         mount()
-        compose.runOnIdle {
-            session.setAppSendPolicy("Test editor", AppSendPolicy.Automatic)
-            session.start(null)
-        }
+        compose.runOnIdle { session.setAppSendPolicy("Test editor", AppSendPolicy.Automatic) }
+        awaitConfigurationWrites()
+        compose.runOnIdle { session.start(null) }
         compose.runOnIdle { engine.emit(RecognitionPhase.Listening, "", speechPause = true) }
         compose.runOnIdle {
             assertEquals(RecognitionPhase.Finishing, session.asr.phase)
@@ -174,6 +179,7 @@ class UnifiedSpeakInstrumentedTest {
     @Test fun interruptedCaptureKeepsLateTextWithoutAutomaticSend() {
         mount()
         compose.runOnIdle { session.changeSendMode(SpeakSendMode.Automatic) }
+        awaitConfigurationWrites()
         for (end in listOf(RecordingEnd.Limit, RecordingEnd.CaptureStalled)) {
             listen("recognized text")
             compose.runOnIdle { engine.emit(RecognitionPhase.Finishing, "recognized text", end = end) }
@@ -192,6 +198,7 @@ class UnifiedSpeakInstrumentedTest {
         val original = TextFieldValue("keep original wording", TextRange(13, 5))
         mount(original)
         compose.runOnIdle { session.changeSendMode(SpeakSendMode.Automatic) }
+        awaitConfigurationWrites()
         listen("spurious preview")
         compose.runOnIdle {
             engine.emit(RecognitionPhase.Finishing, "spurious preview", end = RecordingEnd.NoSpeech)
@@ -207,6 +214,7 @@ class UnifiedSpeakInstrumentedTest {
     @Test fun tappingDuringFinalizingQueuesOneResumeAndCancelsAutomaticSend() {
         mount()
         compose.runOnIdle { session.changeSendMode(SpeakSendMode.Automatic) }
+        awaitConfigurationWrites()
         listen("first")
         compose.runOnIdle { engine.emit(RecognitionPhase.Finishing, "first", end = RecordingEnd.Silence) }
         repeat(2) { compose.onNodeWithTag("start-local-asr").assertIsEnabled().performClick() }
@@ -238,6 +246,7 @@ class UnifiedSpeakInstrumentedTest {
     @Test fun keyboardWaitsForImeCommitAndForegroundChangeCancels() {
         mount(TextFieldValue("ni", TextRange(2), TextRange(0, 2)))
         compose.runOnIdle { session.setAppSendPolicy("Test editor", AppSendPolicy.Automatic) }
+        awaitConfigurationWrites()
         compose.onNodeWithTag("send-draft").performClick()
         compose.runOnIdle {
             assertTrue(session.waitingForImeCommit)
@@ -293,6 +302,7 @@ class UnifiedSpeakInstrumentedTest {
 
     @Test fun endingFromBackgroundDoesNotArmWhenUiReturnsBeforeFinal() {
         mount(); compose.runOnIdle { session.changeSendMode(SpeakSendMode.Automatic) }
+        awaitConfigurationWrites()
         listen("background draft")
         // Going to another tab removes the only speaking surface without cancelling the engine.
         compose.onNodeWithTag("nav-History").performClick()
@@ -545,6 +555,7 @@ class UnifiedSpeakInstrumentedTest {
         mount()
         for (openPanel in listOf(false, true)) {
             compose.runOnIdle { session.changeSendMode(SpeakSendMode.Automatic) }
+            awaitConfigurationWrites()
             listen("partial")
             compose.onNodeWithTag("send-draft").performClick()
             if (openPanel) compose.onNodeWithTag("speak-connect-action").performClick()

@@ -4,12 +4,14 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import seeyuer.sayin.SayInApplication
+import seeyuer.sayin.config.AppConfig
+import seeyuer.sayin.config.ConfigStoreState
+import seeyuer.sayin.config.ServiceAccount
+import seeyuer.sayin.config.userConfiguration
 
 internal enum class CloudSettingsStatus { Loading, Ready, Saved, Testing, Tested, Saving, Clearing }
 internal data class CloudSettingsState(
@@ -25,81 +27,104 @@ internal data class CloudSettingsState(
 }
 
 internal class CloudSettings(application: Application) : AndroidViewModel(application) {
-    private val store = CloudConfigurationStore(application)
+    private val repository = application.userConfiguration
     val costs = (application as SayInApplication).cloudCosts
     private val scope get() = viewModelScope
     private val mutableState = MutableStateFlow(CloudSettingsState())
     val state = mutableState.asStateFlow()
+    private var projectedAccounts: Map<CloudProvider, ServiceAccount?> = emptyMap()
+
     init {
         scope.launch {
-            try {
-                val profiles = withContext(Dispatchers.IO) { store.load() } ?: CloudProfiles()
-                mutableState.value = CloudSettingsState(profiles, CloudSettingsStatus.Ready)
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { mutableState.value = CloudSettingsState(status = CloudSettingsStatus.Ready, issue = CloudIssue.Storage) }
+            repository.state.collect { committed ->
+                val current = mutableState.value
+                when (committed) {
+                    is ConfigStoreState.Ready -> {
+                        val config = committed.envelope.config
+                        val asr = config.core.asr
+                        val accounts = asr.accounts.mapValues { (_, id) -> config.account(id) }
+                        val profiles = if (accounts == projectedAccounts) {
+                            current.profiles.copy(selected = asr.provider, hotwords = config.lexicon.asrHotwords)
+                        } else config.cloudProfiles()
+                        projectedAccounts = accounts
+                        val loading = current.status == CloudSettingsStatus.Loading || current.issue == CloudIssue.Storage
+                        mutableState.value = current.copy(profiles = profiles,
+                            status = if (loading) CloudSettingsStatus.Ready else current.status,
+                            issue = if (loading) null else current.issue)
+                    }
+                    is ConfigStoreState.Unavailable -> {
+                        projectedAccounts = emptyMap()
+                        mutableState.value = CloudSettingsState(status = CloudSettingsStatus.Ready, issue = CloudIssue.Storage)
+                    }
+                    ConfigStoreState.Loading -> Unit
+                }
+            }
         }
     }
+
     fun saveCredentials(provider: CloudProvider, build: () -> CloudCredentials) {
         val snapshot = mutableState.value
         if (snapshot.busy || snapshot.issue == CloudIssue.Storage) return
-        val next = try {
-            when (val credentials = build()) {
-                is DoubaoCredentials -> snapshot.profiles.copy(doubao = credentials)
-                is QwenCredentials -> snapshot.profiles.copy(qwen = credentials)
-                is TencentCredentials -> snapshot.profiles.copy(tencent = credentials)
-            }
-        } catch (_: IllegalArgumentException) {
+        val credentials = try { build() } catch (_: IllegalArgumentException) {
             mutableState.value = snapshot.copy(issue = CloudIssue.Configuration, actionProvider = provider)
             return
         }
-        persist(next, provider = provider)
+        require(provider.accountSlot() == credentials.provider)
+        persist(provider = provider) { config ->
+            val asr = config.core.asr
+            val slot = provider.accountSlot()
+            val existingId = asr.accounts[slot]
+            val previous = config.account(existingId)
+            val added = if (previous == null) ServiceAccount.from(credentials) else
+                ServiceAccount.from(credentials, previous.id).copy(name = previous.name).forEditedScope(previous)
+            config.copy(
+                core = config.core.copy(asr = asr.copy(accounts = asr.accounts + (slot to added.id))),
+                accounts = config.accounts.filterNot { it.id == added.id } + added,
+            )
+        }
     }
+
     fun select(provider: CloudProvider) {
-        val profiles = mutableState.value.profiles
-        if (provider != profiles.selected) persist(profiles.copy(selected = provider))
+        if (provider == mutableState.value.profiles.selected) return
+        persist(provider = provider) { config -> config.copy(core = config.core.copy(asr = config.core.asr.copy(provider = provider))) }
     }
+
     fun saveHotwords(text: String) {
         val words = try { parseHotwords(text) } catch (_: IllegalArgumentException) {
             mutableState.value = mutableState.value.copy(issue = CloudIssue.Configuration, actionProvider = null)
             return
         }
-        persist(mutableState.value.profiles.copy(hotwords = words))
+        persist { config -> config.copy(lexicon = config.lexicon.copy(asrHotwords = words)) }
     }
-    private fun persist(profiles: CloudProfiles, status: CloudSettingsStatus = CloudSettingsStatus.Saving, provider: CloudProvider? = null) {
+
+    fun clear(provider: CloudProvider) = persist(CloudSettingsStatus.Clearing, provider) { config ->
+        val asr = config.core.asr
+        val slot = provider.accountSlot()
+        config.copy(core = config.core.copy(asr = asr.copy(accounts = asr.accounts - slot)),
+            accounts = config.accounts.filterNot { it.id == asr.accounts[slot] })
+    }
+
+    private fun persist(status: CloudSettingsStatus = CloudSettingsStatus.Saving, provider: CloudProvider? = null,
+        change: (AppConfig) -> AppConfig,
+    ) {
         val snapshot = mutableState.value
         if (snapshot.busy || snapshot.issue == CloudIssue.Storage) return
         mutableState.value = snapshot.copy(status = status, issue = null, actionProvider = provider)
+        val save = repository.update(change)
         scope.launch {
-            try {
-                withContext(Dispatchers.IO) { store.save(profiles) }
-                mutableState.value = CloudSettingsState(profiles, if (status == CloudSettingsStatus.Clearing) CloudSettingsStatus.Ready
-                    else CloudSettingsStatus.Saved, actionProvider = provider)
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { mutableState.value = snapshot.copy(status = CloudSettingsStatus.Ready, issue = CloudIssue.Storage) }
-        }
-    }
-    fun clear(provider: CloudProvider) {
-        val snapshot = mutableState.value
-        if (snapshot.busy) return
-        if (snapshot.issue != CloudIssue.Storage) {
-            val profiles = snapshot.profiles
-            val next = when (provider) {
-                CloudProvider.Doubao -> profiles.copy(doubao = null)
-                CloudProvider.Qwen -> profiles.copy(qwen = null)
-                CloudProvider.Tencent, CloudProvider.TencentGeneral -> profiles.copy(tencent = null)
+            val committed = save.await().getOrNull()
+            if (committed == null) {
+                mutableState.value = mutableState.value.copy(status = CloudSettingsStatus.Ready, issue = CloudIssue.Storage)
+            } else {
+                val config = committed.config
+                projectedAccounts = config.core.asr.accounts.mapValues { (_, id) -> config.account(id) }
+                mutableState.value = CloudSettingsState(config.cloudProfiles(),
+                    if (status == CloudSettingsStatus.Clearing) CloudSettingsStatus.Ready else CloudSettingsStatus.Saved,
+                    actionProvider = provider)
             }
-            persist(next, CloudSettingsStatus.Clearing, provider)
-            return
-        }
-        mutableState.value = mutableState.value.copy(status = CloudSettingsStatus.Clearing, issue = null)
-        scope.launch {
-            try {
-                withContext(Dispatchers.IO) { store.clear() }
-                mutableState.value = CloudSettingsState(status = CloudSettingsStatus.Ready)
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { mutableState.value = mutableState.value.copy(status = CloudSettingsStatus.Ready, issue = CloudIssue.Storage) }
         }
     }
+
     /** No permission or microphone: tests a one-second silent stream, never sends to the desktop. */
     fun test(provider: CloudProvider) {
         val snapshot = mutableState.value
@@ -117,6 +142,18 @@ internal class CloudSettings(application: Application) : AndroidViewModel(applic
             }
         }
     }
+}
+
+internal fun CloudProvider.accountSlot() = if (this == CloudProvider.TencentGeneral) CloudProvider.Tencent else this
+
+internal fun AppConfig.cloudProfiles(): CloudProfiles {
+    val asr = core.asr
+    fun credentials(provider: CloudProvider) = account(asr.accounts[provider])?.asrCredentials()
+    return CloudProfiles(asr.provider,
+        credentials(CloudProvider.Doubao) as? DoubaoCredentials,
+        credentials(CloudProvider.Qwen) as? QwenCredentials,
+        credentials(CloudProvider.Tencent) as? TencentCredentials,
+        lexicon.asrHotwords)
 }
 
 /** Exactly the source used by the service-check action; never accesses the microphone. */

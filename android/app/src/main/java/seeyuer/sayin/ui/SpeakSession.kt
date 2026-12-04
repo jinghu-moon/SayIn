@@ -13,7 +13,10 @@ import java.io.Closeable
 import java.util.UUID
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
-import org.json.JSONObject
+import seeyuer.sayin.config.AppConfig
+import seeyuer.sayin.config.ConfigStoreState
+import seeyuer.sayin.config.updateCore
+import seeyuer.sayin.config.userConfiguration
 import seeyuer.sayin.asr.*
 import seeyuer.sayin.data.AutoSendDestination
 import seeyuer.sayin.data.ClientState
@@ -42,14 +45,21 @@ internal class SpeakSession(
     private val translator: Translator = SerialTranslator(),
     private val catalog: TranslationCatalog = TranslationCatalog.read(context),
     translationModel: TranslationModel = catalog.models.firstOrNull {
-        it.id == context.getSharedPreferences("presentation", 0).getString("translation_model", null)
+        it.id == context.userConfiguration.committed?.config?.core?.translation?.modelId
     } ?: catalog.defaultModel,
     modelStore: TranslationModelStore? = null,
 ) : Closeable {
-    private val preferences = context.getSharedPreferences("presentation", 0)
+    private val configuration = context.userConfiguration
+    private var settings by mutableStateOf(configuration.committed?.config ?: AppConfig())
+    private var configurationReady by mutableStateOf(configuration.committed != null)
+    private var applyingConfiguration by mutableStateOf(false)
+    private var recognitionModelBeforeApply: String? = null
+    private var availableRecognitionId by mutableStateOf(settings.core.asr.modelId)
+    private var availableTranslationId by mutableStateOf(settings.core.translation.modelId)
+    private val configurationAvailable get() = configurationReady && !applyingConfiguration
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    val polish = PolishManager(appContext)
+    val polish = PolishManager(appContext, scope)
     var polishState by mutableStateOf(PolishState()); private set
     private var polishRequest: PolishRequest? = null
 
@@ -79,35 +89,16 @@ internal class SpeakSession(
 
     fun translationApiSettingsFor(provider: CloudTranslationProvider) = translationApiSettings[provider]
     var currentRecognitionModel by mutableStateOf(
-        localCatalog.recognition.firstOrNull { it.id == preferences.getString("recognition_model", null) }
+        localCatalog.recognition.firstOrNull { it.id == settings.core.asr.modelId }
             ?: localCatalog.recognition.first { it.id == localCatalog.defaultRecognitionId },
     ); private set
     var currentTranslationModel by mutableStateOf(translationModel); private set
-    private var localTranslationDirection by mutableStateOf(translationModel.languageProfile.resolve(
-        TranslationDirection.decode(preferences.getString("translation_direction", null)) ?: TranslationDirection.Default,
-    ))
-    var cloudTranslationSelected by mutableStateOf(preferences.getBoolean("cloud_translation", false)); private set
-    var cloudTranslationProvider by mutableStateOf(CloudTranslationProvider.entries.firstOrNull {
-        it.name == preferences.getString("cloud_translation_provider", null)
-    } ?: CloudTranslationProvider.Qwen); private set
-    private val cloudTranslationDirections = mutableStateMapOf<CloudTranslationProvider, TranslationDirection>().apply {
-        for (provider in CloudTranslationProvider.entries) {
-            val saved = TranslationDirection.decode(preferences.getString(provider.preference("direction"), null))
-            put(provider, provider.languages.resolve(saved ?: TranslationDirection.Default))
-        }
-    }
-    private val cloudTranslationAccounts = mutableStateMapOf<CloudTranslationProvider, String>().apply {
-        for (provider in CloudTranslationProvider.entries) {
-            preferences.getString(provider.preference("account"), null)?.let { put(provider, it) }
-        }
-    }
-    private fun CloudTranslationProvider.preference(field: String) = when (this) {
-        CloudTranslationProvider.Qwen -> "cloud_translation_$field"
-        CloudTranslationProvider.Tencent -> "cloud_translation_tencent_$field"
-        CloudTranslationProvider.Bilibili -> "cloud_translation_bilibili_$field"
-        CloudTranslationProvider.Azure -> "cloud_translation_azure_$field"
-        CloudTranslationProvider.Google -> "cloud_translation_google_$field"
-    }
+    private val localTranslationDirection get() = currentTranslationModel.languageProfile.resolve(
+        TranslationDirection.decode(settings.core.translation.direction) ?: TranslationDirection.Default,
+    )
+    val cloudTranslationSelected get() = settings.core.translation.cloud
+    val cloudTranslationProvider get() = settings.core.translation.provider
+    private val cloudTranslationAccounts get() = settings.core.translation.accounts
     fun translationAccounts(provider: CloudTranslationProvider) =
         polish.configurations.filter { provider.endpoint(it) != null }
     fun translationAccountFor(provider: CloudTranslationProvider) = polish.configurations.firstOrNull {
@@ -132,12 +123,14 @@ internal class SpeakSession(
     }
     val translationDirection get() = translationDirectionFor(cloudTranslationSelected)
     fun translationDirectionFor(cloud: Boolean) =
-        if (cloud) cloudTranslationDirections.getValue(cloudTranslationProvider) else localTranslationDirection
+        if (cloud) cloudTranslationProvider.languages.resolve(
+            TranslationDirection.decode(settings.core.translation.cloudDirections[cloudTranslationProvider]) ?: TranslationDirection.Default,
+        ) else localTranslationDirection
     fun translationProfileFor(cloud: Boolean) =
         if (cloud) cloudTranslationProvider.languages else currentTranslationModel.languageProfile
     val translationModels get() = catalog.models
     private var translationStore = modelStore ?: createTranslationStore(translationModel)
-    val localModels = LocalModelManager(localCatalog, storage, scope, ::refreshModels)
+    val localModels = LocalModelManager(localCatalog, storage, scope, { !applyingConfiguration }, ::refreshModels)
     var changingModel by mutableStateOf(false); private set
 
     private fun createTranslationStore(model: TranslationModel): TranslationModelStore {
@@ -146,13 +139,13 @@ internal class SpeakSession(
     }
 
     private fun refreshModels(imported: List<LocalModel>) {
-        translationModelReady = translationStore.ready
-        if (!translationModelReady) {
+        translationModelReady = translationStore.ready && availableTranslationId.let { it == null || it == currentTranslationModel.id }
+        if (!applyingConfiguration && !translationModelReady && settings.core.translation.modelId == null) {
             val candidates = imported.filter { it.category == ModelCategory.Translation }
             val preferred = candidates.firstOrNull { it.id == localCatalog.defaultTranslationId } ?: candidates.firstOrNull()
             preferred?.let { setTranslationModel(it.id) }
         }
-        if (!recognitionInstalled) {
+        if (!applyingConfiguration && !recognitionInstalled && settings.core.asr.modelId == null) {
             val candidates = imported.filter { it.category == ModelCategory.Recognition }
             val preferred = candidates.firstOrNull { it.id == localCatalog.defaultRecognitionId } ?: candidates.firstOrNull()
             preferred?.let { setRecognitionModel(it) }
@@ -160,29 +153,22 @@ internal class SpeakSession(
         prepareVisibleLocalModel()
     }
 
-    val recognitionInstalled get() = currentRecognitionModel.id in localModels.installed || BuildConfig.LOCAL_MODEL_FIXTURES
+    val recognitionInstalled get() = (availableRecognitionId == null || availableRecognitionId == currentRecognitionModel.id) &&
+        (currentRecognitionModel.id in localModels.installed || BuildConfig.LOCAL_MODEL_FIXTURES)
     private val batchRecognition get() = source == SpeakInputSource.Local && currentRecognitionModel.id != localCatalog.defaultRecognitionId
     val recordingCanFinish get() = recordingHasText || batchRecognition
-    val canChangeModels get() = !busy && !requestLocked && !translation.running && !translationStopping &&
+    val canChangeModels get() = configurationAvailable && !busy && !requestLocked && !translation.running && !translationStopping &&
         !changingModel && !localModels.busy
 
     var draft by mutableStateOf(initialDraft); private set
     var draftId by mutableStateOf(UUID.randomUUID().toString()); private set
-    var source by mutableStateOf(runCatching { SpeakInputSource.valueOf(preferences.getString("input_source", "Cloud")!!) }.getOrDefault(SpeakInputSource.Cloud)); private set
-    var lastVoiceSource by mutableStateOf(runCatching { SpeakInputSource.valueOf(preferences.getString("voice_source", "Cloud")!!) }
-        .getOrDefault(SpeakInputSource.Cloud).takeIf { it.isRecognition } ?: SpeakInputSource.Cloud); private set
-    var sendMode by mutableStateOf(if (preferences.getBoolean("auto_send", false)) SpeakSendMode.Automatic else SpeakSendMode.Manual); private set
-    var continuousDictation by mutableStateOf(preferences.getBoolean("continuous_dictation", false)); private set
-    var localSilenceMillis by mutableIntStateOf(
-        preferences.getInt("local_silence_millis", LocalSilence.DefaultMillis)
-            .takeIf { it in LocalSilence.options } ?: LocalSilence.DefaultMillis,
-    ); private set
-    /** Delay between the final text and the automatic send; it is a default policy, not a per-app rule. */
-    var autoSendSeconds by mutableIntStateOf(
-        preferences.getInt("auto_send_seconds", SpeakInteraction.DEFAULT_DELAY_SECONDS)
-            .coerceIn(SpeakInteraction.MIN_DELAY_SECONDS, SpeakInteraction.MAX_DELAY_SECONDS),
-    ); private set
-    var appSendPolicies by mutableStateOf(loadAppSendPolicies()); private set
+    val source get() = settings.core.asr.source
+    val lastVoiceSource get() = settings.core.asr.lastVoiceSource
+    val sendMode get() = settings.core.send.mode
+    val continuousDictation get() = settings.core.asr.continuous
+    val localSilenceMillis get() = settings.core.asr.silenceMillis
+    val autoSendSeconds get() = settings.core.send.seconds
+    val appSendPolicies get() = settings.core.send.rules
     var interaction by mutableStateOf(SpeakInteraction()); private set
     var asr by mutableStateOf(RecognitionState()); private set
     var model by mutableStateOf(LocalModelPhase.Unloaded); private set
@@ -238,7 +224,7 @@ internal class SpeakSession(
                 it.modelSha256 == currentTranslationModel.sha256 && it.templateRevision == currentTranslationModel.templateRevision
             }
     } == true
-    val canTranslateDraft get() = !busy && !requestLocked && !draftRestoring && !draftStorageIssue &&
+    val canTranslateDraft get() = configurationAvailable && !busy && !requestLocked && !draftRestoring && !draftStorageIssue &&
         draft.text.isNotBlank() && draft.composition == null && !translation.running && !translationStopping && !translationPreparing &&
         !polishState.running && model !in setOf(LocalModelPhase.Loading, LocalModelPhase.Warming)
     val displayedDraft get() = if (translationShown) translation.value else draft
@@ -256,7 +242,7 @@ internal class SpeakSession(
     }
     val sendingTranslation get() = translationShown
 
-    val canOpenPolish get() = visible && !busy && !requestLocked && !draftRestoring && !draftStorageIssue &&
+    val canOpenPolish get() = configurationAvailable && visible && !busy && !requestLocked && !draftRestoring && !draftStorageIssue &&
         !translation.running && !translationStopping && !translationPreparing && !polishState.running &&
         displayedDraft.composition == null && displayedDraft.text.isNotBlank() && !translationShown
     val canPolish get() = canOpenPolish && polish.ready
@@ -475,7 +461,89 @@ internal class SpeakSession(
         scope.launch { recognition.model.collect {
             model = it
         } }
+        scope.launch {
+            configuration.state.collect { state ->
+                val ready = state as? ConfigStoreState.Ready
+                configurationReady = ready != null
+                if (ready != null) applyCommittedSettings(ready.envelope.config)
+                else {
+                    cancelRecording()
+                    cancelAutoSend()
+                    invalidateTranslation()
+                    cancelPolish()
+                }
+            }
+        }
         localModels.start()
+    }
+
+    private fun applyCommittedSettings(next: AppConfig) {
+        val previous = settings
+        if (previous == next) return
+        val old = previous.core
+        val core = next.core
+        settings = next
+        if (old.send != core.send || old.asr != core.asr || old.translation != core.translation ||
+            old.polish != core.polish || previous.accounts != next.accounts) cancelAutoSend()
+        if (old.asr.source != core.asr.source && !busy) recognition.clearResult()
+        if (!translation.complete && (old.translation != core.translation || previous.accounts != next.accounts)) {
+            invalidateTranslation()
+        }
+        if (old.polish != core.polish || previous.accounts != next.accounts) cancelPolish()
+        if (availableRecognitionId != core.asr.modelId) {
+            availableRecognitionId = core.asr.modelId
+            val id = availableRecognitionId ?: localCatalog.defaultRecognitionId
+            localCatalog.recognition.firstOrNull { it.id == id }?.let { currentRecognitionModel = it }
+        }
+        if (availableTranslationId != core.translation.modelId) {
+            availableTranslationId = core.translation.modelId
+            val id = availableTranslationId ?: catalog.defaultModel.id
+            catalog.models.firstOrNull { it.id == id }?.let { selected ->
+                if (selected != currentTranslationModel) {
+                    currentTranslationModel = selected
+                    translationStore = createTranslationStore(selected)
+                }
+            }
+            translationModelReady = translationStore.ready && id == currentTranslationModel.id
+        }
+        invalidateAssist()
+        if (!applyingConfiguration) prepareVisibleLocalModel()
+    }
+
+    val configurationBusy get() = busy || changingModel || localModels.busy ||
+        recognition.model.value in setOf(LocalModelPhase.Loading, LocalModelPhase.Warming) ||
+        translationStopping || (!cloudTranslationSelected && (translation.running || translationJob?.isActive == true))
+
+    fun beginConfigurationApply(): Boolean {
+        if (configurationBusy || applyingConfiguration) return false
+        recognitionModelBeforeApply = availableRecognitionId
+        applyingConfiguration = true
+        return true
+    }
+
+    private suspend fun finishConfigurationApply(committed: Boolean) {
+        try {
+            if (committed) {
+                configuration.committed?.config?.let(::applyCommittedSettings)
+                cancelAutoSend()
+                invalidateTranslation()
+                cancelPolish()
+                invalidateAssist()
+                if (recognitionModelBeforeApply != availableRecognitionId) recognition.releaseLocal()
+            }
+        } finally {
+            applyingConfiguration = false
+        }
+    }
+
+    fun finishConfigurationOperation(operation: Deferred<Result<seeyuer.sayin.config.ConfigEnvelope>>) {
+        scope.launch {
+            try { finishConfigurationApply(operation.await().isSuccess) }
+            catch (cancelled: CancellationException) {
+                finishConfigurationApply(false)
+                throw cancelled
+            }
+        }
     }
 
     fun setVisible(owner: Any, value: Boolean) {
@@ -504,7 +572,7 @@ internal class SpeakSession(
     }
 
     private fun prepareVisibleLocalModel() {
-        if (visible && source == SpeakInputSource.Local && recognitionInstalled && recognition is SpeechRecognition &&
+        if (configurationAvailable && visible && source == SpeakInputSource.Local && recognitionInstalled && recognition is SpeechRecognition &&
             !busy && !translationPreparing && !translation.running && !translationStopping &&
             model == LocalModelPhase.Unloaded
         ) recognition.prepareLocal()
@@ -637,58 +705,53 @@ internal class SpeakSession(
     }
 
     fun selectSource(value: SpeakInputSource) {
-        if (busy || requestLocked || value == source) return
-        stopTranslation(); cancelAutoSend(); source = value; recognition.clearResult()
-        if (value.isRecognition) lastVoiceSource = value
-        preferences.edit().putString("input_source", value.name).putString("voice_source", lastVoiceSource.name).apply()
-        invalidateAssist()
-        prepareVisibleLocalModel()
+        if (!configurationAvailable || busy || requestLocked || value == source) return
+        stopTranslation()
+        cancelAutoSend()
+        configuration.updateCore { core -> core.copy(asr = core.asr.copy(
+            source = value, lastVoiceSource = if (value.isRecognition) value else core.asr.lastVoiceSource,
+        )) }
     }
 
     fun changeSendMode(value: SpeakSendMode) {
-        if (busy || requestLocked) return
-        cancelAutoSend(); sendMode = value
-        preferences.edit().putBoolean("auto_send", value == SpeakSendMode.Automatic).apply()
+        if (!configurationAvailable || busy || requestLocked) return
+        cancelAutoSend()
+        configuration.updateCore { it.copy(send = it.send.copy(mode = value)) }
     }
 
     fun changeContinuousDictation(value: Boolean) {
-        if (busy || requestLocked) return
+        if (!configurationAvailable || busy || requestLocked) return
         cancelAutoSend()
-        continuousDictation = value
-        preferences.edit().putBoolean("continuous_dictation", value).apply()
+        configuration.updateCore { it.copy(asr = it.asr.copy(continuous = value)) }
     }
 
     fun changeLocalSilenceMillis(value: Int) {
-        if (busy || requestLocked || value !in LocalSilence.options) return
-        localSilenceMillis = value
-        preferences.edit().putInt("local_silence_millis", value).apply()
+        if (!configurationAvailable || busy || requestLocked || value !in LocalSilence.options) return
+        configuration.updateCore { it.copy(asr = it.asr.copy(silenceMillis = value)) }
     }
 
-    /** Wait time belongs to automatic sending; changing it never enables or disables the default policy. */
     fun changeAutoSendSeconds(value: Int) {
-        if (busy || requestLocked) return
+        if (!configurationAvailable || busy || requestLocked) return
         val clamped = value.coerceIn(SpeakInteraction.MIN_DELAY_SECONDS, SpeakInteraction.MAX_DELAY_SECONDS)
         if (clamped == autoSendSeconds) return
-        cancelAutoSend(); autoSendSeconds = clamped
-        preferences.edit().putInt("auto_send_seconds", clamped).apply()
+        cancelAutoSend()
+        configuration.updateCore { it.copy(send = it.send.copy(seconds = clamped)) }
     }
 
     /** Per-app rules are a local delivery preference, never a target/authorization boundary. */
     fun setAppSendPolicy(application: String, policy: AppSendPolicy) {
-        if (application.isBlank()) return
+        if (!configurationAvailable || application.isBlank()) return
         cancelAutoSend()
-        appSendPolicies = if (policy == AppSendPolicy.Inherit) appSendPolicies - application
-        else appSendPolicies + (application to policy)
-        val json = JSONObject()
-        appSendPolicies.forEach { (name, value) -> json.put(name, value.name) }
-        preferences.edit().putString("app_send_policies", json.toString()).apply()
+        configuration.updateCore { core ->
+            val rules = if (policy == AppSendPolicy.Inherit) core.send.rules - application else core.send.rules + (application to policy)
+            core.copy(send = core.send.copy(rules = rules))
+        }
     }
 
     fun clearAppSendPolicies() {
-        if (appSendPolicies.isEmpty()) return
+        if (!configurationAvailable || appSendPolicies.isEmpty()) return
         cancelAutoSend()
-        appSendPolicies = emptyMap()
-        preferences.edit().remove("app_send_policies").apply()
+        configuration.updateCore { it.copy(send = it.send.copy(rules = emptyMap())) }
     }
 
     val currentAppSendPolicy: AppSendPolicy
@@ -702,21 +765,8 @@ internal class SpeakSession(
             AppSendPolicy.Inherit -> sendMode
         }
 
-    private fun loadAppSendPolicies(): Map<String, AppSendPolicy> {
-        val raw = preferences.getString("app_send_policies", null) ?: return emptyMap()
-        return runCatching {
-            val json = JSONObject(raw)
-            buildMap {
-                json.keys().forEach { application ->
-                    val policy = runCatching { AppSendPolicy.valueOf(json.getString(application)) }.getOrNull()
-                    if (policy == AppSendPolicy.Automatic || policy == AppSendPolicy.Manual) put(application, policy)
-                }
-            }
-        }.getOrDefault(emptyMap())
-    }
-
     fun start(cloud: CloudConfiguration?, holdToSpeak: Boolean = false) {
-        if (!visible || busy || translationPreparing || requestLocked || draftRestoring || !source.isRecognition || (source == SpeakInputSource.Cloud && cloud == null)) return
+        if (!configurationAvailable || !visible || busy || translationPreparing || requestLocked || draftRestoring || !source.isRecognition || (source == SpeakInputSource.Cloud && cloud == null)) return
         if (source == SpeakInputSource.Local && recognition is SpeechRecognition && !recognitionInstalled) return
         val mustStopTranslation = source == SpeakInputSource.Cloud || translation.running || translationStopping
         autoStopped = false
@@ -756,7 +806,7 @@ internal class SpeakSession(
 
     /** Called only after Android has accepted the microphone foreground service. */
     fun startPreparedRecording(generation: Long): Boolean {
-        if (generation != preparationGeneration || !preparingToRecord || !visible) return false
+        if (!configurationAvailable || generation != preparationGeneration || !preparingToRecord || !visible) return false
         preparingToRecord = false; recognitionHadText = false; acceptRecognition = true
         recognition.start(pendingCloud, autoFinish = finishOnSilence, localSilenceMillis = recordingSilenceMillis)
         expectedRecognitionSession = recognition.state.value.session
@@ -1028,7 +1078,7 @@ internal class SpeakSession(
         fromRecording: Boolean = false,
     ) {
         cancelAutoSend()
-        if (!canPrepareSend) return
+        if (!canPrepareSend || !configurationAvailable && mode == SpeakSendMode.Automatic) return
         if (fromRecording && translationShown) return
         // An AI-rewritten draft may be sent by an explicit user action, but must never
         // re-enter the automatic countdown without that action.
@@ -1041,6 +1091,10 @@ internal class SpeakSession(
         val ticket = interaction.countdown ?: return
         countdownJob = scope.launch {
             while (visible && interaction.countdown == ticket) {
+                if (applyingConfiguration) {
+                    delay(25)
+                    continue
+                }
                 val now = SystemClock.elapsedRealtime()
                 val current = displayedDraft
                 if (!ticket.matches(current.text, interaction.version, current.composition != null, receiver.autoSendDestination)) {
@@ -1227,6 +1281,7 @@ internal class SpeakSession(
 
     private fun invalidateTranslation() {
         stopTranslation()
+        if (requestLocked && submitted?.translated == true) return
         translation = DraftTranslation(); translationShown = false
         invalidateAssist()
     }
@@ -1251,9 +1306,12 @@ internal class SpeakSession(
         if (!canChangeModels || !translationProfileFor(cloud).supports(direction)) return false
         if (direction != translationDirection) {
             cancelAutoSend()
-            if (cloud) cloudTranslationDirections[cloudTranslationProvider] = direction else localTranslationDirection = direction
-            val preference = if (cloud) cloudTranslationProvider.preference("direction") else "translation_direction"
-            preferences.edit().putString(preference, direction.encode()).apply()
+            configuration.updateCore { core ->
+                val translation = core.translation
+                val next = if (cloud) translation.copy(cloudDirections = translation.cloudDirections + (cloudTranslationProvider to direction.encode()))
+                    else translation.copy(direction = direction.encode())
+                core.copy(translation = next)
+            }
         }
         return true
     }
@@ -1261,8 +1319,7 @@ internal class SpeakSession(
     fun selectCloudTranslation(cloud: Boolean) {
         if (!canChangeModels || cloud == cloudTranslationSelected) return
         cancelAutoSend()
-        cloudTranslationSelected = cloud
-        preferences.edit().putBoolean("cloud_translation", cloud).apply()
+        configuration.updateCore { it.copy(translation = it.translation.copy(cloud = cloud)) }
         if (!translation.complete) translation = DraftTranslation()
     }
 
@@ -1270,8 +1327,7 @@ internal class SpeakSession(
         if (!canChangeModels || provider.credentialProvider != null && polish.saving || !translationServiceReady(provider)) return
         if (provider == cloudTranslationProvider) return
         cancelAutoSend()
-        cloudTranslationProvider = provider
-        preferences.edit().putString("cloud_translation_provider", provider.name).apply()
+        configuration.updateCore { it.copy(translation = it.translation.copy(provider = provider)) }
         if (!translation.complete) translation = DraftTranslation()
     }
 
@@ -1279,8 +1335,9 @@ internal class SpeakSession(
         if (!canChangeModels || polish.saving || translationAccounts(provider).none { it.id == id }) return
         if (id == cloudTranslationAccounts[provider]) return
         cancelAutoSend()
-        cloudTranslationAccounts[provider] = id
-        preferences.edit().putString(provider.preference("account"), id).apply()
+        configuration.updateCore { core ->
+            core.copy(translation = core.translation.copy(accounts = core.translation.accounts + (provider to id)))
+        }
         if (!translation.complete) translation = DraftTranslation()
     }
 
@@ -1301,36 +1358,37 @@ internal class SpeakSession(
 
     fun selectTranslationModel(id: String): Boolean {
         if (!canChangeModels) return false
-        if (id == currentTranslationModel.id) return true
-        if (!setTranslationModel(id)) return false
+        if (id == currentTranslationModel.id && (availableTranslationId == null || availableTranslationId == id)) return true
+        val save = setTranslationModel(id) ?: return false
         changingModel = true
         scope.launch {
-            try { translator.release() } finally { changingModel = false }
+            try {
+                translator.release()
+                save.await().getOrNull()?.config?.let(::applyCommittedSettings)
+            } finally { changingModel = false }
         }
         return true
     }
 
-    private fun setTranslationModel(id: String): Boolean {
-        val model = catalog.models.firstOrNull { it.id == id } ?: return false
+    private fun setTranslationModel(id: String): Deferred<Result<seeyuer.sayin.config.ConfigEnvelope>>? {
+        val model = catalog.models.firstOrNull { it.id == id } ?: return null
         cancelAutoSend()
-        currentTranslationModel = model
-        localTranslationDirection = model.languageProfile.resolve(localTranslationDirection)
-        translationStore = createTranslationStore(model)
-        translationModelReady = translationStore.ready
-        preferences.edit().putString("translation_model", id)
-            .putString("translation_direction", localTranslationDirection.encode()).apply()
-        return true
+        return configuration.updateCore { core ->
+            val translation = core.translation
+            val direction = model.languageProfile.resolve(TranslationDirection.decode(translation.direction) ?: TranslationDirection.Default)
+            core.copy(translation = translation.copy(modelId = id, direction = direction.encode()))
+        }
     }
 
     fun selectRecognitionModel(model: LocalModel): Boolean {
         if (!canChangeModels || model.id !in localModels.installed) return false
-        if (model == currentRecognitionModel) return true
+        if (model == currentRecognitionModel && (availableRecognitionId == null || availableRecognitionId == model.id)) return true
         cancelAutoSend()
         changingModel = true
         scope.launch {
             try {
                 recognition.releaseLocal()
-                setRecognitionModel(model)
+                setRecognitionModel(model).await().getOrNull()?.config?.let(::applyCommittedSettings)
             } finally {
                 changingModel = false
                 prepareVisibleLocalModel()
@@ -1339,10 +1397,8 @@ internal class SpeakSession(
         return true
     }
 
-    private fun setRecognitionModel(model: LocalModel) {
-        currentRecognitionModel = model
-        preferences.edit().putString("recognition_model", model.id).apply()
-    }
+    private fun setRecognitionModel(model: LocalModel) =
+        configuration.updateCore { it.copy(asr = it.asr.copy(modelId = model.id)) }
 
     fun deleteLocalModel(model: LocalModel) {
         if (!canChangeModels) return

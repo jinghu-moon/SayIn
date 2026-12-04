@@ -1,4 +1,4 @@
-"""Compare a closed v2 ledger with its v3 upgrade without exposing stored data."""
+"""Compare closed ledgers across a protocol or Android configuration upgrade."""
 
 import argparse
 import json
@@ -6,15 +6,19 @@ import sqlite3
 from pathlib import Path
 
 
-def compare(source: Path, upgraded: Path, with_image: bool) -> dict:
-    with sqlite3.connect(source.as_uri() + "?mode=ro", uri=True) as old:
-        with sqlite3.connect(upgraded.as_uri() + "?mode=ro", uri=True) as new:
+def compare(source: Path, upgraded: Path, with_image: bool, configuration_upgrade: bool = False) -> dict:
+    for database in (source, upgraded):
+        if any(database.with_name(database.name + suffix).exists() for suffix in ("-wal", "-shm")):
+            raise ValueError("Close and checkpoint the ledger before comparison")
+    with sqlite3.connect(source.as_uri() + "?mode=ro&immutable=1", uri=True) as old:
+        with sqlite3.connect(upgraded.as_uri() + "?mode=ro&immutable=1", uri=True) as new:
             before_version = old.execute("PRAGMA user_version").fetchone()[0]
             after_version = new.execute("PRAGMA user_version").fetchone()[0]
-            assert (before_version, after_version) == (6, 7), "Unexpected ledger versions"
+            expected_versions = (7, 7) if configuration_upgrade else (6, 7)
+            assert (before_version, after_version) == expected_versions, "Unexpected ledger versions"
             counts = {}
             for before_table, after_table, order in (
-                ("devices", "pairs", "id"),
+                ("pairs" if configuration_upgrade else "devices", "pairs", "id"),
                 ("receipts", "receipts", "accept_order"),
                 ("message_history", "message_history", "accept_order"),
                 ("image_resources", "image_resources", "resource_id"),
@@ -38,11 +42,12 @@ def compare(source: Path, upgraded: Path, with_image: bool) -> dict:
             assert counts["image_resources"] == int(with_image)
             states = dict(new.execute("SELECT state,COUNT(*) FROM receipts GROUP BY state"))
             assert states == {"expired": 1, "injected": 2 if with_image else 1, "uncertain": 1}
-            assert new.execute(
-                "SELECT COUNT(*) FROM receipts WHERE request_rev != 0 "
-                "OR execution_stage IS NOT NULL OR confirmed IS NOT NULL "
-                "OR uncertain_scope IS NOT CASE WHEN state='uncertain' THEN 'global' END"
-            ).fetchone()[0] == 0, "Unexpected migrated execution metadata"
+            if not configuration_upgrade:
+                assert new.execute(
+                    "SELECT COUNT(*) FROM receipts WHERE request_rev != 0 "
+                    "OR execution_stage IS NOT NULL OR confirmed IS NOT NULL "
+                    "OR uncertain_scope IS NOT CASE WHEN state='uncertain' THEN 'global' END"
+                ).fetchone()[0] == 0, "Unexpected migrated execution metadata"
             assert new.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
             return {
                 "before_schema": before_version,
@@ -50,7 +55,7 @@ def compare(source: Path, upgraded: Path, with_image: bool) -> dict:
                 "preserved_rows": counts,
                 "receipt_states": states,
                 "original_columns_equal": True,
-                "uncertain_scope": "global",
+                "configuration_upgrade": configuration_upgrade,
                 "integrity_check": "ok",
             }
 
@@ -61,7 +66,8 @@ if __name__ == "__main__":
     parser.add_argument("upgraded", type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--with-image", action="store_true")
+    parser.add_argument("--configuration-upgrade", action="store_true")
     args = parser.parse_args()
-    evidence = compare(args.source.resolve(), args.upgraded.resolve(), args.with_image)
+    evidence = compare(args.source.resolve(), args.upgraded.resolve(), args.with_image, args.configuration_upgrade)
     args.output.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(evidence))

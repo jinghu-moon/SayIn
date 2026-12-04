@@ -1,5 +1,10 @@
 package seeyuer.sayin.data
 
+import seeyuer.sayin.config.AppConfigRepository
+import seeyuer.sayin.config.ConfigException
+import seeyuer.sayin.config.ConfigIssue
+import seeyuer.sayin.config.EncryptedConfigFile
+
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
@@ -112,86 +117,55 @@ class AssistStorageInstrumentedTest {
     }
 
     @Test
-    fun encryptedLibraryRoundTripsAndRefusesTamperAndWrongKey() {
-        val suffix = "-assist-${UUID.randomUUID()}"
-        val otherSuffix = "-assist-${UUID.randomUUID()}"
-        val file = File(context.noBackupFilesDir, EncryptedPhraseStorage.storageFileName(suffix))
-        val otherFile = File(context.noBackupFilesDir, EncryptedPhraseStorage.storageFileName(otherSuffix))
-        try {
-            val storage = EncryptedPhraseStorage(context, suffix)
-            assertNull(storage.load())
-            val state = PhraseLibraryState(
-                4,
-                listOf(
-                    StoredPhrase(UUID.randomUUID().toString(), "私有 phrase\r\nsecond"),
-                    StoredPhrase(UUID.randomUUID().toString(), "😀"),
-                ),
-            )
-            storage.save(state)
-            assertEquals(state, EncryptedPhraseStorage(context, suffix).load())
-            val bytes = file.readBytes()
-            assertFalse(bytes.toString(Charsets.UTF_8).contains("私有"))
+    fun encryptedLibraryRoundTripsAndRefusesTamperAndWrongKey() = isolated { file, store, scope ->
+        val repository = AppConfigRepository(store, scope)
+        val library = PhraseLibrary(repository, scope).apply { start() }
+        assertEquals(PhraseWriteResult.SAVED, library.add("私有 phrase\r\nsecond"))
+        assertEquals(PhraseWriteResult.SAVED, library.add("😀"))
+        val loaded = store.loadOrCreate()
+        assertEquals(listOf("私有 phrase\r\nsecond", "😀"), loaded.config.lexicon.phrases.phrases.map { it.text })
+        val bytes = file.readBytes()
+        assertFalse(bytes.toString(Charsets.UTF_8).contains("私有"))
 
-            // An existing file without its key must refuse rather than create a new identity.
-            file.copyTo(otherFile)
-            assertThrows(Exception::class.java) { EncryptedPhraseStorage(context, otherSuffix).load() }
-
-            // A different existing key must fail authentication instead of returning empty data.
-            otherFile.delete()
-            EncryptedPhraseStorage(context, otherSuffix).save(
-                PhraseLibraryState(1, listOf(StoredPhrase(UUID.randomUUID().toString(), "other"))),
-            )
-            file.copyTo(otherFile, overwrite = true)
-            assertThrows(Exception::class.java) { EncryptedPhraseStorage(context, otherSuffix).load() }
-
-            val tampered = bytes.copyOf().apply { this[lastIndex] = (this[lastIndex].toInt() xor 1).toByte() }
-            file.writeBytes(tampered)
-            assertThrows(Exception::class.java) { EncryptedPhraseStorage(context, suffix).load() }
-
-            // A corrupt library is reported, never treated as empty and never overwritten.
-            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-            try {
-                val library = PhraseLibrary(EncryptedPhraseStorage(context, suffix), scope)
-                library.start()
-                runBlocking { withTimeout(10_000) { library.ready.first { it } } }
-                assertTrue(library.issue.value)
-                assertEquals(PhraseWriteResult.UNAVAILABLE, runBlocking { library.add("new") })
-                assertArrayEquals(tampered, file.readBytes())
-            } finally {
-                scope.cancel()
-            }
-        } finally {
-            cleanup(suffix, otherSuffix)
+        isolated { other, otherStore, _ ->
+            otherStore.loadOrCreate()
+            file.copyTo(other, overwrite = true)
+            assertEquals(ConfigIssue.MissingKey, assertThrows(ConfigException::class.java) { otherStore.loadOrCreate() }.issue)
         }
+        val tampered = bytes.copyOf().apply { this[lastIndex] = (this[lastIndex].toInt() xor 1).toByte() }
+        file.writeBytes(tampered)
+        assertEquals(ConfigIssue.InvalidFile, assertThrows(ConfigException::class.java) { store.loadOrCreate() }.issue)
+        assertTrue(repository.retryRead().await().isFailure)
+        withTimeout(10_000) { library.issue.first { it } }
+        assertEquals(PhraseWriteResult.UNAVAILABLE, library.add("new"))
+        assertArrayEquals(tampered, file.readBytes())
     }
 
     @Test
-    fun concurrentAddsAreSerializedAndAllPersist() = runBlocking {
-        val suffix = "-assist-${UUID.randomUUID()}"
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        try {
-            val library = PhraseLibrary(EncryptedPhraseStorage(context, suffix), scope)
-            library.start()
-            val results = coroutineScope {
-                (1..16).map { index -> async(Dispatchers.Default) { library.add("phrase $index") } }.awaitAll()
-            }
-            assertTrue(results.all { it == PhraseWriteResult.SAVED })
-            assertEquals(16, library.state.value.phrases.size)
-            assertEquals(16L, library.state.value.revision)
-            assertEquals(library.state.value, EncryptedPhraseStorage(context, suffix).load())
-        } finally {
-            scope.cancel()
-            cleanup(suffix)
+    fun concurrentAddsAreSerializedAndAllPersist() = isolated { _, store, scope ->
+        val library = PhraseLibrary(AppConfigRepository(store, scope), scope).apply { start() }
+        val results = coroutineScope {
+            (1..16).map { index -> async(Dispatchers.Default) { library.add("phrase $index") } }.awaitAll()
         }
+        assertTrue(results.all { it == PhraseWriteResult.SAVED })
+        val observed = withTimeout(10_000) { library.state.first { it.phrases.size == 16 } }
+        assertEquals(16L, observed.revision)
+        assertEquals(observed, store.loadOrCreate().config.lexicon.phrases)
     }
 
-    private fun cleanup(vararg suffixes: String) {
-        for (suffix in suffixes) {
-            val base = File(context.noBackupFilesDir, EncryptedPhraseStorage.storageFileName(suffix))
-            listOf(base, File(base.path + ".bak"), File(base.path + ".new")).forEach { it.delete() }
+    private fun isolated(block: suspend (File, EncryptedConfigFile, CoroutineScope) -> Unit) = runBlocking {
+        val suffix = UUID.randomUUID()
+        val name = "config-assist-$suffix.bin"
+        val prefix = "sayin.test.configuration.assist.$suffix."
+        val file = File(context.noBackupFilesDir, name)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try { block(file, EncryptedConfigFile(context, name, prefix) { true }, scope) }
+        finally {
+            scope.cancel()
+            android.util.AtomicFile(file).delete()
             KeyStore.getInstance("AndroidKeyStore").apply {
                 load(null)
-                deleteEntry(EncryptedPhraseStorage.storageKeyAlias(suffix))
+                aliases().toList().filter { it.startsWith(prefix) }.forEach(::deleteEntry)
             }
         }
     }

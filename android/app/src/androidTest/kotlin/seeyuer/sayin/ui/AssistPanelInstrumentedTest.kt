@@ -200,7 +200,9 @@ class AssistPanelInstrumentedTest {
         mount(TextFieldValue("ready"))
         compose.waitUntil(5_000) { session.draftEditable }
         compose.onNodeWithTag("open-assist").assertIsEnabled()
-        compose.runOnIdle { session.selectSource(SpeakInputSource.Local); session.start(null) }
+        compose.runOnIdle { session.selectSource(SpeakInputSource.Local) }
+        compose.waitUntil(5_000) { session.source == SpeakInputSource.Local }
+        compose.runOnIdle { session.start(null) }
         compose.waitUntil(5_000) { session.busy }
         compose.onNodeWithTag("open-assist").assertIsNotEnabled()
         compose.runOnIdle { session.cancelRecording() }

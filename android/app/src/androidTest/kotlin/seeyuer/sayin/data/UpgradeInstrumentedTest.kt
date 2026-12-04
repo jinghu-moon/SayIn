@@ -5,6 +5,7 @@ import android.content.ContextWrapper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
@@ -23,6 +24,7 @@ class UpgradeInstrumentedTest {
         val arguments = InstrumentationRegistry.getArguments()
         val port = checkNotNull(arguments.getString("upgradePort"))
         val withImage = arguments.getString("upgradeImage") == "true"
+        val configurationUpgrade = arguments.getString("configurationUpgrade") == "true"
         val receiptCount = if (withImage) 4 else 3
         val context = object : ContextWrapper(target) {
             override fun getApplicationContext(): Context = this
@@ -31,11 +33,15 @@ class UpgradeInstrumentedTest {
                 target.getSharedPreferences("v2-upgrade-$name", mode)
         }
         check(context.getDatabasePath("outbox.db").isFile)
-        val draftStore = SpeakingDraftStore(context, "-v2-upgrade")
-        val draft = draftStore.open(checkNotNull(draftStore.readLegacy()))
-        assertEquals("fixture draft", draft.text)
+        val v2DraftStore = SpeakingDraftStore(context, "-v2-upgrade")
+        val legacyDraft = checkNotNull(v2DraftStore.readLegacy())
+        val legacyContent = v2DraftStore.open(legacyDraft)
+        assertEquals("fixture draft", legacyContent.text)
+        val draftStore = if (configurationUpgrade) SpeakingDraftStore(context) else v2DraftStore
 
-        val repository = VoiceLinkRepository(context, HostDiscovery { _, _ -> emptyList() }, draftStore = draftStore)
+        val queried = Channel<String>(Channel.UNLIMITED)
+        val repository = VoiceLinkRepository(context, HostDiscovery { _, _ -> emptyList() }, draftStore = draftStore,
+            queryCompleted = { queried.trySend(it) })
         try {
             suspend fun await(stage: String, predicate: (ClientState) -> Boolean): ClientState {
                 try {
@@ -54,6 +60,7 @@ class UpgradeInstrumentedTest {
             }
 
             val before = await("load retained data") { it.paired && it.history.size == receiptCount && it.historyText.size == 3 }
+            val draft = if (configurationUpgrade) checkNotNull(repository.loadSpeakingDraft()) else legacyContent
             val identity = before.pairedTargets.single()
             assertEquals(identity.hostId, before.selectedHostId)
             assertTrue(before.history.all { it.hostId == identity.hostId && it.deviceId == identity.pairId })
@@ -70,6 +77,10 @@ class UpgradeInstrumentedTest {
                 finally { bitmap.recycle() }
             }
             val uncertain = before.history.single { it.state == "uncertain" }
+            if (configurationUpgrade) {
+                assertEquals("fixture: uncertain", draft.text)
+                assertEquals(uncertain.id, draft.requestId)
+            }
             assertEquals("中文 😀 {ENTER}", before.historyText[injected.key])
             assertEquals("Fixture Editor", before.historyApplications[injected.key]?.name)
             assertTrue(uncertain.historyHidden)
@@ -84,18 +95,35 @@ class UpgradeInstrumentedTest {
             assertFalse(online.ready)
             assertEquals(identity.copy(port = port.toInt()), online.pairedTargets.single())
 
-            before.history.forEach { repository.action(it.key, "query") }
-            val after = await("query original receipts") { state -> state.history.size == receiptCount && state.history.all { it.requestRev == "0" } }
+            while (queried.tryReceive().isSuccess) Unit
+            before.history.forEach {
+                repository.action(it.key, "query")
+                withTimeout(15_000) { check(queried.receive().isNotEmpty()) }
+            }
+            val after = await("query original receipts") { state ->
+                state.history.size == receiptCount && !state.recovering &&
+                    (configurationUpgrade || state.history.all { it.requestRev == "0" })
+            }
             assertEquals(before.history.associate { it.id to it.state }, after.history.associate { it.id to it.state })
             assertEquals(before.history.associate { it.id to it.order }, after.history.associate { it.id to it.order })
             assertEquals(before.historyText, after.historyText)
             assertEquals(before.historyImages, after.historyImages)
-            assertNull(after.history.single { it.id == injected.id }.executionStage)
-            assertEquals("global", after.history.single { it.id == uncertain.id }.uncertainScope)
+            if (configurationUpgrade) {
+                fun receiptMetadata(state: ClientState) = state.history.associate { item ->
+                    item.id to listOf(item.requestRev, item.executionStage, item.uncertainScope, item.confirmed,
+                        item.method, item.reason, item.historyHidden)
+                }
+                assertEquals(receiptMetadata(before), receiptMetadata(after))
+                assertEquals(before.historyApplications, after.historyApplications)
+            } else {
+                assertNull(after.history.single { it.id == injected.id }.executionStage)
+                assertEquals("global", after.history.single { it.id == uncertain.id }.uncertainScope)
+            }
             assertTrue(after.history.single { it.id == uncertain.id }.historyHidden)
             assertTrue(after.paused)
             assertEquals(draft, repository.loadSpeakingDraft())
-            assertNull(draftStore.readLegacy())
+            if (configurationUpgrade) assertEquals(legacyContent, v2DraftStore.open(checkNotNull(v2DraftStore.readLegacy())))
+            else assertNull(draftStore.readLegacy())
         } finally {
             repository.close()
         }

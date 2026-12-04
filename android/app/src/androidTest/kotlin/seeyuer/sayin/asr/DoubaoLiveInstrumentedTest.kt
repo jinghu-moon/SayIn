@@ -1,5 +1,7 @@
 package seeyuer.sayin.asr
 
+import seeyuer.sayin.config.userConfiguration
+
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.nio.ByteBuffer
@@ -64,9 +66,9 @@ class DoubaoLiveInstrumentedTest {
         assertTrue("Silence must not invent text", result.text.isBlank())
     }
 
-    private fun liveConfiguration(): CloudConfiguration {
+    private suspend fun liveConfiguration(): CloudConfiguration {
         assumeTrue("Live cloud test requires explicit opt-in", InstrumentationRegistry.getArguments().getString("liveCloud") == "true")
-        val config = CloudConfigurationStore(InstrumentationRegistry.getInstrumentation().targetContext).load()
+        val config = InstrumentationRegistry.getInstrumentation().targetContext.userConfiguration.readCommittedSnapshot().await().getOrNull()?.config?.cloudProfiles()
         assumeTrue("No saved cloud configuration", config?.doubao != null)
         return CloudConfiguration(checkNotNull(config?.doubao), config.hotwords)
     }

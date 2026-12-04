@@ -3,7 +3,6 @@ package seeyuer.sayin.quick
 import android.app.*
 import android.content.Context
 import android.content.Intent
-import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -33,6 +32,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import seeyuer.sayin.R
 import seeyuer.sayin.SayInApplication
+import seeyuer.sayin.config.ConfigStoreState
+import seeyuer.sayin.config.QuickBallConfig
+import seeyuer.sayin.config.updateCore
+import seeyuer.sayin.config.userConfiguration
 import seeyuer.sayin.data.ClientState
 import seeyuer.sayin.data.Connection
 import seeyuer.sayin.ui.VoiceLinkViewModel
@@ -65,11 +68,6 @@ class QuickEntryService : Service() {
     private var dragging = false
     private var moved = false
     private var lastTapAt = 0L
-    private val preferences: SharedPreferences by lazy { getSharedPreferences("presentation", 0) }
-    private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key in BALL_KEYS) applyBallSettings()
-    }
-
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -96,8 +94,16 @@ class QuickEntryService : Service() {
             }
         }
         windows = getSystemService(WindowManager::class.java)
-        preferences.registerOnSharedPreferenceChangeListener(preferenceListener)
-        showBall()
+        scope.launch {
+            var last: QuickBallConfig? = null
+            userConfiguration.state.collect { state ->
+                val current = (state as? ConfigStoreState.Ready)?.envelope?.config?.core?.ui?.ball
+                if (current != null && current != last) {
+                    if (ball == null) showBall() else applyBallSettings()
+                }
+                last = current
+            }
+        }
         startHiddenWatch()
     }
 
@@ -450,7 +456,6 @@ class QuickEntryService : Service() {
         when (intent?.action) {
             HIDE_BALL -> hideBall()
             SHOW_BALL -> showBall()
-            APPLY -> applyBallSettings()
             RESET_POSITION -> resetPositionNow()
             STOP -> stopSelf()
             else -> showBall()
@@ -459,7 +464,6 @@ class QuickEntryService : Service() {
     }
 
     override fun onDestroy() {
-        preferences.unregisterOnSharedPreferenceChangeListener(preferenceListener)
         scope.cancel()
         if (active === this) active = null
         handler.removeCallbacksAndMessages(null)
@@ -560,76 +564,38 @@ class QuickEntryService : Service() {
         private const val STOP = "seeyuer.sayin.STOP_QUICK_ENTRY"
         private const val HIDE_BALL = "seeyuer.sayin.HIDE_QUICK_ENTRY"
         private const val SHOW_BALL = "seeyuer.sayin.SHOW_QUICK_ENTRY"
-        private const val APPLY = "seeyuer.sayin.APPLY_QUICK_ENTRY"
         private const val RESET_POSITION = "seeyuer.sayin.RESET_QUICK_ENTRY_POSITION"
         private const val NOTIFICATION_ID = 44
         private const val DOUBLE_TAP_MILLIS = 240L
         const val DOUBLE_CARD = "card"
         const val DOUBLE_RECORD = "record"
-        private val BALL_KEYS = setOf(
-            "quick_ball_size", "quick_ball_alpha", "quick_ball_double", "quick_ball_bg", "quick_ball_fg",
-            "quick_ball_peek", "quick_ball_icon", "quick_ball_keep_icon", "quick_ball_hidden_apps",
-        )
         private var active: QuickEntryService? = null
+        private val defaultBall = QuickBallConfig()
+        private fun config(context: Context) = context.userConfiguration.committed?.config?.core?.ui?.ball ?: defaultBall
 
-        fun size(context: Context): Int = context.getSharedPreferences("presentation", 0)
-            .getInt("quick_ball_size", 56).coerceIn(44, 72)
-        fun peekAlpha(context: Context): Float = context.getSharedPreferences("presentation", 0)
-            .getFloat("quick_ball_alpha", 0.5f).coerceIn(0.35f, 1f)
-        fun doubleAction(context: Context): String = context.getSharedPreferences("presentation", 0)
-            .getString("quick_ball_double", DOUBLE_CARD)?.takeIf { it in setOf(DOUBLE_CARD, DOUBLE_RECORD) } ?: DOUBLE_CARD
-        fun ballBackground(context: Context): Int = context.getSharedPreferences("presentation", 0)
-            .getInt("quick_ball_bg", 0xFFF3F3F1.toInt())
-        fun ballIcon(context: Context): Int = context.getSharedPreferences("presentation", 0)
-            .getInt("quick_ball_fg", 0xFF252525.toInt())
-        fun peekFraction(context: Context): Float = context.getSharedPreferences("presentation", 0)
-            .getFloat("quick_ball_peek", 0.41f).coerceIn(0.30f, 0.70f)
-        fun iconFraction(context: Context): Float = context.getSharedPreferences("presentation", 0)
-            .getFloat("quick_ball_icon", 0.58f).coerceIn(0.40f, 0.70f)
-        fun keepIconWhole(context: Context): Boolean = context.getSharedPreferences("presentation", 0)
-            .getBoolean("quick_ball_keep_icon", false)
-        fun hiddenPackages(context: Context): Set<String> = context.getSharedPreferences("presentation", 0)
-            .getStringSet("quick_ball_hidden_apps", emptySet())?.toSet().orEmpty()
+        fun size(context: Context) = config(context).size
+        fun peekAlpha(context: Context) = config(context).alpha
+        fun doubleAction(context: Context) = config(context).doubleTap
+        fun ballBackground(context: Context) = config(context).background
+        fun ballIcon(context: Context) = config(context).icon
+        fun peekFraction(context: Context) = config(context).peek
+        fun iconFraction(context: Context) = config(context).iconSize
+        fun keepIconWhole(context: Context) = config(context).keepWhole
+        fun hiddenPackages(context: Context) = config(context).hiddenApps
 
-        fun setSize(context: Context, value: Int) {
-            context.getSharedPreferences("presentation", 0).edit().putInt("quick_ball_size", value.coerceIn(44, 72)).apply()
-            refresh(context)
-        }
-        fun setPeekAlpha(context: Context, value: Float) {
-            context.getSharedPreferences("presentation", 0).edit().putFloat("quick_ball_alpha", value.coerceIn(0.35f, 1f)).apply()
-            refresh(context)
-        }
+        fun setSize(context: Context, value: Int) { edit(context) { it.copy(size = value.coerceIn(44, 72)) } }
+        fun setPeekAlpha(context: Context, value: Float) { edit(context) { it.copy(alpha = value.coerceIn(0.35f, 1f)) } }
         fun setDoubleAction(context: Context, value: String) {
-            context.getSharedPreferences("presentation", 0).edit().putString("quick_ball_double", value).apply()
+            edit(context) { it.copy(doubleTap = if (value == DOUBLE_RECORD) DOUBLE_RECORD else DOUBLE_CARD) }
         }
-        fun setBallColors(context: Context, background: Int, icon: Int) {
-            context.getSharedPreferences("presentation", 0).edit()
-                .putInt("quick_ball_bg", background).putInt("quick_ball_fg", icon).apply()
-            refresh(context)
-        }
-        fun setPeekFraction(context: Context, value: Float) {
-            context.getSharedPreferences("presentation", 0).edit()
-                .putFloat("quick_ball_peek", value.coerceIn(0.30f, 0.70f)).apply()
-            refresh(context)
-        }
-        fun setIconFraction(context: Context, value: Float) {
-            context.getSharedPreferences("presentation", 0).edit()
-                .putFloat("quick_ball_icon", value.coerceIn(0.40f, 0.70f)).apply()
-            refresh(context)
-        }
-        fun setKeepIconWhole(context: Context, value: Boolean) {
-            context.getSharedPreferences("presentation", 0).edit()
-                .putBoolean("quick_ball_keep_icon", value).apply()
-            refresh(context)
-        }
-        fun setHiddenPackages(context: Context, packages: Set<String>) {
-            context.getSharedPreferences("presentation", 0).edit()
-                .putStringSet("quick_ball_hidden_apps", packages.toSet()).apply()
-            refresh(context)
-        }
-        private fun refresh(context: Context) {
-            if (active == null) return
-            runCatching { context.startService(Intent(context, QuickEntryService::class.java).setAction(APPLY)) }
+        fun setBallColors(context: Context, background: Int, icon: Int) { edit(context) { it.copy(background = background, icon = icon) } }
+        fun setPeekFraction(context: Context, value: Float) { edit(context) { it.copy(peek = value.coerceIn(0.30f, 0.70f)) } }
+        fun setIconFraction(context: Context, value: Float) { edit(context) { it.copy(iconSize = value.coerceIn(0.40f, 0.70f)) } }
+        fun setKeepIconWhole(context: Context, value: Boolean) { edit(context) { it.copy(keepWhole = value) } }
+        fun setHiddenPackages(context: Context, packages: Set<String>) { edit(context) { it.copy(hiddenApps = packages.toSet()) } }
+
+        private fun edit(context: Context, action: (QuickBallConfig) -> QuickBallConfig) {
+            context.userConfiguration.updateCore { it.copy(ui = it.ui.copy(ball = action(it.ui.ball))) }
         }
 
         /** Hide the overlay while the quick card owns the screen; show it again on close. */
