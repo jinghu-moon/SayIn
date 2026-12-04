@@ -101,11 +101,10 @@ internal data class DraftHeaderSettings(
     fun isVisible(item: DraftHeaderItem): Boolean = entries.any { it.item == item && it.visible }
 }
 
-internal fun setHeaderItemVisible(
+internal fun toggleHeaderItem(
     entries: List<DraftHeaderEntry>,
     item: DraftHeaderItem,
-    visible: Boolean,
-): List<DraftHeaderEntry> = entries.map { if (it.item == item) it.copy(visible = visible) else it }
+): List<DraftHeaderEntry> = entries.map { if (it.item == item) it.copy(visible = !it.visible) else it }
 
 internal fun moveHeaderEntry(
     entries: List<DraftHeaderEntry>,
@@ -192,8 +191,8 @@ internal fun normalizeDraftTools(
 internal fun encodeDraftTools(entries: List<DraftToolEntry>): String =
     entries.joinToString(",") { "${it.tool.id}=${if (it.visible) 1 else 0}" }
 
-internal fun setDraftToolVisible(entries: List<DraftToolEntry>, tool: DraftTool, visible: Boolean): List<DraftToolEntry> =
-    entries.map { if (it.tool == tool) it.copy(visible = visible) else it }
+internal fun toggleDraftTool(entries: List<DraftToolEntry>, tool: DraftTool): List<DraftToolEntry> =
+    entries.map { if (it.tool == tool) it.copy(visible = !it.visible) else it }
 
 /** Moves [from] into [to]'s slot in the full tool order, preserving visibility. */
 internal fun moveDraftTool(entries: List<DraftToolEntry>, from: DraftTool, to: DraftTool): List<DraftToolEntry> {

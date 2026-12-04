@@ -510,6 +510,12 @@ internal class SpeakSession(
         if (!applyingConfiguration) prepareVisibleLocalModel()
     }
 
+    val configurationModelIds: Set<String>
+        get() = buildSet {
+            addAll(localModels.installed.keys)
+            catalog.models.filter { it.bundled }.forEach { add(it.id) }
+        }
+
     val configurationBusy get() = busy || changingModel || localModels.busy ||
         recognition.model.value in setOf(LocalModelPhase.Loading, LocalModelPhase.Warming) ||
         translationStopping || (!cloudTranslationSelected && (translation.running || translationJob?.isActive == true))

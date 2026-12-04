@@ -79,6 +79,9 @@
                 <data android:mimeType="text/*" />
             </intent-filter>
         </activity>
+        <activity android:name=".ui.settings.ConfigurationBackupActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
         <activity android:name=".quick.QuickActivity" android:exported="false"
             android:launchMode="singleTop" android:theme="@style/Theme.SayIn.Quick"
             android:taskAffinity="" android:excludeFromRecents="true"

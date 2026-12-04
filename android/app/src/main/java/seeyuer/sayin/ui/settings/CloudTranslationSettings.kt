@@ -424,13 +424,14 @@ private fun TranslationPricingCard(provider: CloudTranslationProvider, baseUrl: 
 }
 
 @Composable
-private fun TranslationCredentialField(
+internal fun TranslationCredentialField(
     label: String,
     value: String,
     onValueChange: (String) -> Unit,
     modifier: Modifier,
     enabled: Boolean,
     keyboardType: KeyboardType = KeyboardType.Text,
+    revealPassword: Boolean = false,
 ) {
     val colors = MiuixTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
@@ -459,7 +460,7 @@ private fun TranslationCredentialField(
             singleLine = true,
             enabled = enabled,
             keyboardOptions = KeyboardOptions(keyboardType = keyboardType, autoCorrectEnabled = false),
-            visualTransformation = if (keyboardType == KeyboardType.Password) {
+            visualTransformation = if (keyboardType == KeyboardType.Password && !revealPassword) {
                 PasswordVisualTransformation()
             } else VisualTransformation.None,
         )

@@ -12,6 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -31,7 +32,12 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
 
 @Composable
-internal fun ConfigurationRecovery(repository: AppConfigRepository, session: SpeakSession) {
+internal fun ConfigurationRecovery(
+    repository: AppConfigRepository,
+    session: SpeakSession,
+    showBackupEntry: Boolean = true,
+) {
+    val context = LocalContext.current
     val state by repository.state.collectAsStateWithLifecycle()
     val writeIssue by repository.writeIssue.collectAsStateWithLifecycle()
     val broken = state is ConfigStoreState.Unavailable
@@ -67,8 +73,11 @@ internal fun ConfigurationRecovery(repository: AppConfigRepository, session: Spe
                     } else repository.acknowledgeWriteIssue()
                 }, Modifier.weight(1f), enabled = !pending)
                 if (broken) TextButton(stringResource(R.string.configuration_reset), { confirmReset = true },
-                    Modifier.weight(1f), enabled = !pending)
+                    Modifier.weight(1f).testTag("configuration-reset"), enabled = !pending)
             }
+            if (broken && showBackupEntry) TextButton(stringResource(R.string.configuration_backup), {
+                context.startActivity(android.content.Intent(context, ConfigurationBackupActivity::class.java))
+            }, Modifier.fillMaxWidth(), enabled = !pending)
         }
     }
 
@@ -90,7 +99,7 @@ internal fun ConfigurationRecovery(repository: AppConfigRepository, session: Spe
                         pending = false
                     }
                 }
-            }, Modifier.weight(1f), colors = plainTextButtonColors())
+            }, Modifier.weight(1f).testTag("configuration-confirm-reset"), colors = plainTextButtonColors())
         }
     }
 }

@@ -935,6 +935,13 @@ private fun RootPage(
         item { GroupHeader(R.string.settings_group_privacy) }
         item {
             SettingsCard {
+                ArrowPreference(
+                    title = stringResource(R.string.configuration_backup),
+                    summary = stringResource(R.string.configuration_backup_summary),
+                    startAction = startIcon(VoiceLinkIcon.Download),
+                    modifier = Modifier.testTag("settings-configuration-backup"),
+                    onClick = { context.startActivity(android.content.Intent(context, ConfigurationBackupActivity::class.java)) },
+                )
                 ArrowPreference(title = stringResource(R.string.settings_storage),
                     summary = stringResource(R.string.settings_storage_summary),
                     startAction = startIcon(VoiceLinkIcon.History), onClick = { onOpen(SettingsRoute.Storage) })

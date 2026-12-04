@@ -1,6 +1,6 @@
 # 98 Android 统一配置存储与配置备份
 
-阶段 0 已建立旧包基线。阶段 1 已完成统一存储、统一账号和覆盖安装回归。阶段 2 接入口令加密的导出与导入。 [旧包基线](research/98-android-configuration-baseline.md) · [统一存储验收](research/98-android-configuration-storage.md)
+阶段 0 已建立旧包基线。阶段 1 已完成统一存储、统一账号和覆盖安装回归。阶段 2 已接入加密导出、导入预览和恢复。 [旧包基线](research/98-android-configuration-baseline.md) · [统一存储验收](research/98-android-configuration-storage.md) · [配置备份验收](research/98-android-configuration-backup-validation.md)
 
 ## 1. 目标和边界
 

@@ -13,7 +13,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-internal enum class ConfigIssue { MissingKey, MissingFile, InvalidFile, Storage, Readback, InvalidSettings, Stale, Busy }
+internal enum class ConfigIssue { MissingKey, MissingFile, InvalidFile, Storage, Readback, InvalidSettings, Stale, Busy, Unsaved }
 
 internal class ConfigException(val issue: ConfigIssue) : Exception(issue.name)
 
@@ -62,6 +62,11 @@ internal class AppConfigRepository(
     }
 
     fun readCommittedSnapshot() = submit { requireReady().envelope }
+
+    fun readExportSnapshot(allowLastSaved: Boolean) = submit {
+        if (!allowLastSaved && writeIssue.value != null) throw ConfigException(ConfigIssue.Unsaved)
+        requireReady().envelope
+    }
 
     fun apply(base: ConfigVersion, config: AppConfig, canApply: () -> Boolean) = submit {
         val ready = requireReady()

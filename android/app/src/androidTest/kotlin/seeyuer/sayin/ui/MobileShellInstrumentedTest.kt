@@ -1427,8 +1427,10 @@ class MobileShellInstrumentedTest {
         var quickWindow by mutableStateOf(false)
         var receiver by mutableStateOf(ready())
         try {
-            DraftTools.setHeader(context, home, DraftHeaderSettings())
-            DraftTools.setHeader(context, quick, DraftHeaderSettings())
+            runBlocking {
+                DraftTools.setHeader(context, home, DraftHeaderSettings()).await().getOrThrow()
+                DraftTools.setHeader(context, quick, DraftHeaderSettings()).await().getOrThrow()
+            }
             compose.setContent {
                 VoiceLinkTheme {
                     if (settingsOpen) DraftSettingsPage(Modifier.fillMaxSize())
@@ -1444,12 +1446,16 @@ class MobileShellInstrumentedTest {
             )
             compose.onNodeWithTag("settings-draft-tab-toolbar").performClick()
             for (tag in headerTags) compose.onNodeWithTag(tag).assertIsDisplayed()
-            for (tag in listOf(
+            val toggles = listOf(
                 "draft-header-tile-icon", "draft-header-tile-name",
                 "draft-header-tile-undo", "draft-header-tile-redo",
-            )) {
-                compose.onNodeWithTag(tag).performScrollTo().performClick()
+            ).map { tag ->
+                val node = compose.onNodeWithTag(tag).performScrollTo().fetchSemanticsNode()
+                checkNotNull(node.config[SemanticsActions.OnClick].action)
             }
+            compose.runOnUiThread { toggles.forEach { assertTrue(it()) } }
+            val saved = runBlocking { context.userConfiguration.readExportSnapshot(false).await().getOrThrow() }
+            assertTrue(saved.config.core.ui.profile(home).header.visibleEntries.isEmpty())
             for (tag in headerTags) compose.onNodeWithTag(tag).assertDoesNotExist()
             compose.onNodeWithText(context.getString(R.string.settings_surface_quick)).performClick()
             for (tag in headerTags) compose.onNodeWithTag(tag).assertIsDisplayed()
@@ -1469,8 +1475,10 @@ class MobileShellInstrumentedTest {
             compose.onNodeWithTag("undo-draft").assertExists()
             compose.onNodeWithTag("redo-draft").assertExists()
         } finally {
-            DraftTools.setHeader(context, home, originalHome)
-            DraftTools.setHeader(context, quick, originalQuick)
+            runBlocking {
+                DraftTools.setHeader(context, home, originalHome).await().getOrThrow()
+                DraftTools.setHeader(context, quick, originalQuick).await().getOrThrow()
+            }
         }
     }
 

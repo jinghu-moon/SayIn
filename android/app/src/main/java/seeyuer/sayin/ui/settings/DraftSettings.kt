@@ -86,8 +86,8 @@ import seeyuer.sayin.ui.draftTextStyle
 import seeyuer.sayin.ui.moveDraftTool
 import seeyuer.sayin.ui.moveHeaderEntry
 import seeyuer.sayin.ui.rememberDraftTextFormatting
-import seeyuer.sayin.ui.setDraftToolVisible
-import seeyuer.sayin.ui.setHeaderItemVisible
+import seeyuer.sayin.ui.toggleDraftTool
+import seeyuer.sayin.ui.toggleHeaderItem
 import seeyuer.sayin.designsystem.slideBetweenPages
 import sh.calvin.reorderable.DragGestureDetector
 import sh.calvin.reorderable.ReorderableGridItem
@@ -744,21 +744,20 @@ private fun DraftToolbarSettings(
     val visible = shown.filter { it.visible }
     val tileHeight = 82.dp
     val gap = 8.dp
-    fun setVisible(tool: DraftTool, visible: Boolean) {
+    fun toggleTool(tool: DraftTool) {
         if (drag != null) return
-        val current = storedTools.value
-        val next = setDraftToolVisible(current, tool, visible)
-        if (next != current) {
-            DraftTools.replace(context, surface, next)
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        DraftTools.updateProfile(context, surface) { profile ->
+            profile.copy(tools = toggleDraftTool(profile.tools, tool))
         }
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
     }
     fun moveBy(tool: DraftTool, delta: Int) {
         if (drag != null) return
-        val current = storedTools.value
-        val index = current.indexOfFirst { it.tool == tool }
-        val target = current.getOrNull(index + delta) ?: return
-        DraftTools.replace(context, surface, moveDraftTool(current, tool, target.tool))
+        DraftTools.updateProfile(context, surface) { profile ->
+            val index = profile.tools.indexOfFirst { it.tool == tool }
+            val target = profile.tools.getOrNull(index + delta) ?: return@updateProfile profile
+            profile.copy(tools = moveDraftTool(profile.tools, tool, target.tool))
+        }
     }
     fun resetTools() {
         if (drag != null) return
@@ -770,21 +769,21 @@ private fun DraftToolbarSettings(
     val storedHeader = DraftTools.headerFor(surface)
     var headerDrag by remember { mutableStateOf<DraftHeaderDrag?>(null) }
     val headerShown = headerDrag?.order ?: header.entries
-    fun setHeaderVisible(item: DraftHeaderItem, visible: Boolean) {
+    fun toggleHeader(item: DraftHeaderItem) {
         if (headerDrag != null) return
-        val current = storedHeader.value.entries
-        val next = setHeaderItemVisible(current, item, visible)
-        if (next != current) {
-            DraftTools.setHeader(context, surface, DraftHeaderSettings(next))
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        DraftTools.updateProfile(context, surface) { profile ->
+            profile.copy(header = DraftHeaderSettings(toggleHeaderItem(profile.header.entries, item)))
         }
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
     }
     fun moveHeaderBy(item: DraftHeaderItem, delta: Int) {
         if (headerDrag != null) return
-        val current = storedHeader.value.entries
-        val index = current.indexOfFirst { it.item == item }
-        val target = current.getOrNull(index + delta) ?: return
-        DraftTools.setHeader(context, surface, DraftHeaderSettings(moveHeaderEntry(current, item, target.item)))
+        DraftTools.updateProfile(context, surface) { profile ->
+            val current = profile.header.entries
+            val index = current.indexOfFirst { it.item == item }
+            val target = current.getOrNull(index + delta) ?: return@updateProfile profile
+            profile.copy(header = DraftHeaderSettings(moveHeaderEntry(current, item, target.item)))
+        }
     }
     fun resetHeader() {
         if (headerDrag != null) return
@@ -861,8 +860,12 @@ private fun DraftToolbarSettings(
                                 onDragStopped = {
                                     val result = headerDrag
                                     headerDrag = null
-                                    if (released && result != null && result.original == storedHeader.value.entries && result.order != result.original) {
-                                        DraftTools.setHeader(context, surface, DraftHeaderSettings(result.order))
+                                    if (released && result != null && result.order != result.original) {
+                                        DraftTools.updateProfile(context, surface) { profile ->
+                                            if (profile.header.entries == result.original) {
+                                                profile.copy(header = DraftHeaderSettings(result.order))
+                                            } else profile
+                                        }
                                     }
                                 },
                                 dragGestureDetector = detector,
@@ -890,7 +893,7 @@ private fun DraftToolbarSettings(
                                     )
                                 } else Modifier,
                             )
-                            .toggleable(value = entry.visible, role = Role.Checkbox) { setHeaderVisible(entry.item, it) }
+                            .toggleable(value = entry.visible, role = Role.Checkbox) { toggleHeader(entry.item) }
                             .semantics {
                                 customActions = buildList {
                                     if (index > 0) add(
@@ -999,8 +1002,10 @@ private fun DraftToolbarSettings(
                                 onDragStopped = {
                                     val result = drag
                                     drag = null
-                                    if (released && result != null && result.original == storedTools.value && result.order != result.original) {
-                                        DraftTools.replace(context, surface, result.order)
+                                    if (released && result != null && result.order != result.original) {
+                                        DraftTools.updateProfile(context, surface) { profile ->
+                                            if (profile.tools == result.original) profile.copy(tools = result.order) else profile
+                                        }
                                     }
                                 },
                                 dragGestureDetector = detector,
@@ -1028,7 +1033,7 @@ private fun DraftToolbarSettings(
                                     )
                                 } else Modifier,
                             )
-                            .toggleable(value = entry.visible, role = Role.Checkbox) { setVisible(entry.tool, it) }
+                            .toggleable(value = entry.visible, role = Role.Checkbox) { toggleTool(entry.tool) }
                             .semantics {
                                 customActions = buildList {
                                     if (index > 0) add(

@@ -45,7 +45,7 @@ class AppConfigRepositoryTest {
             val waiter = async { first.await() }
             waiter.cancel()
             val second = repo.update { config -> config.copy(core = config.core.copy(send = SendConfig(seconds = 5))) }
-            val export = repo.readCommittedSnapshot()
+            val export = repo.readExportSnapshot(allowLastSaved = false)
             assertFalse(export.isCompleted)
             assertFalse(repo.committed!!.config.core.ui.keepAwake)
             resume.countDown()
@@ -54,6 +54,27 @@ class AppConfigRepositoryTest {
             assertTrue(recorded.config.core.ui.keepAwake)
             assertEquals(5, recorded.config.core.send.seconds)
             assertEquals(2L, recorded.version.revision)
+        } finally { resume.countDown() }
+    }
+
+    @Test fun queuedWriteFailureRequiresExplicitPermissionToExportLastSavedSnapshot() = withRepository { storage, repo ->
+        val initial = repo.committed!!
+        val entered = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        storage.beforeCommit = {
+            entered.countDown()
+            check(resume.await(5, TimeUnit.SECONDS))
+            throw ConfigException(ConfigIssue.Storage)
+        }
+        val edit = repo.update { it.copy(core = it.core.copy(send = SendConfig(seconds = 5))) }
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val export = repo.readExportSnapshot(allowLastSaved = false)
+            assertFalse(export.isCompleted)
+            resume.countDown()
+            assertTrue(edit.await().isFailure)
+            assertEquals(ConfigIssue.Unsaved, (export.await().exceptionOrNull() as ConfigException).issue)
+            assertEquals(initial, repo.readExportSnapshot(allowLastSaved = true).await().getOrThrow())
         } finally { resume.countDown() }
     }
 

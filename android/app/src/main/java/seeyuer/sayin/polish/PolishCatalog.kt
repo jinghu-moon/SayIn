@@ -327,6 +327,7 @@ internal object PolishCatalogScheduler {
             return
         }
         val request = PeriodicWorkRequestBuilder<PolishCatalogWorker>(24, TimeUnit.HOURS)
+            .setInitialDelay(24, TimeUnit.HOURS)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .build()
         manager.enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.UPDATE, request)

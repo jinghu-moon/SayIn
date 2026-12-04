@@ -105,10 +105,10 @@ class DraftToolsTest {
 
     @Test fun togglingVisibilityPreservesTheToolSlot() {
         val entries = defaultDraftTools()
-        val hidden = setDraftToolVisible(entries, DraftTool.Image, false)
+        val hidden = toggleDraftTool(entries, DraftTool.Image)
         assertEquals(ids(entries), ids(hidden))
         assertFalse(hidden.single { it.tool == DraftTool.Image }.visible)
-        assertEquals(entries, setDraftToolVisible(hidden, DraftTool.Image, true))
+        assertEquals(entries, toggleDraftTool(hidden, DraftTool.Image))
     }
 
     @Test fun movingIntoAnotherSlotAndNoOpsStayConsistent() {
