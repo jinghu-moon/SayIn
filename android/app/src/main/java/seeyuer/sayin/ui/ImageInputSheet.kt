@@ -3,12 +3,12 @@ package seeyuer.sayin.ui
 import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.os.Build
 import android.provider.MediaStore
 import android.net.Uri
-import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.core.content.ContextCompat
@@ -34,21 +34,21 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -69,219 +69,310 @@ import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-/** The photo is an explicit, single-use input intention, independent of speech.
- * Dismissal/backgrounding revokes it; reopening never resumes an old upload. */
+/** The sheet owns its pick and preview intents while the repository owns delivery. */
 @Composable
 internal fun ImageInputSheet(
     show: Boolean, state: ClientState, inputAvailable: Boolean,
     onDismiss: () -> Unit, onSelect: (List<Uri>) -> Unit, onSend: (String) -> Unit,
-    onCancel: () -> Unit, onClear: () -> Unit, onPreview: (String) -> Unit = {},
+    onCancel: () -> Unit, onClear: () -> Unit,
+    loadDraftImage: suspend (String, Int) -> Bitmap? = { _, _ -> null },
     onDismissFinished: () -> Unit = {},
 ) {
-    val latestCancel by rememberUpdatedState(onCancel)
+    val context = LocalContext.current
     val latestSelect by rememberUpdatedState(onSelect)
     val latestShow by rememberUpdatedState(show)
+    val canSelect = show && inputAvailable && state.storageHealthy &&
+        state.imageBatch?.active != true && !state.imageBusy && !state.imagePreparing
+    val latestCanSelect by rememberUpdatedState(canSelect)
+    val session = remember(show, state.selectedHostId) { Any() }
+    val latestSession by rememberUpdatedState(session)
+    var picking by remember { mutableStateOf<Any?>(null) }
+    var fullscreen by remember(session) { mutableStateOf<SheetPreview?>(null) }
+    var closing by remember(session) { mutableStateOf(false) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_IMAGE_BATCH_SIZE)) { images ->
-        if (images.isNotEmpty() && latestShow) latestSelect(images)
+        val requested = picking
+        picking = null
+        if (requested === latestSession && !closing && latestCanSelect && images.isNotEmpty()) latestSelect(images)
     }
-    val chooseImage = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-    DisposableEffect(show, lifecycle) {
+    val chooseImage: () -> Unit = {
+        if (picking == null && canSelect && !closing) {
+            picking = session
+            try {
+                picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            } catch (_: android.content.ActivityNotFoundException) {
+                picking = null
+            }
+        }
+    }
+    val dismiss: () -> Unit = {
+        if (show && !closing) {
+            closing = true
+            fullscreen = null
+            onCancel()
+            onDismiss()
+        }
+    }
+    val stopSheet by rememberUpdatedState {
+        if (show && !closing) {
+            fullscreen = null
+            onCancel()
+        }
+    }
+    DisposableEffect(lifecycle) {
+        var stopped = false
         val observer = LifecycleEventObserver { _, event ->
-            if (show && event == Lifecycle.Event.ON_STOP) latestCancel()
+            when (event) {
+                Lifecycle.Event.ON_START -> stopped = false
+                Lifecycle.Event.ON_STOP -> {
+                    stopped = picking !== latestSession
+                    if (stopped) stopSheet()
+                }
+                else -> Unit
+            }
         }
         lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer); if (show) latestCancel() }
+        onDispose {
+            lifecycle.removeObserver(observer)
+            if (!stopped) stopSheet()
+        }
     }
     OverlayBottomSheet(
         insideMargin = AppSheetInsideMargin,
-        show = show, onDismissRequest = onDismiss,
-        onDismissFinished = onDismissFinished,
+        show = show, onDismissRequest = dismiss,
+        onDismissFinished = { if (!latestShow) onDismissFinished() },
     ) {
         val sheetState = rememberSheetValue(state, show) ?: state
         val draft = sheetState.imageDraft
         val batch = sheetState.imageBatch
-        val canChangeImage = show && batch?.active != true && !sheetState.imageBusy && !sheetState.imagePreparing
+        val canChangeImage = canSelect && !closing && picking == null
 
-        Column(
-            Modifier.fillMaxWidth().navigationBarsPadding().heightIn(max = 640.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(top = 8.dp, bottom = 20.dp)
-                .testTag("image-input"),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        BoxWithConstraints(
+            Modifier.fillMaxWidth().navigationBarsPadding().heightIn(max = 560.dp)
+                .padding(bottom = 12.dp).testTag("image-input"),
         ) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.image_title), Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-                SheetCloseButton(onDismiss, stringResource(R.string.image_close), Modifier.testTag("image-close"))
-            }
-
-            if (draft == null) {
-                ImageSourceCards(show, canChangeImage && sheetState.storageHealthy, chooseImage, onSelect)
-            } else {
-                SelectedImagePreview(
-                    draft = draft,
-                    previewUris = batch?.previewUris.orEmpty().takeIf { !sheetState.imagePreparing }.orEmpty(),
-                    canChange = canChangeImage,
-                    onChange = chooseImage,
-                    onRemove = onClear,
-                    onPreview = { onPreview(draft.image.resourceId) },
-                )
-            }
-
-            if (batch != null) {
-                val progress = when {
-                    batch.sent == batch.total -> stringResource(R.string.image_batch_complete, batch.total)
-                    batch.stopped -> stringResource(R.string.image_batch_stopped, batch.sent + 1, batch.total)
-                    batch.active -> stringResource(R.string.image_batch_progress, batch.sent + 1, batch.total)
-                    else -> stringResource(R.string.image_batch_selected, batch.total)
+            val previewHeight = (maxHeight * .42f).coerceIn(72.dp, 148.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.image_title), Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                    SheetCloseButton(dismiss, stringResource(R.string.image_close), Modifier.testTag("image-close"))
                 }
-                Text(
-                    progress, Modifier.testTag("image-batch-progress").semantics { liveRegion = LiveRegionMode.Polite },
-                    fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary,
-                )
-            }
 
-            when {
-                sheetState.imagePreparing -> ImageTransferProgress(stringResource(R.string.image_preparing))
-                sheetState.imageBusy -> {
-                    val bytes = draft?.image?.metadata?.bytes ?: 0
-                    val fraction = if (bytes > 0) (sheetState.imageProgress.toFloat() / bytes).coerceIn(0f, 1f) else 0f
-                    if (sheetState.imageSubmitted) {
-                        ImageTransferProgress(stringResource(R.string.image_awaiting_receipt))
+                Column(
+                    Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).testTag("image-sheet-content"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (draft == null) {
+                        ImageSourceCards(session, show, canChangeImage, previewHeight, chooseImage) { uri ->
+                            if (latestCanSelect && !closing) latestSelect(listOf(uri))
+                        }
                     } else {
-                        ImageTransferProgress(stringResource(R.string.image_progress, (fraction * 100).toInt()), fraction)
+                        SelectedImagePreview(
+                            draft = draft,
+                            previewUris = batch?.previewUris.orEmpty().takeIf { !sheetState.imagePreparing }.orEmpty(),
+                            maxPreviewHeight = previewHeight,
+                            canChange = canChangeImage,
+                            onChange = chooseImage,
+                            onRemove = onClear,
+                            onPreview = { if (show && !closing) fullscreen = it },
+                        )
+                    }
+
+                    if (batch != null) {
+                        val progress = when {
+                            batch.sent == batch.total -> stringResource(R.string.image_batch_complete, batch.total)
+                            batch.stopped -> stringResource(R.string.image_batch_stopped, batch.sent + 1, batch.total)
+                            batch.active -> stringResource(R.string.image_batch_progress, batch.sent + 1, batch.total)
+                            else -> stringResource(R.string.image_batch_selected, batch.total)
+                        }
+                        Text(
+                            progress, Modifier.testTag("image-batch-progress").semantics { liveRegion = LiveRegionMode.Polite },
+                            fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary,
+                        )
+                    }
+
+                    when {
+                        sheetState.imagePreparing -> ImageTransferProgress(stringResource(R.string.image_preparing))
+                        sheetState.imageBusy -> {
+                            val bytes = draft?.image?.metadata?.bytes ?: 0
+                            val fraction = if (bytes > 0) (sheetState.imageProgress.toFloat() / bytes).coerceIn(0f, 1f) else 0f
+                            if (sheetState.imageSubmitted) {
+                                ImageTransferProgress(stringResource(R.string.image_awaiting_receipt))
+                            } else {
+                                ImageTransferProgress(stringResource(R.string.image_progress, (fraction * 100).toInt()), fraction)
+                            }
+                        }
+                        else -> ImageDeliveryStatus(sheetState)
                     }
                 }
-                else -> ImageDeliveryStatus(sheetState)
-            }
 
-            when {
-                batch?.active == true -> ImageSheetButton(
-                    stringResource(R.string.image_batch_stop), VoiceLinkIcon.Close, show, onCancel, primary = false,
-                )
-                sheetState.imageBusy && !sheetState.imageSubmitted -> ImageSheetButton(
-                    stringResource(R.string.image_cancel_upload), VoiceLinkIcon.Close, show, onCancel, primary = false,
-                )
-                draft != null && !sheetState.imageBusy -> ImageSheetButton(
-                    label = if (batch != null && !batch.stopped) stringResource(R.string.image_batch_send, batch.total)
-                        else stringResource(R.string.image_send),
-                    icon = VoiceLinkIcon.Send,
-                    enabled = sheetState.ready && sheetState.imageSupported && canChangeImage && inputAvailable,
-                    onClick = { onSend(draft.image.resourceId) },
-                    primary = true,
-                    modifier = Modifier.testTag("image-send"),
-                )
+                when {
+                    batch?.active == true -> ImageSheetButton(
+                        stringResource(R.string.image_batch_stop), VoiceLinkIcon.Close, show, onCancel, primary = false,
+                    )
+                    sheetState.imageBusy && !sheetState.imageSubmitted -> ImageSheetButton(
+                        stringResource(R.string.image_cancel_upload), VoiceLinkIcon.Close, show, onCancel, primary = false,
+                    )
+                    draft != null && !sheetState.imageBusy -> ImageSheetButton(
+                        label = if (batch != null && !batch.stopped) stringResource(R.string.image_batch_send, batch.total)
+                            else stringResource(R.string.image_send),
+                        icon = VoiceLinkIcon.Send,
+                        enabled = sheetState.ready && sheetState.imageSupported && canChangeImage,
+                        onClick = { onSend(draft.image.resourceId) },
+                        primary = true,
+                        modifier = Modifier.testTag("image-send"),
+                    )
+                }
             }
         }
+    }
+    if (show) when (val preview = fullscreen) {
+        is SheetPreview.Draft -> if (preview.id == state.imageDraft?.image?.resourceId) {
+            ImagePreviewDialog(preview.id, loadDraftImage, initial = preview.bitmap) { fullscreen = null }
+        }
+        is SheetPreview.Source -> if (preview.uri in state.imageBatch?.previewUris.orEmpty()) {
+            val image by produceState(preview.bitmap, preview) {
+                value = loadImageSourcePreview(context, preview.uri, 1600)?.bitmap ?: preview.bitmap
+            }
+            FullscreenImagePreview(image, onDismiss = { fullscreen = null })
+        }
+        null -> Unit
     }
 }
 
+private sealed interface SheetPreview {
+    data class Draft(val id: String, val bitmap: ImageBitmap) : SheetPreview
+    data class Source(val uri: Uri, val bitmap: ImageBitmap) : SheetPreview
+}
+
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 private fun ImageSourceCards(
+    session: Any,
     show: Boolean,
     enabled: Boolean,
+    maxPreviewHeight: Dp,
     onChoose: () -> Unit,
-    onSelect: (List<Uri>) -> Unit,
+    onSelect: (Uri) -> Unit,
 ) {
     val context = LocalContext.current
-    val latestShow by rememberUpdatedState(show)
+    val latestSession by rememberUpdatedState(session)
+    val latestEnabled by rememberUpdatedState(enabled)
     val latestSelect by rememberUpdatedState(onSelect)
     val scope = rememberCoroutineScope()
-    var canRead by remember { mutableStateOf(hasScreenshotPermission(context)) }
-    val screenshotPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    var canRead by remember(session) { mutableStateOf(hasScreenshotPermission(context)) }
+    var permissionRequest by remember { mutableStateOf<Any?>(null) }
+    val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val owner = permissionRequest
+        permissionRequest = null
         canRead = granted
-        if (granted && latestShow) scope.launch {
+        if (granted && owner === latestSession) scope.launch {
             val shot = withContext(Dispatchers.IO) { latestScreenshot(context) }
-            if (shot != null && latestShow) latestSelect(listOf(shot))
+            if (shot != null && owner === latestSession && latestEnabled) latestSelect(shot)
         }
     }
-    val shot by produceState<Uri?>(null, show, canRead, context) {
-        if (show && canRead) value = withContext(Dispatchers.IO) { latestScreenshot(context) }
-    }
-    val thumbnail = key(shot) {
-        val image by produceState<ImageBitmap?>(null, context) {
-            value = shot?.let { uri ->
-                withContext(Dispatchers.IO) {
-                    runCatching { context.contentResolver.loadThumbnail(uri, Size(512, 512), null).asImageBitmap() }.getOrNull()
-                }
-            }
+    val screenshot by key(session) {
+        produceState<ScreenshotPreview?>(null, show, canRead, context) {
+            if (!show || !canRead) return@produceState
+            val uri = withContext(Dispatchers.IO) { latestScreenshot(context) } ?: return@produceState
+            val image = loadImageSourcePreview(context, uri, 384) ?: return@produceState
+            value = ScreenshotPreview(uri, image)
         }
-        image
     }
+    ImageSourceLayout(
+        screenshot = screenshot?.image,
+        maxPreviewHeight = maxPreviewHeight,
+        enabled = enabled,
+        onChoose = onChoose,
+        onScreenshot = screenshot?.let { shot -> { onSelect(shot.uri) } },
+    )
+    var showInfo by remember(session) { mutableStateOf(false) }
     val scheme = MiuixTheme.colorScheme
-    var showInfo by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (shot != null || !canRead) {
-            Surface(
-                onClick = {
-                    val uri = shot
-                    if (uri != null) onSelect(listOf(uri))
-                    else screenshotPermission.launch(screenshotReadPermission())
-                },
-                enabled = enabled,
-                modifier = Modifier.weight(1f).fillMaxHeight(),
-                shape = RoundedCornerShape(24.dp),
-                color = scheme.surfaceContainerHigh,
-            ) {
-                Box(Modifier.defaultMinSize(minHeight = 128.dp)) {
-                    if (thumbnail != null) {
-                        Image(thumbnail, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
-                        Row(
-                            Modifier.align(Alignment.BottomStart).padding(8.dp)
-                                .background(Color.Black.copy(alpha = .72f), CircleShape)
-                                .padding(horizontal = 8.dp, vertical = 5.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(VoiceLinkIcon.History.vector, null, Modifier.size(14.dp), tint = Color.White)
-                            Text(stringResource(R.string.image_use_screenshot), color = Color.White, fontSize = 12.sp)
-                        }
-                    } else {
-                        ImageSourceLabel(
-                            VoiceLinkIcon.History, stringResource(R.string.image_use_screenshot),
-                            if (enabled) scheme.onSurface else scheme.onSurfaceSecondary,
-                        )
-                    }
-                }
-            }
-        }
-        Surface(
-            onClick = onChoose, enabled = enabled,
-            modifier = Modifier.weight(1f).fillMaxHeight(),
-            shape = RoundedCornerShape(24.dp),
-            color = scheme.primary.copy(alpha = .12f).compositeOver(scheme.surface),
-        ) {
-            ImageSourceLabel(
-                VoiceLinkIcon.Plus, stringResource(R.string.image_choose),
-                if (enabled) scheme.onSurface else scheme.onSurfaceSecondary,
-            )
-        }
-    }
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { showInfo = !showInfo }.padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(VoiceLinkIcon.InfoCircle.vector, null, Modifier.size(16.dp), tint = scheme.onSurfaceSecondary)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            stringResource(R.string.image_empty_hint), fontSize = 12.sp, color = scheme.onSurfaceSecondary,
-            textAlign = TextAlign.Center,
+            stringResource(R.string.image_empty_hint),
+            Modifier.heightIn(min = 48.dp).clickable { showInfo = !showInfo }.wrapContentHeight(),
+            fontSize = 12.sp, color = scheme.onSurfaceSecondary,
         )
+        if (!canRead) {
+            ImagePreviewAction(R.string.image_use_screenshot, VoiceLinkIcon.History,
+                enabled && permissionRequest == null, {
+                    permissionRequest = session
+                    request.launch(screenshotReadPermission())
+                })
+        }
     }
     if (showInfo) {
         Text(stringResource(R.string.image_normalization), fontSize = 12.sp, color = scheme.onSurfaceSecondary)
     }
 }
 
+private data class ScreenshotPreview(val uri: Uri, val image: ImageSourcePreview)
+
 @Composable
-private fun ImageSourceLabel(icon: VoiceLinkIcon, label: String, color: Color) {
-    Column(
-        Modifier.fillMaxWidth().heightIn(min = 128.dp).padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Icon(icon.vector, null, Modifier.size(24.dp), tint = color)
-        Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = color, textAlign = TextAlign.Center)
+private fun ImageSourceLayout(
+    screenshot: ImageSourcePreview?,
+    maxPreviewHeight: Dp,
+    enabled: Boolean,
+    onChoose: () -> Unit,
+    onScreenshot: (() -> Unit)?,
+) {
+    val scheme = MiuixTheme.colorScheme
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val height = minOf(maxPreviewHeight, 124.dp)
+        val availableWidth = maxWidth
+        val ratio = screenshot?.ratio ?: 1f
+        val sideBySide = screenshot != null && ratio <= 1.18f && maxWidth >= 240.dp
+        val album: @Composable (Modifier) -> Unit = { modifier ->
+            Surface(
+                onClick = onChoose, enabled = enabled, modifier = modifier.testTag("image-source-album"),
+                shape = RoundedCornerShape(18.dp),
+                color = scheme.primary.copy(alpha = .10f).compositeOver(scheme.surface),
+            ) {
+                Row(
+                    Modifier.heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                ) {
+                    val tint = if (enabled) scheme.onSurface else scheme.onSurfaceSecondary
+                    Icon(VoiceLinkIcon.Plus.vector, null, Modifier.size(20.dp), tint = tint)
+                    Text(stringResource(R.string.image_choose), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = tint)
+                }
+            }
+        }
+        val shot: @Composable (Modifier) -> Unit = { modifier ->
+            if (screenshot != null && onScreenshot != null) {
+                Surface(
+                    onClick = onScreenshot, enabled = enabled, modifier = modifier.testTag("image-source-screenshot"),
+                    shape = RoundedCornerShape(18.dp), color = scheme.surfaceContainerHigh,
+                ) {
+                    Box(contentAlignment = Alignment.BottomStart) {
+                        Image(screenshot.bitmap, null, Modifier.matchParentSize(), contentScale = ContentScale.Fit)
+                        Text(
+                            stringResource(R.string.image_use_screenshot),
+                            Modifier.padding(6.dp).background(Color.Black.copy(alpha = .72f), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            color = Color.White, fontSize = 12.sp,
+                        )
+                    }
+                }
+            }
+        }
+        if (sideBySide) {
+            Row(
+                Modifier.testTag("image-source-side-by-side"),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val width = (height * ratio).coerceIn(64.dp, availableWidth * .46f)
+                shot(Modifier.size(width, height))
+                album(Modifier.weight(1f))
+            }
+        } else {
+            Column(Modifier.testTag("image-source-stacked"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (screenshot != null) shot(Modifier.fillMaxWidth().height(minOf(height, availableWidth / ratio).coerceAtLeast(48.dp)))
+                album(Modifier.fillMaxWidth())
+            }
+        }
     }
 }
 
@@ -289,10 +380,11 @@ private fun ImageSourceLabel(icon: VoiceLinkIcon, label: String, color: Color) {
 private fun SelectedImagePreview(
     draft: LocalImageDraft,
     previewUris: List<Uri>,
+    maxPreviewHeight: Dp,
     canChange: Boolean,
     onChange: () -> Unit,
     onRemove: () -> Unit,
-    onPreview: () -> Unit,
+    onPreview: (SheetPreview) -> Unit,
 ) {
     val bitmap by key(draft.image.resourceId) {
         produceState<ImageBitmap?>(null, draft) {
@@ -309,7 +401,9 @@ private fun SelectedImagePreview(
                 R.string.image_size_mime, (metadata.bytes + 1023) / 1024,
                 metadata.mime.wire.substringAfter('/').uppercase(),
             ),
-            canChange, onChange, onRemove, onPreview, batch = previewUris.isNotEmpty(),
+            canChange, onChange, onRemove,
+            { bitmap?.let { onPreview(SheetPreview.Draft(draft.image.resourceId, it)) } },
+            batch = previewUris.isNotEmpty(), maxPreviewHeight = maxPreviewHeight,
         )
     }
     if (previewUris.isEmpty()) {
@@ -322,7 +416,7 @@ private fun SelectedImagePreview(
                 pageSpacing = 8.dp, verticalAlignment = Alignment.Top, userScrollEnabled = canChange,
             ) { page ->
                 if (page == 0) firstPage()
-                else QueuedImagePreview(previewUris[page - 1], canChange, onChange, onRemove)
+                else QueuedImagePreview(previewUris[page - 1], canChange, onChange, onRemove, maxPreviewHeight, onPreview)
             }
             Text(
                 stringResource(R.string.image_preview_position, pager.currentPage + 1, pager.pageCount),
@@ -333,7 +427,17 @@ private fun SelectedImagePreview(
     }
 }
 
-private data class ImageSourcePreview(val bitmap: ImageBitmap, val width: Int, val height: Int)
+private data class ImageSourcePreview(val bitmap: ImageBitmap, val width: Int, val height: Int) {
+    val ratio: Float get() = width.toFloat() / height
+}
+
+private fun imageAmbient(image: ImageBitmap): ImageBitmap {
+    val scale = 24f / maxOf(image.width, image.height)
+    return Bitmap.createScaledBitmap(
+        image.asAndroidBitmap(), (image.width * scale).toInt().coerceAtLeast(1),
+        (image.height * scale).toInt().coerceAtLeast(1), true,
+    ).asImageBitmap()
+}
 
 private suspend fun loadImageSourcePreview(context: Context, uri: Uri, edge: Int): ImageSourcePreview? =
     withContext(Dispatchers.IO) {
@@ -352,10 +456,16 @@ private suspend fun loadImageSourcePreview(context: Context, uri: Uri, edge: Int
     }
 
 @Composable
-private fun QueuedImagePreview(uri: Uri, canChange: Boolean, onChange: () -> Unit, onRemove: () -> Unit) {
+private fun QueuedImagePreview(
+    uri: Uri,
+    canChange: Boolean,
+    onChange: () -> Unit,
+    onRemove: () -> Unit,
+    maxPreviewHeight: Dp,
+    onPreview: (SheetPreview) -> Unit,
+) {
     val context = LocalContext.current
     var failed by remember(uri) { mutableStateOf(false) }
-    var fullscreen by remember(uri) { mutableStateOf(false) }
     val thumbnail by produceState<ImageSourcePreview?>(null, uri, context) {
         value = loadImageSourcePreview(context, uri, 480)
         failed = value == null
@@ -364,14 +474,9 @@ private fun QueuedImagePreview(uri: Uri, canChange: Boolean, onChange: () -> Uni
     SelectedImageCard(
         image?.width ?: 0, image?.height ?: 0, image?.bitmap,
         if (failed) stringResource(R.string.image_preview_failed) else null,
-        canChange, onChange, onRemove, { fullscreen = true }, batch = true,
+        canChange, onChange, onRemove, { image?.let { onPreview(SheetPreview.Source(uri, it.bitmap)) } },
+        batch = true, maxPreviewHeight = maxPreviewHeight,
     )
-    if (fullscreen && image != null) {
-        val original by produceState<ImageBitmap?>(image.bitmap, uri, context) {
-            value = loadImageSourcePreview(context, uri, 1600)?.bitmap ?: image.bitmap
-        }
-        FullscreenImagePreview(original, onDismiss = { fullscreen = false })
-    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -386,22 +491,33 @@ private fun SelectedImageCard(
     onRemove: () -> Unit,
     onPreview: () -> Unit,
     batch: Boolean,
+    maxPreviewHeight: Dp,
 ) {
     val ratio = if (width > 0 && height > 0) width.toFloat() / height else 1f
-    val shortScreen = LocalConfiguration.current.screenHeightDp < 500
     val scheme = MiuixTheme.colorScheme
+    val ambient by key(bitmap) {
+        produceState<ImageBitmap?>(null, bitmap) {
+            value = bitmap?.let { withContext(Dispatchers.Default) { imageAmbient(it) } }
+        }
+    }
     BoxWithConstraints(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(scheme.surface).padding(12.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(scheme.surface),
     ) {
-        val sideBySide = ratio < 1f && maxWidth >= 240.dp
-        val maxPreviewHeight = if (shortScreen) 104.dp else if (sideBySide) 172.dp else 200.dp
-        val maxPreviewWidth = if (sideBySide) maxWidth * .36f else maxWidth
+        val background = ambient
+        if (background != null) {
+            Image(background, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+            Box(Modifier.matchParentSize().background(scheme.surface.copy(alpha = .88f)))
+        }
+        val padding = 8.dp
+        val contentWidth = (maxWidth - padding * 2).coerceAtLeast(1.dp)
+        val sideBySide = ratio < .85f && contentWidth >= 240.dp
+        val maxPreviewWidth = if (sideBySide) contentWidth * .40f else contentWidth
         val previewWidth = minOf(maxPreviewWidth, maxPreviewHeight * ratio)
         val previewHeight = previewWidth / ratio
 
         val preview: @Composable () -> Unit = {
             Box(
-                Modifier.size(previewWidth, previewHeight).clip(RoundedCornerShape(14.dp))
+                Modifier.size(previewWidth, previewHeight)
                     .background(scheme.surfaceContainerHigh)
                     .clickable(enabled = bitmap != null, onClick = onPreview).testTag("image-preview-open"),
                 contentAlignment = Alignment.Center,
@@ -437,8 +553,8 @@ private fun SelectedImageCard(
         }
         if (sideBySide) {
             Row(
-                Modifier.testTag("image-preview-side-by-side"),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                Modifier.fillMaxWidth().padding(padding).testTag("image-preview-side-by-side"),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 preview()
@@ -449,9 +565,9 @@ private fun SelectedImageCard(
             }
         } else {
             Column(
-                Modifier.testTag("image-preview-stacked"),
+                Modifier.fillMaxWidth().padding(padding).testTag("image-preview-stacked"),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 preview()
                 FlowRow(
@@ -582,13 +698,14 @@ private fun ImageDeliveryStatus(state: ClientState) {
 internal fun ImagePreviewDialog(
     imageId: String,
     loadImage: suspend (String, Int) -> android.graphics.Bitmap?,
+    initial: ImageBitmap? = null,
     onDismiss: () -> Unit,
 ) {
-    var image by remember(imageId) { mutableStateOf<ImageBitmap?>(null) }
+    var image by remember(imageId) { mutableStateOf(initial) }
     var failed by remember(imageId) { mutableStateOf(false) }
     LaunchedEffect(imageId) {
         val loaded = withContext(Dispatchers.Default) { loadImage(imageId, 1600) }
-        image = loaded?.asImageBitmap()
+        image = loaded?.asImageBitmap() ?: initial
         failed = loaded == null
     }
     FullscreenImagePreview(image, failed, onDismiss)
@@ -604,9 +721,7 @@ internal fun FullscreenImagePreview(
     var offset by remember { mutableStateOf(Offset.Zero) }
     Dialog(onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        val screen = LocalConfiguration.current
-        Box(Modifier.requiredSize(screen.screenWidthDp.dp, screen.screenHeightDp.dp)
-            .background(Color.Black).testTag("image-preview-dialog")) {
+        Box(Modifier.fillMaxSize().background(Color.Black).testTag("image-preview-dialog")) {
             if (image == null) {
                 if (failed) Text(stringResource(R.string.image_preview_failed), Modifier.align(Alignment.Center),
                     color = Color.White, fontSize = 13.sp)
@@ -648,8 +763,10 @@ private fun latestScreenshot(context: Context): Uri? = runCatching {
         MediaStore.Images.Media.RELATIVE_PATH,
         MediaStore.Images.Media.DATE_ADDED,
     )
+    val now = System.currentTimeMillis() / 1000
+    val date = MediaStore.Images.Media.DATE_ADDED
     context.contentResolver.query(
-        collection, projection, null, null, "${MediaStore.Images.Media.DATE_ADDED} DESC",
+        collection, projection, "$date BETWEEN ? AND ?", arrayOf((now - 180).toString(), now.toString()), "$date DESC",
     )?.use { cursor ->
         var scanned = 0
         while (cursor.moveToNext() && scanned < 80) {

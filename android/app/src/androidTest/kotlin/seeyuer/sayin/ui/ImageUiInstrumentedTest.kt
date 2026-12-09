@@ -18,7 +18,12 @@ import java.io.FileInputStream
 import java.util.UUID
 import android.graphics.Bitmap
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.LocaleList
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.core.app.ActivityOptionsCompat
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -39,6 +44,58 @@ class ImageUiInstrumentedTest {
     }
     @get:Rule(order=1) val compose=createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun pickerCancellationAndLateResultDoNotChangeTheSelection() {
+        var shown by mutableStateOf(true)
+        val state = ClientState(paired = true, connection = Connection.ONLINE, paused = false,
+            active = true, target = "picker", revision = "1", imageSupported = true)
+        val selected = mutableListOf<List<Uri>>()
+        var cancels = 0
+        val registry = object : ActivityResultRegistry() {
+            var request = -1
+
+            override fun <I, O> onLaunch(
+                requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?,
+            ) {
+                assertEquals(-1, request)
+                request = requestCode
+            }
+
+            fun complete(result: List<Uri>) {
+                val pending = request
+                assertTrue(pending >= 0)
+                request = -1
+                assertTrue(dispatchResult(pending, result))
+            }
+        }
+        val owner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = registry
+        }
+        val photo = Uri.parse("content://${context.packageName}.fixtures/picker-result")
+        compose.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                VoiceLinkTheme {
+                    Scaffold {
+                        ImageInputSheet(shown, state, true, { shown = false }, { selected += it },
+                            { error("Selection cannot send") }, { cancels++ }, {})
+                    }
+                }
+            }
+        }
+        val album = compose.onNodeWithTag("image-source-album")
+        album.performClick()
+        compose.runOnIdle { registry.complete(emptyList()); assertTrue(selected.isEmpty()) }
+        album.performClick()
+        compose.onNodeWithTag("image-close").performClick()
+        compose.runOnIdle { shown = true }
+        compose.runOnIdle { registry.complete(listOf(photo)); assertTrue(selected.isEmpty()) }
+        album.performClick()
+        compose.runOnIdle {
+            registry.complete(listOf(photo))
+            assertEquals(listOf(listOf(photo)), selected)
+            assertEquals(1, cancels)
+        }
+    }
+
     @Test fun imageRequiresExplicitSendAndDismissCancelsWithoutEditingText() {
         val bitmap=Bitmap.createBitmap(3,2,Bitmap.Config.ARGB_8888)
         val png=try { ByteArrayOutputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG,100,it));it.toByteArray() } } finally {bitmap.recycle()}
@@ -48,9 +105,9 @@ class ImageUiInstrumentedTest {
         var state by mutableStateOf(ClientState(paired=true,connection=Connection.ONLINE,paused=false,active=true,target="scope",revision="2",
             imageSupported=true,imageDraft=LocalImageDraft(image,png)))
         var sends=0;var cancels=0
-        compose.setContent { VoiceLinkTheme { Scaffold { ImageInputSheet(shown,state,true,{cancels++;shown=false},{fail("Picker was not invoked")},{assertEquals(id,it);sends++},{cancels++},{}) } } }
+        compose.setContent { VoiceLinkTheme { Scaffold { ImageInputSheet(shown,state,true,{shown=false},{fail("Picker was not invoked")},{assertEquals(id,it);sends++},{cancels++},{}) } } }
         val send = hasText(context.getString(R.string.image_send)) and hasClickAction()
-        compose.onNode(send).performScrollTo().assertIsEnabled()
+        compose.onNode(send).assertIsDisplayed().assertIsEnabled()
         assertEquals(0,sends)
         compose.onNode(send).performClick()
         assertEquals(1,sends)
@@ -59,13 +116,13 @@ class ImageUiInstrumentedTest {
         compose.runOnIdle { state=state.copy(paused=false, imageBatch=ImageBatchProgress(total=3, sent=1, active=true)) }
         compose.onNodeWithText(context.getString(R.string.image_batch_progress, 2, 3)).assertExists()
         compose.onNodeWithTag("image-send").assertDoesNotExist()
-        compose.onNodeWithText(context.getString(R.string.image_batch_stop)).performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.image_batch_stop)).assertIsDisplayed().performClick()
         assertEquals(1,cancels)
         compose.runOnIdle { state=state.copy(imageBatch=ImageBatchProgress(total=3, sent=1, stopped=true)) }
         compose.onNodeWithText(context.getString(R.string.image_batch_stopped, 2, 3)).assertExists()
-        compose.onNodeWithContentDescription(context.getString(R.string.image_close)).performScrollTo().performClick()
+        compose.onNodeWithContentDescription(context.getString(R.string.image_close)).performClick()
         compose.waitForIdle()
-        assertTrue(cancels>=1);assertEquals(1,sends)
+        assertEquals(2,cancels);assertEquals(1,sends)
         assertEquals(image,state.imageDraft!!.image)
     }
 
@@ -116,7 +173,11 @@ class ImageUiInstrumentedTest {
             compose.waitUntil(5_000) { compose.onAllNodesWithText(dimensions).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("image-preview-stacked").assertIsDisplayed()
             compose.onNodeWithText(context.getString(R.string.image_preview_position, 2, 2)).assertExists()
-            compose.onNodeWithTag("image-send").performScrollTo().performClick()
+            compose.onNodeWithTag("image-preview-open").performClick()
+            compose.onNodeWithTag("image-preview-dialog").assertIsDisplayed()
+            compose.onAllNodesWithContentDescription(context.getString(R.string.image_close))
+                .filterToOne(hasAnyAncestor(hasTestTag("image-preview-dialog"))).performClick()
+            compose.onNodeWithTag("image-send").assertIsDisplayed().performClick()
             assertEquals(id, sent)
 
             compose.runOnIdle {
@@ -128,7 +189,7 @@ class ImageUiInstrumentedTest {
             compose.onNodeWithTag("image-preview-pager").assertDoesNotExist()
             compose.onNodeWithTag("image-preview-side-by-side").assertIsDisplayed()
             compose.onNodeWithTag("image-upload-progress").assertExists()
-            compose.onNodeWithText(context.getString(R.string.image_batch_stop)).performScrollTo().performClick()
+            compose.onNodeWithText(context.getString(R.string.image_batch_stop)).assertIsDisplayed().performClick()
             assertTrue(cancelled)
         } finally {
             landscape.delete()
@@ -170,7 +231,7 @@ class ImageUiInstrumentedTest {
             val resources=context.createConfigurationContext(Configuration(context.resources.configuration).apply {setLocales(LocaleList.forLanguageTags(locale))})
             compose.onNode(hasText(resources.getString(R.string.image_choose)) and hasClickAction()).performScrollTo().assertIsDisplayed()
             compose.onNodeWithText(resources.getString(R.string.image_invalid)).assertExists()
-            compose.onNode(hasContentDescription(resources.getString(R.string.image_close)) and hasClickAction()).performScrollTo().assertIsDisplayed()
+            compose.onNode(hasContentDescription(resources.getString(R.string.image_close)) and hasClickAction()).assertIsDisplayed()
             val screenshot=compose.onRoot().captureToImage().asAndroidBitmap()
             File(context.getExternalFilesDir(null),"image-sheet-$locale.png").outputStream().use {assertTrue(screenshot.compress(Bitmap.CompressFormat.PNG,100,it))}
         }

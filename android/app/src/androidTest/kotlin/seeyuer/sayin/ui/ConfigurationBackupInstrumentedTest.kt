@@ -6,10 +6,12 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Bundle
 import android.os.Parcel
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.ui.test.*
 import androidx.core.content.FileProvider
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModelProvider
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
@@ -137,9 +139,27 @@ class ConfigurationBackupInstrumentedTest {
             }
             waitFor("configuration-preview")
             click("configuration-apply")
-            waitFor("configuration-done")
+            // Applying the saved locale recreates both Activities. Espresso can remain
+            // attached to the old Compose roots during that handoff.
+            val deadline = SystemClock.elapsedRealtime() + 15_000
+            var applied = false
+            while (!applied && SystemClock.elapsedRealtime() < deadline) {
+                instrumentation.runOnMainSync {
+                    val activity = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                        .filterIsInstance<ConfigurationBackupActivity>().singleOrNull()
+                    if (activity?.hasWindowFocus() == true) {
+                        val transfer = ViewModelProvider(activity)[ConfigurationTransferViewModel::class.java]
+                        applied = transfer.step == ConfigurationTransferStep.Done && transfer.importedResult &&
+                            AppLanguages.current() == savedLanguage
+                    }
+                }
+                if (!applied) SystemClock.sleep(50)
+            }
+            assertTrue("The recreated backup page must show that the configuration was applied", applied)
             val restored = repository.committed!!.config
-            assertEquals(savedLanguage, compose.runOnIdle { AppLanguages.current() })
+            var restoredLanguage: AppLanguage? = null
+            instrumentation.runOnMainSync { restoredLanguage = AppLanguages.current() }
+            assertEquals(savedLanguage, restoredLanguage)
             assertEquals(source.core, restored.core)
             assertEquals(source.accounts, restored.accounts)
             assertEquals(source.lexicon.phrases.phrases, restored.lexicon.phrases.phrases)
@@ -147,7 +167,7 @@ class ConfigurationBackupInstrumentedTest {
             instrumentation.removeMonitor(exportMonitor)
             instrumentation.removeMonitor(importMonitor)
             file.delete()
-            if (savedLanguage != null) compose.runOnIdle { AppLanguages.select(savedLanguage) }
+            if (savedLanguage != null) instrumentation.runOnMainSync { AppLanguages.select(savedLanguage) }
         }
     }
 

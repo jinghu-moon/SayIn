@@ -111,6 +111,26 @@ P0 基线通过。交付目标是完整实现参考工程的选图、图片确�
 
 P1 完成条件为能在 K40 的主页面与快捷窗按方向选图、看全、开大图和显式发送。在可对比的同机样例中，选图与确认面板高度应有实测改善，横竖图变化时发送操作的可达性保持稳定。现有图片、文字、电脑输入动作的相关用例通过。[现有 UI 测试](../android/app/src/androidTest/kotlin/seeyuer/sayin/ui/ImageUiInstrumentedTest.kt)
 
+### 4.3 同机布局复测
+
+| 用例 | P0 | P1 |
+| --- | ---: | ---: |
+| 无截图选图 | 759 px | 462 px |
+| 竖图 | 1048 px | 850 px |
+| 横图 | 1142 px | 999 px |
+| 方图 | 1285 px | 999 px |
+| 长图 | 1048 px | 850 px |
+| 宽图 | 936 px | 798 px |
+| 三图 | 1188 px | 979 px |
+| 上传中 | 1156 px | 947 px |
+| 快捷窗尺寸中的竖图 | 1048 / 1375 px | 850 / 1375 px |
+| 320 × 640 dp 宿主中的竖图 | 1048 / 1760 px | 850 / 1760 px |
+| 短窗中的竖图 | 814 / 880 px | 771 / 880 px |
+
+五种比例的确认图保留四边，短窗发送键无需滚动即可触及。六项图片 UI 用例通过，包括多图翻页后打开大图、显式发送不改变批次顺序，以及相册取消和过期结果回调。相册回归通过可控 Android Activity Result Registry 驱动。五张图从注入草稿到观察到四色边沿为 144–176 ms，P0 为 95–120 ms。该观察值包含测试同步和截图读回，每样本各一次。帧时间及真实相册链路需要继续验证。前后图片使用同一批生成样本，P1 证据位于本机临时目录 `sayin-image-sheet-p1-published/image-sheet-layout`。
+
+K40 全量回归由 `verify_android_transport.ps1 -DeviceSerial dc39c31d -SkipBuild -SkipInstall -FullSuite` 执行，文字与界面 202 项通过、10 项条件跳过，独立身份的图片专项 5 项通过、2 项条件跳过。电脑测试接收器分别记录 2 次和 1 次假输入。回归过程中重现了 K40 清理隔离包后延迟撤回麦克风授权，以及备份切换语言后旧 Compose 根节点的等待超时。测试脚本在清理后等待权限工作完成再发起授权，备份用例改为核对已恢复前台的 Activity 及导入完成状态，保留实际数据断言。最终证据见本机 `desktop/target/image-android-fixture-311fe1ab-e090-451b-ab45-8abbfad5eb87` 与 `desktop/target/image-android-fixture-51fbed1e-2596-43da-8313-f7723c301be8`。JVM 322 项通过、1 项条件跳过，Debug 构建、Lint 与双语检查通过。K40 已通过 `adb -s dc39c31d install -r` 覆盖安装本阶段验收的 `seeyuer.sayin` Debug APK，系统返回 `Success`。
+
 ## 5. P2 逐张队列管理
 
 ### 5.1 所有权与身份

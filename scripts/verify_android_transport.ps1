@@ -66,7 +66,7 @@ $testClass = if ($ControlPerformance) { 'seeyuer.sayin.data.ControlPerformanceIn
     elseif ($ImageBatch) { 'seeyuer.sayin.data.ImageInputInstrumentedTest#batchSubmitsInOrderAndStopsAtInvalidSecondImage' }
     else { 'seeyuer.sayin.data.ImageInputInstrumentedTest' }
 $suiteName = if ($FullSuite) { 'text-and-ui' } else { $testClass }
-$expectedTextUiTests = 211
+$expectedTextUiTests = 212
 $expectedImageTests = 7
 $expectedTests = if ($FullSuite) { $expectedTextUiTests } elseif ($TransportOnly -or $HotTargets -or $ImageBatch -or $ControlPerformance -or $MissingReceipt -or $PairReplacement -or $PairReplacementExpiry) { 1 } else { $expectedImageTests }
 $expectedCalls = if ($HotTargets -or $ControlPerformance) { 0 } elseif ($PairReplacement -or $PairReplacementExpiry -or $BatchPathReceipt -or $BatchInterruption) { 1 } elseif ($ImageBatch) { 3 } elseif ($FullSuite -or $TransportOnly) { 2 } else { 1 }
@@ -96,8 +96,10 @@ try {
     # The upgrade fixture has a reserved namespace and retains its Keystore key.
     # Most suites reset the isolated package. These tests use fresh namespaces
     # or retain a purpose-built fixture and can preserve other test data.
+    $clearSettling = $null
     if (!$KeepUpgradeFixture -and !$LongTextMethod -and !$PairReplacement -and !$HotTargets) {
         Invoke-Checked { & $adb -s $DeviceSerial shell pm clear seeyuer.sayin.imagetest | Out-Null }
+        $clearSettling = [Diagnostics.Stopwatch]::StartNew()
     }
     if ($FullSuite) {
         # The package-data-cleared broadcast can revoke a new grant after pm clear returns.
@@ -107,10 +109,6 @@ try {
     if ($LASTEXITCODE -ne 0 -or $api -lt 29) { throw 'Cannot determine the supported Android API level.' }
     if ($api -ge 37) {
         Invoke-Checked { & $adb -s $DeviceSerial shell pm grant seeyuer.sayin.imagetest android.permission.ACCESS_LOCAL_NETWORK }
-    }
-    if ($FullSuite) {
-        # Grant before the test process starts so its first microphone check sees the cleared package's new grant.
-        Invoke-Checked { & $adb -s $DeviceSerial shell pm grant seeyuer.sayin.imagetest android.permission.RECORD_AUDIO }
     }
     $fixtureArguments = @("`"$fixtureDirectory`"", '--images', '--port=0', '--lifetime=7200', '--hold-retention-seconds=20')
     if ($HotTargets) { $fixtureArguments[-1] = '--hold-retention-seconds=120' }
@@ -201,6 +199,14 @@ try {
         $arguments += @('-e', 'fixtureQr', $fixture.qr)
     }
     $arguments += 'seeyuer.sayin.imagetest.test/androidx.test.runner.AndroidJUnitRunner'
+    if ($FullSuite) {
+        # MIUI schedules additional permission work after the clear broadcast queue drains.
+        # On the K40 it revoked a just-granted permission more than two seconds later.
+        if ($clearSettling -and $clearSettling.ElapsedMilliseconds -lt 4000) {
+            Start-Sleep -Milliseconds (4000 - $clearSettling.ElapsedMilliseconds)
+        }
+        Invoke-Checked { & $adb -s $DeviceSerial shell pm grant seeyuer.sayin.imagetest android.permission.RECORD_AUDIO }
+    }
     if ($MeasureControlResources) {
         $timedDirectory = $additionalFixtures[0].directory
         $core = $additionalFixtures[0].process

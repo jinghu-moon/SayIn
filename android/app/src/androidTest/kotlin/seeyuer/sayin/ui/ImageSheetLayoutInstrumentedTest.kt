@@ -138,7 +138,7 @@ class ImageSheetLayoutInstrumentedTest {
                 awaitPreviewEdges()
                 val observed = SystemClock.elapsedRealtime() - start
                 samples.put(capture(output, label).put("previewObservationMs", observed))
-                compose.onNodeWithTag("image-send").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithTag("image-send").assertIsDisplayed()
             }
             compose.runOnIdle {
                 state = ready.copy(imageDraft = portrait, imageBatch = ImageBatchProgress(3, previewUris = items))
@@ -167,7 +167,7 @@ class ImageSheetLayoutInstrumentedTest {
                 compose.runOnIdle { state = ready.copy(imageDraft = portrait) }
                 awaitDimensions(portrait)
                 samples.put(capture(output, "$prefix-portrait"))
-                compose.onNodeWithTag("image-send").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithTag("image-send").assertIsDisplayed()
             }
             File(output, "layout.json").writeText(samples.toString(2))
         } finally {

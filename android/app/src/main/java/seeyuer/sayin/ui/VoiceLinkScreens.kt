@@ -106,7 +106,6 @@ internal fun VoiceLinkContent(
     // Keep the page in the covered state until the image sheet has finished sliding out.
     var imageSheetVisible by remember { mutableStateOf(false) }
     LaunchedEffect(showImage) { if (showImage) imageSheetVisible = true }
-    var previewImageId by remember { mutableStateOf<String?>(null) }
     var settingsSubpage by remember { mutableStateOf(false) }
     var settingsEntry by remember { mutableStateOf(SettingsRoute.Root) }
     fun openSettingsPage(route: SettingsRoute) {
@@ -147,6 +146,7 @@ internal fun VoiceLinkContent(
         handledShare = shareVersion
         session.cancelAutoSend()
         showConnection = false
+        if (showImage) onCancelImage()
         showImage = false
         pageName = MobilePage.Speak.name
         when {
@@ -278,9 +278,8 @@ internal fun VoiceLinkContent(
         }
         ImageInputSheet(showImage, state, !session.busy && !session.requestLocked,
             onDismiss = { showImage = false }, onSelectImage, onSendImage, onCancelImage, onClearImage,
-            onPreview = { previewImageId = it },
-            onDismissFinished = { imageSheetVisible = false; onCancelImage() })
-        previewImageId?.let { id -> ImagePreviewDialog(id, loadDraftImage) { previewImageId = null } }
+            loadDraftImage = loadDraftImage,
+            onDismissFinished = { imageSheetVisible = false })
         val shownShareText = rememberLastNonNull(pendingShareText)
         OverlayBottomSheet(insideMargin = AppSheetInsideMargin, show = pendingShareText != null, onDismissRequest = { pendingShareText = null }) {
             shownShareText?.let { text -> Column(Modifier.fillMaxWidth().navigationBarsPadding()
