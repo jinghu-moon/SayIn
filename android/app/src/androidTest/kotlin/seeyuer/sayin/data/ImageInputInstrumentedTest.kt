@@ -277,18 +277,21 @@ class ImageInputInstrumentedTest {
         val source = File(target.filesDir, "test-images/$namespace").apply { mkdirs() }
         val repository = VoiceLinkRepository(context, HostDiscovery { _, _ -> emptyList() })
         try {
-            suspend fun await(predicate: (ClientState) -> Boolean): ClientState = withTimeout(15_000) {
-                repository.state.first { check(it.storageHealthy); predicate(it) }
-            }
+            suspend fun await(step: String, predicate: (ClientState) -> Boolean): ClientState =
+                kotlinx.coroutines.withTimeoutOrNull(15_000) {
+                    repository.state.first { check(it.storageHealthy); predicate(it) }
+                } ?: error("Timed out waiting for $step")
             suspend fun pair(prefix: String): String {
+                val address = checkNotNull(arguments.getString("${prefix}Address"))
                 val port = checkNotNull(arguments.getString("${prefix}Port"))
-                repository.pairCode(checkNotNull(arguments.getString("${prefix}Address")), port,
-                    checkNotNull(arguments.getString("${prefix}Code")))
-                return checkNotNull(await { it.ready && it.imageSupported && it.port.toString() == port }.selectedHostId)
+                repository.pairCode(address, port, checkNotNull(arguments.getString("${prefix}Code")))
+                return await("pairing $prefix") { state ->
+                    state.pairedTargets.any { it.address == address && it.port.toString() == port }
+                }.pairedTargets.single { it.address == address && it.port.toString() == port }.hostId
             }
             suspend fun select(host: String) {
                 repository.selectHost(host)
-                await { it.selectedHostId == host && it.ready && it.imageSupported }
+                await("selected image-capable host") { it.selectedHostId == host && it.ready && it.imageSupported }
             }
             fun photo(width: Int): android.net.Uri {
                 val path = File(source, "$width.png")
@@ -306,32 +309,38 @@ class ImageInputInstrumentedTest {
                 }
             }
 
-            await { it.connection == Connection.OFFLINE }
+            await("repository recovery") { it.connection == Connection.OFFLINE }
             repository.foreground(true)
             val first = pair("fixture")
             val second = if (mode == "Switch") pair("secondFixture") else null
-            if (second != null) {
-                assertNotEquals(first, second)
-                select(first)
-            }
+            if (second != null) assertNotEquals(first, second)
+            select(first)
             repository.selectImages(listOf(photo(31), photo(34)))
-            val prepared = await { !it.imagePreparing && it.imageDraft?.image?.metadata?.width == 31 && it.imageBatch?.total == 2 }
+            val prepared = await("prepared batch") {
+                !it.imagePreparing && it.imageDraft?.image?.metadata?.width == 31 && it.imageBatch?.total == 2
+            }
             repository.sendImage(checkNotNull(prepared.imageDraft).image.resourceId)
-            val executing = await { it.history.any { row -> row.hostId == first && row.state == "executing" } }
+            val executing = await("execution of first image") {
+                it.history.any { row -> row.hostId == first && row.state == "executing" }
+            }
             val request = executing.history.single().key
             assertEquals(ImageBatchProgress(total = 2, active = true), executing.imageBatch)
 
             if (second == null) {
                 releaseFirstImage()
-                val revoked = await { !it.ready && it.imageBatch?.stopped == true && !it.imageBusy }
+                val revoked = await("batch stop after revocation") { !it.ready && it.imageBatch?.stopped == true && !it.imageBusy }
                 assertEquals(ImageBatchProgress(total = 2, stopped = true), revoked.imageBatch)
                 assertEquals(request, revoked.history.single().key)
             } else {
                 select(second)
                 repository.selectImage(photo(38))
-                val draft = checkNotNull(await { it.imageDraft?.image?.metadata?.width == 38 && !it.imagePreparing }.imageDraft)
+                val draft = checkNotNull(await("new host's draft") {
+                    it.imageDraft?.image?.metadata?.width == 38 && !it.imagePreparing
+                }.imageDraft)
                 releaseFirstImage()
-                val delivered = await { it.history.any { row -> row.key == request && row.state == "injected" } }
+                val delivered = await("first host's delivery receipt") {
+                    it.history.any { row -> row.key == request && row.state == "injected" }
+                }
                 assertEquals(second, delivered.selectedHostId)
                 assertEquals(request, delivered.history.single().key)
                 assertEquals(31, delivered.historyImages[request]?.width)
