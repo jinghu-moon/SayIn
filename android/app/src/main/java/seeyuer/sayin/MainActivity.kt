@@ -35,6 +35,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(R.style.Theme_SayIn)
         super.onCreate(savedInstanceState)
+        shareVersion = savedInstanceState?.getInt(SHARE_VERSION) ?: 0
         splashScreen.setOnExitAnimationListener { screen ->
             val fadeOut = ObjectAnimator.ofFloat(screen, View.ALPHA, 0f)
             AnimatorSet().apply {
@@ -77,6 +78,11 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt(SHARE_VERSION, shareVersion)
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -103,5 +109,8 @@ class MainActivity : AppCompatActivity() {
         return candidate.takeIf { mime?.startsWith("image/") == true }
     }
 
-    companion object { const val OPEN_SETTINGS = "open_settings" }
+    companion object {
+        const val OPEN_SETTINGS = "open_settings"
+        private const val SHARE_VERSION = "share_version"
+    }
 }

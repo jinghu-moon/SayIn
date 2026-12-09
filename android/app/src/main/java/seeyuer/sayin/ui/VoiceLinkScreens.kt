@@ -105,7 +105,7 @@ internal fun VoiceLinkContent(
         pageName = target.name
     }
     var showConnection by remember { mutableStateOf(false) }
-    var showImage by remember { mutableStateOf(false) }
+    var showImage by rememberSaveable { mutableStateOf(false) }
     // Keep the page in the covered state until the image sheet has finished sliding out.
     var imageSheetVisible by remember { mutableStateOf(false) }
     LaunchedEffect(showImage) { if (showImage) imageSheetVisible = true }
@@ -133,13 +133,15 @@ internal fun VoiceLinkContent(
         pageName = (if (openSettings != null) MobilePage.Settings else MobilePage.Speak).name
     }
     LaunchedEffect(quick) { session.cancelAutoSend() }
+    var handledImageShare by rememberSaveable { mutableIntStateOf(-1) }
     LaunchedEffect(sharedImage, shareVersion) {
-        sharedImage?.let {
-            session.cancelAutoSend()
-            showConnection = false
-            onSelectImage(listOf(it))
-            showImage = true
-        }
+        val image = sharedImage ?: return@LaunchedEffect
+        if (shareVersion == handledImageShare) return@LaunchedEffect
+        handledImageShare = shareVersion
+        session.cancelAutoSend()
+        showConnection = false
+        onSelectImage(listOf(image))
+        showImage = true
     }
     var handledShare by rememberSaveable { mutableIntStateOf(-1) }
     var pendingShareText by remember { mutableStateOf<String?>(null) }

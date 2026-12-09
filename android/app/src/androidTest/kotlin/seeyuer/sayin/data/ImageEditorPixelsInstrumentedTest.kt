@@ -3,6 +3,9 @@ package seeyuer.sayin.data
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.os.Debug
+import android.os.SystemClock
+import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -41,6 +44,35 @@ class ImageEditorPixelsInstrumentedTest {
             } finally { pixels.recycle() }
             assertThrows(IllegalArgumentException::class.java) { bakeImageEdit(source, spec, 4_800) }
         } finally { source.recycle() }
+    }
+
+    @Test fun exportsMaximumPixelCountWithAnOpaqueCover() {
+        val side = 4_000
+        val budget = (Runtime.getRuntime().maxMemory() / 8).coerceAtMost(32_000_000)
+        val spec = ImageEditSpec(ops = listOf(EditOp.RedactRect(1, Color.BLACK, NormalizedRect(.25f, .25f, .75f, .75f))))
+        val memory = Debug.MemoryInfo()
+        fun pss(): Int { Debug.getMemoryInfo(memory); return memory.totalPss }
+        val before = pss()
+        val elapsed = mutableListOf<Long>()
+        var peak = before
+        repeat(3) {
+            val start = SystemClock.elapsedRealtime()
+            val source = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+            try {
+                source.eraseColor(Color.WHITE)
+                val changed = bakeImageEdit(source, spec, budget)
+                try {
+                    encodeImagePixels(changed, ImageMime.PNG).use { result ->
+                        assertEquals(MAX_IMAGE_PIXELS, result.metadata.width.toLong() * result.metadata.height)
+                        assertEquals(Color.BLACK, changed.getPixel(side / 2, side / 2))
+                        assertEquals(Color.WHITE, changed.getPixel(0, 0))
+                        peak = maxOf(peak, pss())
+                    }
+                } finally { changed.recycle() }
+            } finally { source.recycle() }
+            elapsed += SystemClock.elapsedRealtime() - start
+        }
+        Log.i("SayInImageMotion", "16 MP export ms=$elapsed, PSS KiB before=$before sampledPeak=$peak after=${pss()}")
     }
 
     @Test fun mosaicEraserLeavesOriginalPixelsAndCoverRemainsAboveTheInk() {

@@ -1,11 +1,17 @@
 package seeyuer.sayin.ui
 
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
 import androidx.core.content.FileProvider
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.core.app.ActivityScenario
 import org.junit.*
 import org.junit.Assert.*
 import org.junit.rules.ExternalResource
@@ -17,7 +23,9 @@ import java.io.ByteArrayOutputStream
 import java.io.FileInputStream
 import java.util.UUID
 import android.graphics.Bitmap
+import android.os.SystemClock
 import android.content.res.Configuration
+import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.LocaleList
 import androidx.activity.result.ActivityResultRegistry
@@ -27,14 +35,18 @@ import androidx.core.app.ActivityOptionsCompat
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import java.io.File
 import androidx.compose.ui.geometry.Offset
 import seeyuer.sayin.imageeditor.model.EditOp
 import seeyuer.sayin.imageeditor.model.ImageEditSpec
 import seeyuer.sayin.imageeditor.ui.ImageEditorScreen
+import seeyuer.sayin.quick.QuickActivity
 
 class ImageUiInstrumentedTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
@@ -47,6 +59,181 @@ class ImageUiInstrumentedTest {
         }
     }
     @get:Rule(order=1) val compose=createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun lightboxCanZoomFromRestAndOnlyDismissesAtOneTimesScale() {
+        if (InstrumentationRegistry.getArguments().getString("imageLandscape") == "true") {
+            compose.runOnUiThread { compose.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+            compose.waitUntil(10_000) { compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
+        }
+        var dismissed by mutableStateOf(false)
+        val image = Bitmap.createBitmap(320, 240, Bitmap.Config.ARGB_8888).asImageBitmap()
+        compose.setContent {
+            VoiceLinkTheme {
+                if (!dismissed) FullscreenImagePreview(image, onDismiss = { dismissed = true })
+            }
+        }
+        val gestures = compose.onNodeWithTag("image-lightbox-gestures")
+        gestures.assertIsDisplayed()
+        fun assertZoom(expected: Float) = assertEquals(expected, gestures.fetchSemanticsNode().config[ImageZoomSemantics], .01f)
+        gestures.performTouchInput { doubleClick() }
+        assertZoom(2.2f)
+        gestures.performTouchInput { swipeDown() }
+        gestures.assertIsDisplayed()
+        gestures.performTouchInput { doubleClick() }
+        assertZoom(1f)
+        gestures.performTouchInput {
+            pinch(
+                start0 = center - Offset(40f, 0f), end0 = center - Offset(130f, 0f),
+                start1 = center + Offset(40f, 0f), end1 = center + Offset(130f, 0f),
+            )
+        }
+        assertTrue(gestures.fetchSemanticsNode().config[ImageZoomSemantics] > 1f)
+        gestures.performTouchInput { doubleClick() }
+        gestures.performTouchInput { swipe(center, center + Offset(0f, 100f)) }
+        gestures.assertIsDisplayed()
+        gestures.performTouchInput { swipeDown() }
+        compose.waitUntil(5_000) { dismissed }
+        gestures.assertDoesNotExist()
+    }
+
+    @Test fun editorReturnUsesUpdatedAspectAndKeepsTheSelection() {
+        fun draft(width: Int, height: Int): LocalImageDraft {
+            val bytes = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).let { bitmap ->
+                try {
+                    bitmap.eraseColor(0xff3989d0.toInt())
+                    ByteArrayOutputStream().use { stream ->
+                        assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream))
+                        stream.toByteArray()
+                    }
+                } finally { bitmap.recycle() }
+            }
+            return LocalImageDraft(ImageReference(UUID.randomUUID().toString(),
+                ImageMetadata(bytes.size, ImageMime.PNG, width, height, imageDigest(bytes))), bytes)
+        }
+        val source = draft(480, 360)
+        val edited = draft(360, 480)
+        val item = ImageSelectionItem(1, null, draft = source)
+        var state by mutableStateOf(ClientState(connection = Connection.ONLINE, active = true,
+            paused = false, target = "editor", imageSupported = true,
+            imageSelection = ImageSelection(items = listOf(item), selectedId = item.id)))
+        var nextEditor = 0L
+        compose.setContent {
+            VoiceLinkTheme {
+                Scaffold {
+                    ImageInputSheet(true, state, true, {}, { _, _, _ -> error("Editing cannot send") }, {},
+                        loadEditorImage = { Bitmap.createBitmap(480, 360, Bitmap.Config.ARGB_8888) },
+                        onChangeSelection = { _, change ->
+                            val selection = state.imageSelection
+                            state = state.copy(imageSelection = when (change) {
+                                is ImageSelectionChange.Edit -> {
+                                    assertEquals(item.id, change.id)
+                                    val spec = selection.selected?.edit?.spec ?: ImageEditSpec()
+                                    selection.copy(editing = EditingImage(++nextEditor, item.id, item.version, source.image, spec))
+                                }
+                                is ImageSelectionChange.SaveEdit -> {
+                                    assertEquals(nextEditor, change.editorId)
+                                    assertEquals(1, change.spec.normalizedTurns)
+                                    selection.copy(revision = selection.revision + 1,
+                                        items = listOf(item.copy(draft = edited, edit = SavedImageEdit(source.image, change.spec))),
+                                        editing = null)
+                                }
+                                is ImageSelectionChange.CloseEditor -> selection.copy(editing = null)
+                                else -> error("Unexpected selection action: $change")
+                            })
+                        })
+                }
+            }
+        }
+        val preview = compose.onNodeWithTag("image-preview-open")
+        val editor = compose.onNodeWithTag("image-editor-window")
+        fun waitForPreview(width: Int, height: Int) {
+            val dimensions = context.getString(R.string.image_dimensions, width, height)
+            compose.waitUntil(5_000) { compose.onAllNodesWithText(dimensions).fetchSemanticsNodes().isNotEmpty() }
+        }
+        waitForPreview(480, 360)
+        fun previewRatio(): Float = preview.fetchSemanticsNode().boundsInRoot.let { it.width / it.height }
+        assertEquals(4f / 3f, previewRatio(), .03f)
+        compose.onNodeWithText(context.getString(R.string.image_editor_edit)).performClick()
+        compose.waitUntil(8_000) { compose.onAllNodesWithTag("image-editor-done").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription(context.getString(R.string.image_editor_crop)).performClick()
+        compose.onNodeWithContentDescription(context.getString(R.string.image_editor_rotate)).performClick()
+        compose.onNodeWithTag("image-editor-done").performClick()
+        waitForPreview(360, 480)
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("image-editor-window").fetchSemanticsNodes().isEmpty() }
+        assertEquals(.75f, previewRatio(), .03f)
+        val timings = mutableListOf<Long>()
+        repeat(3) {
+            val start = SystemClock.elapsedRealtime()
+            preview.performClick()
+            compose.onNode(hasContentDescription(context.getString(R.string.image_editor_edit)) and
+                hasAnyAncestor(hasTestTag("image-preview-dialog"))).assertIsDisplayed().performClick()
+            val close = hasContentDescription(context.getString(R.string.image_close)) and
+                hasAnyAncestor(hasTestTag("image-editor-window"))
+            compose.waitUntil(8_000) { compose.onAllNodes(close).fetchSemanticsNodes().isNotEmpty() }
+            editor.assertIsDisplayed()
+            compose.onNode(close).performClick()
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("image-editor-window").fetchSemanticsNodes().isEmpty() }
+            timings += SystemClock.elapsedRealtime() - start
+            assertEquals(.75f, previewRatio(), .03f)
+        }
+        compose.runOnIdle {
+            assertEquals(item.id, state.imageSelection.selectedId)
+            assertEquals(edited.image, state.imageSelection.selected?.draft?.image)
+        }
+        android.util.Log.i("SayInImageMotion", "lightbox to editor and back, observed ms: $timings")
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun restoredImageShareReopensItsSheetWithoutImportingAgain() {
+        val image = Uri.parse("content://${context.packageName}.fixtures/shared-image")
+        var version by mutableIntStateOf(4)
+        val imports = mutableListOf<Uri>()
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            val session = remember { SpeakSession(context) }
+            DisposableEffect(session) { onDispose { session.close() } }
+            VoiceLinkTheme {
+                VoiceLinkContent(ClientState(), session, rememberTestPhraseLibrary(),
+                    { error("Sharing cannot send") }, { _, _ -> }, {},
+                    sharedImage = image, shareVersion = version,
+                    onSelectImage = { imports.addAll(it) },
+                    onSendImage = { _, _, _ -> error("Sharing cannot send") })
+            }
+        }
+        compose.onNodeWithTag("image-input").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(listOf(image), imports) }
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithTag("image-input").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(listOf(image), imports); version++ }
+        compose.runOnIdle { assertEquals(listOf(image, image), imports) }
+    }
+
+    @Test fun imagePickerSheetOpensInTheNativeQuickWindow() {
+        ActivityScenario.launch<QuickActivity>(QuickActivity.intent(context)).use { quick ->
+            quick.onActivity { activity ->
+                assertTrue(activity.window.attributes.width < activity.resources.displayMetrics.widthPixels)
+                val ready = ClientState(paired = true, connection = Connection.ONLINE, active = true,
+                    paused = false, target = "quick", imageSupported = true)
+                activity.setContent {
+                    val session = remember { SpeakSession(activity) }
+                    DisposableEffect(session) { onDispose { session.close() } }
+                    VoiceLinkTheme {
+                        Box(Modifier.fillMaxSize()) {
+                            VoiceLinkContent(ready, session, rememberTestPhraseLibrary(),
+                                { error("The quick window probe cannot send") }, { _, _ -> }, {}, quick = true)
+                        }
+                    }
+                }
+            }
+            compose.waitUntil(8_000) { compose.onAllNodesWithTag("choose-image").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("choose-image").performClick()
+            compose.onNodeWithTag("image-input").assertIsDisplayed()
+            compose.onNode(hasText(context.getString(R.string.image_choose)) and hasClickAction()).assertIsDisplayed()
+            compose.onNodeWithTag("image-close").performClick()
+            compose.onNodeWithTag("image-input").assertDoesNotExist()
+            compose.onNodeWithTag("choose-image").assertIsDisplayed()
+        }
+    }
 
     @Test fun fullScreenEditorCommitsToolsAndUndoWithoutSending() {
         var result: ImageEditSpec? = null
@@ -252,6 +439,56 @@ class ImageUiInstrumentedTest {
         } finally {
             landscape.delete()
         }
+    }
+
+    @Test fun tenImagesCanPageInRtlWithoutChangingOrderOrDismissingTheSheet() {
+        val items = (1L..10L).map { id ->
+            val width = if (id % 2 == 0L) 64 else 32
+            val height = if (id % 2 == 0L) 32 else 64
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val bytes = try {
+                ByteArrayOutputStream().use { stream ->
+                    assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream))
+                    stream.toByteArray()
+                }
+            } finally { bitmap.recycle() }
+            val resource = ImageReference(UUID.randomUUID().toString(),
+                ImageMetadata(bytes.size, ImageMime.PNG, width, height, imageDigest(bytes)))
+            ImageSelectionItem(id, null, draft = LocalImageDraft(resource, bytes))
+        }
+        var selection by mutableStateOf(ImageSelection(items = items, selectedId = 1))
+        var shown by mutableStateOf(true)
+        compose.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                VoiceLinkTheme {
+                    Scaffold {
+                        ImageInputSheet(shown, ClientState(imageSelection = selection), true,
+                            { shown = false }, { _, _, _ -> error("Paging cannot send") }, {},
+                            onChangeSelection = { _, change ->
+                                if (change is ImageSelectionChange.Select) selection = selection.copy(selectedId = change.id)
+                                else error("Unexpected selection action: $change")
+                            })
+                    }
+                }
+            }
+        }
+        val pager = compose.onNodeWithTag("image-preview-pager")
+        pager.assertIsDisplayed()
+        val first = compose.onNodeWithTag("image-thumbnail-1").fetchSemanticsNode().boundsInRoot
+        val second = compose.onNodeWithTag("image-thumbnail-2").fetchSemanticsNode().boundsInRoot
+        assertTrue("RTL thumbnails place the first item on the right", first.center.x > second.center.x)
+        for (page in 2..10) {
+            pager.performTouchInput { swipe(Offset(width * .25f, center.y), Offset(width * .84f, center.y), 380) }
+            compose.runOnIdle { assertEquals("RTL page after swiping", page.toLong(), selection.selectedId) }
+            val position = context.getString(R.string.image_preview_position, page, items.size)
+            compose.onNodeWithText(position).assertExists()
+            compose.onNodeWithTag("image-input").assertIsDisplayed()
+        }
+        compose.runOnIdle { assertEquals(10L, selection.selectedId); assertEquals(items, selection.items) }
+        compose.onNodeWithTag("image-add").assertHasNoClickAction()
+        compose.onNodeWithContentDescription(context.getString(R.string.image_selection_full)).assertIsDisplayed()
+        compose.onNodeWithTag("image-close").performClick()
+        compose.onNodeWithTag("image-input").assertDoesNotExist()
     }
 
     @Test fun imageHistoryNeverOffersReleaseAndShowsPasteSemantics() {

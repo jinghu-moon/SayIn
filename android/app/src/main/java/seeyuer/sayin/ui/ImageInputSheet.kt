@@ -13,10 +13,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.core.content.ContextCompat
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -30,7 +34,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -41,6 +46,8 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -52,8 +59,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
@@ -73,11 +79,11 @@ import seeyuer.sayin.data.ImageSelection
 import seeyuer.sayin.data.ImageSelectionItem
 import seeyuer.sayin.data.ImageSelectionChange
 import seeyuer.sayin.data.LocalImageDraft
+import seeyuer.sayin.data.EditingImage
 import seeyuer.sayin.data.IMAGE_PATH_COPY_METHOD
 import seeyuer.sayin.data.ReceptionScope
 import seeyuer.sayin.data.receiptPresentation
 import seeyuer.sayin.data.receptionScope
-import seeyuer.sayin.imageeditor.ui.ImageEditorScreen
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -104,6 +110,10 @@ internal fun ImageInputSheet(
     val latestChange by rememberUpdatedState(onChangeSelection)
     val latestSelection by rememberUpdatedState(state.imageSelection)
     var fullscreen by remember(session) { mutableStateOf<SheetPreview?>(null) }
+    val previewFrames = remember(session) { mutableStateMapOf<PreviewIdentity, PhotoFrame>() }
+    fun visibleFrame(): PhotoFrame? = latestSelection.selected?.let { previewFrames[it.previewIdentity] }
+    var editorEntry by remember(session) { mutableStateOf<Pair<PreviewIdentity, PhotoFrame>?>(null) }
+    var retainedEditor by remember(session) { mutableStateOf<EditingImage?>(null) }
     var closing by remember(session) { mutableStateOf(false) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_IMAGE_BATCH_SIZE)) { images ->
@@ -168,6 +178,7 @@ internal fun ImageInputSheet(
     OverlayBottomSheet(
         insideMargin = AppSheetInsideMargin,
         show = show, onDismissRequest = dismiss,
+        allowDismiss = state.imageBatch?.active != true && !state.imageBusy,
         onDismissFinished = { if (!latestShow) onDismissFinished() },
     ) {
         val sheetState = rememberSheetValue(state, show) ?: state
@@ -183,7 +194,8 @@ internal fun ImageInputSheet(
                 .padding(bottom = 12.dp).testTag("image-input"),
         ) {
             val previewHeight = (maxHeight * .42f).coerceIn(72.dp, 148.dp)
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.animateContentSize(spring(dampingRatio = .95f, stiffness = 500f), Alignment.BottomCenter),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.image_title), Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                     SheetCloseButton(dismiss, stringResource(R.string.image_close), Modifier.testTag("image-close"))
@@ -206,6 +218,9 @@ internal fun ImageInputSheet(
                             onAdd = { chooseImage() },
                             onUpdate = change,
                             onPreview = { if (show && !closing) fullscreen = it },
+                            onFrame = { identity, frame ->
+                                if (frame == null) previewFrames.remove(identity) else previewFrames[identity] = frame
+                            },
                             active = batch?.active == true,
                         )
                     }
@@ -263,43 +278,70 @@ internal fun ImageInputSheet(
         }
     }
     val editor = state.imageSelection.editing
-    if (show && !closing && editor != null) {
-        val preview by produceState<Bitmap?>(null, editor.id) {
-            val bytes = state.imageSelection.items.firstOrNull { it.id == editor.itemId && it.edit == null }?.draft?.preview
-            value = bytes?.let { withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(it, 0, it.size) } }
+    SideEffect { if (show && !closing && editor != null) retainedEditor = editor }
+    val presentedEditor = editor ?: retainedEditor
+    if (show && !closing && presentedEditor != null) key(presentedEditor.id) {
+        val item = state.imageSelection.selected?.takeIf {
+            it.id == presentedEditor.itemId && it.version == presentedEditor.version
         }
-        val close = {
-            onChangeSelection(state.imageSelection.revision, ImageSelectionChange.CloseEditor(editor.id))
-        }
-        Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-            ImageEditorScreen(editor.id, editor.source.metadata.width, editor.source.metadata.height, preview, editor.spec,
-                saving = editor.saving, saveFailed = editor.failed, loadWorkBitmap = { loadEditorImage(editor.id) },
-                onDismiss = close,
-                onDone = { onChangeSelection(state.imageSelection.revision, ImageSelectionChange.SaveEdit(editor.id, it)) })
-        }
+        val identity = item?.previewIdentity
+        ImageEditorDialog(
+            editor = presentedEditor,
+            origin = remember {
+                editorEntry?.takeIf { (source, _) ->
+                    source.id == presentedEditor.itemId && source.version == presentedEditor.version
+                }?.second ?: visibleFrame()
+            },
+            returning = editor == null,
+            destination = { identity?.let { previewFrames[it] } },
+            expectDestination = identity != null,
+            loadWorkBitmap = { loadEditorImage(presentedEditor.id) },
+            onClose = { onChangeSelection(latestSelection.revision, ImageSelectionChange.CloseEditor(presentedEditor.id)) },
+            onSave = { onChangeSelection(latestSelection.revision, ImageSelectionChange.SaveEdit(presentedEditor.id, it)) },
+            onFinished = { retainedEditor = null; editorEntry = null },
+        )
     } else if (show) when (val preview = fullscreen) {
-        is SheetPreview.Draft -> if (state.imageSelection.items.any { it.id == preview.itemId && it.draft?.image?.resourceId == preview.id }) {
-            ImagePreviewDialog(preview.id, loadDraftImage, initial = preview.bitmap,
-                onEdit = if (canSelect) ({ fullscreen = null; onChangeSelection(state.imageSelection.revision, ImageSelectionChange.Edit(preview.itemId)) }) else null,
+        is SheetPreview.Draft -> {
+            val available = latestSelection.items.any { it.previewIdentity == preview.identity }
+            ImagePreviewDialog(preview.id, loadDraftImage, initial = preview.frame.image,
+                onEdit = if (available && canSelect) ({ frame ->
+                    editorEntry = preview.identity to frame
+                    fullscreen = null
+                    onChangeSelection(latestSelection.revision, ImageSelectionChange.Edit(preview.identity.id))
+                }) else null,
+                origin = preview.frame.bounds, available = available,
+                returnBounds = { visibleFrame()?.bounds.takeIf { latestSelection.selected?.previewIdentity == preview.identity } },
                 onDismiss = { fullscreen = null })
         }
-        is SheetPreview.Source -> if (state.imageSelection.items.any { it.id == preview.id && it.version == preview.version }) {
-            val image by produceState(preview.bitmap, preview) {
-                value = loadImageSourcePreview(context, preview.uri, 1600)?.bitmap ?: preview.bitmap
+        is SheetPreview.Source -> {
+            val available = latestSelection.items.any { it.previewIdentity == preview.identity }
+            val image by produceState(preview.frame.image, preview) {
+                value = loadImageSourcePreview(context, preview.uri, 1600)?.bitmap ?: preview.frame.image
             }
-            FullscreenImagePreview(image, onEdit = if (canSelect) ({
-                fullscreen = null; onChangeSelection(state.imageSelection.revision, ImageSelectionChange.Edit(preview.id))
-            }) else null, onDismiss = { fullscreen = null })
+            FullscreenImagePreview(image, onEdit = if (available && canSelect) ({ frame ->
+                editorEntry = preview.identity to frame
+                fullscreen = null
+                onChangeSelection(latestSelection.revision, ImageSelectionChange.Edit(preview.identity.id))
+            }) else null, origin = preview.frame.bounds, available = available,
+                returnBounds = { visibleFrame()?.bounds.takeIf { latestSelection.selected?.previewIdentity == preview.identity } },
+                onDismiss = { fullscreen = null })
         }
         null -> Unit
     }
 }
 
+private data class PreviewIdentity(val id: Long, val version: Long, val resource: String?)
+
+private val ImageSelectionItem.previewIdentity get() = PreviewIdentity(id, version, draft?.image?.resourceId)
+
 private data class ImagePick(val session: Any, val revision: Long, val replaceId: Long?)
 
 private sealed interface SheetPreview {
-    data class Draft(val itemId: Long, val id: String, val bitmap: ImageBitmap) : SheetPreview
-    data class Source(val id: Long, val version: Long, val uri: Uri, val bitmap: ImageBitmap) : SheetPreview
+    val identity: PreviewIdentity
+    val frame: PhotoFrame
+
+    data class Draft(override val identity: PreviewIdentity, val id: String, override val frame: PhotoFrame) : SheetPreview
+    data class Source(override val identity: PreviewIdentity, val uri: Uri, override val frame: PhotoFrame) : SheetPreview
 }
 
 @Composable
@@ -442,13 +484,14 @@ private fun SelectedImagePreview(
     onAdd: () -> Unit,
     onUpdate: (ImageSelectionChange) -> Unit,
     onPreview: (SheetPreview) -> Unit,
+    onFrame: (PreviewIdentity, PhotoFrame?) -> Unit,
     active: Boolean,
 ) {
     val items = selection.items
     val selectedPage = items.indexOfFirst { it.id == selection.selectedId }.coerceAtLeast(0)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (items.size == 1 || active) {
-            ImageSelectionPage(items.first(), maxPreviewHeight, canChange, onChange, onUpdate, onPreview)
+            ImageSelectionPage(items.first(), maxPreviewHeight, canChange, onChange, onUpdate, onPreview, onFrame)
         } else key(selection.revision) {
             val pager = rememberPagerState(initialPage = selectedPage) { items.size }
             LaunchedEffect(selectedPage) {
@@ -465,7 +508,7 @@ private fun SelectedImagePreview(
                 pageSpacing = 6.dp, verticalAlignment = Alignment.Top, userScrollEnabled = canChange,
                 key = { items[it].id },
             ) { page ->
-                ImageSelectionPage(items[page], maxPreviewHeight, canChange, onChange, onUpdate, onPreview)
+                ImageSelectionPage(items[page], maxPreviewHeight, canChange, onChange, onUpdate, onPreview, onFrame)
             }
             Text(
                 stringResource(R.string.image_preview_position, pager.currentPage + 1, pager.pageCount),
@@ -485,8 +528,12 @@ private fun ImageSelectionPage(
     onChange: (Long) -> Unit,
     onUpdate: (ImageSelectionChange) -> Unit,
     onPreview: (SheetPreview) -> Unit,
+    onFrame: (PreviewIdentity, PhotoFrame?) -> Unit,
 ) {
     val image = rememberSelectionPreview(item, 480)
+    val identity = item.previewIdentity
+    val frame = remember(identity) { arrayOfNulls<PhotoFrame>(1) }
+    DisposableEffect(identity) { onDispose { onFrame(identity, null) } }
     val draft = item.draft
     val metadata = draft?.image?.metadata
     val details = if (metadata != null) stringResource(
@@ -500,13 +547,19 @@ private fun ImageSelectionPage(
         { onChange(item.id) }, { onUpdate(ImageSelectionChange.Remove(item.id)) },
         {
             image.preview?.bitmap?.let { bitmap ->
-                val full = draft?.let { SheetPreview.Draft(item.id, it.image.resourceId, bitmap) } ?:
-                    item.source?.let { SheetPreview.Source(item.id, item.version, it, bitmap) }
+                val photo = frame[0] ?: PhotoFrame(bitmap, null)
+                val full = draft?.let { SheetPreview.Draft(identity, it.image.resourceId, photo) } ?:
+                    item.source?.let { SheetPreview.Source(identity, it, photo) }
                 if (full != null) onPreview(full)
             }
         },
         maxPreviewHeight = maxPreviewHeight,
         onEdit = if (image.preview != null) ({ onUpdate(ImageSelectionChange.Edit(item.id)) }) else null,
+        onBounds = { rect ->
+            val photo = if (rect == null) null else image.preview?.bitmap?.let { PhotoFrame(it, rect) }
+            frame[0] = photo
+            onFrame(identity, photo)
+        },
     )
 }
 
@@ -646,6 +699,7 @@ private fun SelectedImageCard(
     onPreview: () -> Unit,
     maxPreviewHeight: Dp,
     onEdit: (() -> Unit)? = null,
+    onBounds: (Rect?) -> Unit,
 ) {
     val ratio = if (width > 0 && height > 0) width.toFloat() / height else 1f
     val scheme = MiuixTheme.colorScheme
@@ -673,7 +727,16 @@ private fun SelectedImageCard(
             Box(
                 Modifier.size(previewWidth, previewHeight)
                     .background(scheme.surfaceContainerHigh)
-                    .clickable(enabled = bitmap != null, onClick = onPreview).testTag("image-preview-open"),
+                    .clickable(enabled = bitmap != null, onClick = onPreview).testTag("image-preview-open")
+                    .onGloballyPositioned { coordinates ->
+                        val origin = coordinates.positionOnScreen()
+                        val size = Size(coordinates.size.width.toFloat(), coordinates.size.height.toFloat())
+                        val clipped = coordinates.boundsInWindow()
+                        val visible = clipped.width >= size.width - 1f && clipped.height >= size.height - 1f
+                        onBounds(if (bitmap != null && visible && origin.x.isFinite() && origin.y.isFinite()) {
+                            fittedImageRect(Rect(origin, size), bitmap)
+                        } else null)
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 if (bitmap != null) Image(
@@ -760,6 +823,13 @@ private fun ImagePreviewAction(label: Int, icon: VoiceLinkIcon, enabled: Boolean
 }
 
 @Composable
+private fun Modifier.imagePressFeedback(interaction: MutableInteractionSource): Modifier {
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) .97f else 1f)
+    return graphicsLayer { scaleX = scale; scaleY = scale }
+}
+
+@Composable
 private fun ImageTransferProgress(label: String, fraction: Float? = null) {
     val scheme = MiuixTheme.colorScheme
     if (fraction == null) {
@@ -785,8 +855,10 @@ private fun ImageSheetButton(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MiuixTheme.colorScheme
+    val press = remember { MutableInteractionSource() }
     Button(
-        onClick = onClick, modifier = modifier.fillMaxWidth(), enabled = enabled,
+        onClick = onClick, modifier = modifier.fillMaxWidth().imagePressFeedback(press), enabled = enabled,
+        interactionSource = press,
         minHeight = 56.dp, cornerRadius = 24.dp,
         colors = if (primary) ButtonDefaults.buttonColorsPrimary() else ButtonDefaults.buttonColors(
             color = scheme.outline, contentColor = scheme.onSurface,
@@ -854,7 +926,10 @@ internal fun ImagePreviewDialog(
     imageId: String,
     loadImage: suspend (String, Int) -> android.graphics.Bitmap?,
     initial: ImageBitmap? = null,
-    onEdit: (() -> Unit)? = null,
+    onEdit: ((PhotoFrame) -> Unit)? = null,
+    origin: Rect? = null,
+    returnBounds: () -> Rect? = { null },
+    available: Boolean = true,
     onDismiss: () -> Unit,
 ) {
     var image by remember(imageId) { mutableStateOf(initial) }
@@ -864,47 +939,20 @@ internal fun ImagePreviewDialog(
         image = loaded?.asImageBitmap() ?: initial
         failed = loaded == null
     }
-    FullscreenImagePreview(image, failed, onEdit, onDismiss)
+    FullscreenImagePreview(image, failed, onEdit, origin, returnBounds, available, onDismiss)
 }
 
 @Composable
 internal fun FullscreenImagePreview(
     image: ImageBitmap?,
     failed: Boolean = false,
-    onEdit: (() -> Unit)? = null,
+    onEdit: ((PhotoFrame) -> Unit)? = null,
+    origin: Rect? = null,
+    returnBounds: () -> Rect? = { null },
+    available: Boolean = true,
     onDismiss: () -> Unit,
 ) {
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
-    Dialog(onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Box(Modifier.fillMaxSize().background(Color.Black).testTag("image-preview-dialog")) {
-            if (image == null) {
-                if (failed) Text(stringResource(R.string.image_preview_failed), Modifier.align(Alignment.Center),
-                    color = Color.White, fontSize = 13.sp)
-                else CircularProgressIndicator(Modifier.align(Alignment.Center), size = 28.dp, strokeWidth = 2.dp)
-            } else Image(image, stringResource(R.string.image_preview),
-                Modifier.fillMaxSize()
-                    .graphicsLayer(scaleX = scale, scaleY = scale, translationX = offset.x, translationY = offset.y)
-                    .pointerInput(Unit) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            val next = (scale * zoom).coerceIn(1f, 5f)
-                            scale = next
-                            offset = if (next == 1f) Offset.Zero else offset + pan
-                        }
-                    },
-                contentScale = ContentScale.Fit)
-            IconButton(onClick = onDismiss,
-                modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp).size(48.dp)) {
-                Icon(VoiceLinkIcon.Close.vector, stringResource(R.string.image_close), Modifier.size(24.dp),
-                    tint = Color.White)
-            }
-            if (onEdit != null) IconButton(onClick = onEdit,
-                modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(12.dp).size(48.dp)) {
-                Icon(VoiceLinkIcon.PhotoEdit.vector, stringResource(R.string.image_editor_edit), Modifier.size(24.dp), tint = Color.White)
-            }
-        }
-    }
+    ImageLightbox(image, failed, onDismiss, onEdit, origin, returnBounds, available)
 }
 
 private fun hasScreenshotPermission(context: Context): Boolean {

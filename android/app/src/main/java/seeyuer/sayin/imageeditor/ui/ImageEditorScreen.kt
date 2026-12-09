@@ -7,9 +7,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -23,8 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
 import kotlinx.coroutines.Dispatchers
@@ -47,7 +46,7 @@ internal fun ImageEditorScreen(
     editorId: Long,
     naturalWidth: Int,
     naturalHeight: Int,
-    initialPreviewBitmap: Bitmap?,
+    initialPreviewBitmap: ImageBitmap?,
     initialSpec: ImageEditSpec = ImageEditSpec(),
     initialTool: EditorTool = EditorTool.RedactRect,
     saving: Boolean,
@@ -56,6 +55,7 @@ internal fun ImageEditorScreen(
     onDismiss: () -> Unit,
     onDone: (ImageEditSpec) -> Unit,
     modifier: Modifier = Modifier,
+    interactive: Boolean = true,
 ) {
     val history = remember(editorId) { EditHistory(initialSpec) }
     var spec by remember(editorId) { mutableStateOf(initialSpec) }
@@ -125,7 +125,7 @@ internal fun ImageEditorScreen(
         syncHistoryFlags()
     }
 
-    BackHandler {
+    BackHandler(enabled = interactive) {
         if (!saving && interaction.selectedRedactId != null) {
             interaction.selectedRedactId = null
         } else {
@@ -150,8 +150,7 @@ internal fun ImageEditorScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .testTag("image-editor")
-            .background(Color(0xFF0B0B0D)),
+            .testTag("image-editor"),
     ) {
         val activeDisplayBitmap = workBitmap
         if (activeDisplayBitmap != null) {
@@ -170,7 +169,7 @@ internal fun ImageEditorScreen(
                 userPan = userPan,
                 interaction = interaction,
                 layerCache = layerCache,
-                gesturesEnabled = !saving,
+                gesturesEnabled = !saving && interactive,
                 onNextOpId = { opIdCounter++ },
                 onCommitSpec = ::commitSpec,
                 onTransformChanged = { nextScale, nextPan ->
@@ -187,13 +186,13 @@ internal fun ImageEditorScreen(
             )
         } else if (initialPreviewBitmap != null) {
             androidx.compose.foundation.Image(
-                initialPreviewBitmap.asImageBitmap(), null, Modifier.fillMaxSize(),
+                initialPreviewBitmap, null, Modifier.fillMaxSize().padding(top = EditorCanvasTopInset, bottom = EditorCanvasBottomInset),
                 contentScale = androidx.compose.ui.layout.ContentScale.Fit,
             )
         }
 
         AnimatedVisibility(
-            visible = barsRevealed,
+            visible = barsRevealed && interactive,
             enter = slideInVertically(spring(dampingRatio = 0.88f, stiffness = 430f)) { -it / 2 } + fadeIn(tween(180)),
             modifier = Modifier.align(Alignment.TopCenter),
         ) {
@@ -205,7 +204,7 @@ internal fun ImageEditorScreen(
         }
 
         AnimatedVisibility(
-            visible = barsRevealed && activeDisplayBitmap != null && !saving,
+            visible = barsRevealed && interactive && activeDisplayBitmap != null && !saving,
             enter = slideInVertically(spring(dampingRatio = 0.88f, stiffness = 430f)) { it / 2 } + fadeIn(tween(180)),
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {

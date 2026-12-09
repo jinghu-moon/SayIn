@@ -309,11 +309,13 @@ internal class ImageInput(
         state.update { it.copy(imageSelection = it.imageSelection.copy(editing = editor)) }
     }
 
-    private fun publishSelection(items: List<ImageSelectionItem>, selectedId: Long?, resetProgress: Boolean = false) {
+    private fun publishSelection(
+        items: List<ImageSelectionItem>, selectedId: Long?, resetProgress: Boolean = false, closeEditor: Boolean = false,
+    ) {
         state.update {
             val revision = it.imageSelection.revision + if (it.imageSelection.items == items) 0 else 1
             val open = it.imageSelection.editing?.takeIf { editor ->
-                items.any { item -> item.id == editor.itemId && item.version == editor.version }
+                !closeEditor && items.any { item -> item.id == editor.itemId && item.version == editor.version }
             }
             it.copy(
                 imageSelection = ImageSelection(revision, items, selectedId, removal?.expiresAt, open),
@@ -423,8 +425,7 @@ internal class ImageInput(
         val updated = items.toMutableList().apply { this[index] = updatedItem }
         val selected = if (operation.newSelection == null && !operation.openEditor && event.edit == null) selection.selectedId
             else operation.item.id
-        if (event.edit != null) setEditor(null)
-        publishSelection(updated.toList(), selected, resetProgress = batchScope == null)
+        publishSelection(updated.toList(), selected, resetProgress = batchScope == null, closeEditor = event.edit != null)
         for (previous in abandoned) release(previous)
         state.update { it.copy(imagePreparing = false, imageIssue = null) }
         if (operation.openEditor) openEditor(updatedItem)

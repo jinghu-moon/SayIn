@@ -108,6 +108,9 @@ private class MotionAnchorState(
     var lastRenderedCrop: NormalizedRect,
 )
 
+internal val EditorCanvasTopInset = 78.dp
+internal val EditorCanvasBottomInset = 164.dp
+
 @Composable
 fun EditorCanvasView(
     displayBitmap: Bitmap,
@@ -136,15 +139,15 @@ fun EditorCanvasView(
     val haptic = LocalHapticFeedback.current
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
 
-    val topInsetPx = with(density) { 78.dp.toPx() }
-    val bottomInsetPx = with(density) { 164.dp.toPx() }
+    val topInsetPx = with(density) { EditorCanvasTopInset.toPx() }
+    val bottomInsetPx = with(density) { EditorCanvasBottomInset.toPx() }
     val cropSideInsetPx = with(density) { 22.dp.toPx() }
     val handleHitRadiusPx = with(density) { 22.dp.toPx() }
     val minStrokeSamplePx = with(density) { 1.5.dp.toPx() }
 
     val isCropMode = tool == EditorTool.Crop
 
-    val fullViewportRect = remember(canvasSize) {
+    val fullViewportRect = remember(canvasSize, topInsetPx, bottomInsetPx) {
         if (canvasSize.width == 0 || canvasSize.height == 0) {
             Rect.Zero
         } else {
