@@ -31,6 +31,10 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import java.io.File
+import androidx.compose.ui.geometry.Offset
+import seeyuer.sayin.imageeditor.model.EditOp
+import seeyuer.sayin.imageeditor.model.ImageEditSpec
+import seeyuer.sayin.imageeditor.ui.ImageEditorScreen
 
 class ImageUiInstrumentedTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
@@ -43,6 +47,50 @@ class ImageUiInstrumentedTest {
         }
     }
     @get:Rule(order=1) val compose=createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun fullScreenEditorCommitsToolsAndUndoWithoutSending() {
+        var result: ImageEditSpec? = null
+        compose.setContent {
+            VoiceLinkTheme(dark = true) {
+                ImageEditorScreen(1, 480, 360, null, saving = false, saveFailed = false,
+                    loadWorkBitmap = { Bitmap.createBitmap(480, 360, Bitmap.Config.ARGB_8888) },
+                    onDismiss = { error("Unexpected dismissal") }, onDone = { result = it })
+            }
+        }
+        compose.waitUntil(8_000) {
+            compose.onAllNodesWithTag("image-editor-done").fetchSemanticsNodes().isNotEmpty()
+        }
+        fun tool(label: Int) = compose.onNodeWithContentDescription(context.getString(label)).performClick()
+        fun stroke(y: Float) = compose.onNodeWithTag("image-editor-canvas").performTouchInput {
+            swipe(Offset(width * .30f, center.y + y), Offset(width * .58f, center.y + y + 64))
+        }
+
+        stroke(-135f)
+        tool(R.string.image_editor_brush)
+        stroke(-55f)
+        tool(R.string.image_editor_undo)
+        tool(R.string.image_editor_redo)
+        tool(R.string.image_editor_mosaic)
+        stroke(20f)
+        tool(R.string.image_editor_eraser)
+        stroke(25f)
+        compose.onNodeWithText(context.getString(R.string.image_editor_rect)).performClick()
+        stroke(95f)
+        tool(R.string.image_editor_crop)
+        compose.onNodeWithText("1:1").performClick()
+        tool(R.string.image_editor_rotate)
+        compose.onNodeWithTag("image-editor-done").performClick()
+        compose.runOnIdle {
+            val spec = checkNotNull(result)
+            assertEquals(1, spec.normalizedTurns)
+            assertEquals(1f, spec.cropRect.width * 480f / (spec.cropRect.height * 360f), .01f)
+            assertEquals(1, spec.ops.count { it is EditOp.RedactRect })
+            assertEquals(1, spec.ops.count { it is EditOp.BrushStroke })
+            assertEquals(1, spec.ops.count { it is EditOp.MosaicOp.Stroke && !it.isEraser })
+            assertEquals(1, spec.ops.count { it is EditOp.MosaicOp.Stroke && it.isEraser })
+            assertEquals(1, spec.ops.count { it is EditOp.MosaicOp.Rect })
+        }
+    }
 
     @Test fun pickerCancellationAndLateResultDoNotChangeTheSelection() {
         var shown by mutableStateOf(true)

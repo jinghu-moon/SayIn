@@ -1674,6 +1674,35 @@
     <string name="configuration_previous_scope">当前授权范围</string>
     <string name="configuration_incoming_scope">备份中的授权范围</string>
     <string name="configuration_scope_app_id">应用 ID · %1$s</string>
+    <string name="image_editor_edit">编辑</string>
+    <string name="image_editor_load_failed">无法打开这张图片进行编辑</string>
+    <string name="image_editor_save_failed">无法保存编辑。请调整图片后重试。</string>
+    <string name="image_editor_saving">正在保存编辑</string>
+    <string name="image_editor_crop_hint">拖动边框裁剪</string>
+    <string name="image_editor_redact_selected">拖动遮挡区域可移动，拖动边角可缩放</string>
+    <string name="image_editor_brush_hint">在图片上绘制</string>
+    <string name="image_editor_mosaic_hint">马赛克用于模糊细节</string>
+    <string name="image_editor_redact_hint">使用实色矩形遮挡细节</string>
+    <string name="image_editor_done">完成</string>
+    <string name="image_editor_brush">画笔</string>
+    <string name="image_editor_rect">矩形</string>
+    <string name="image_editor_free">自由</string>
+    <string name="image_editor_redact">实色遮挡</string>
+    <string name="image_editor_mosaic">马赛克</string>
+    <string name="image_editor_crop">裁剪</string>
+    <string name="image_editor_eraser">擦除马赛克</string>
+    <string name="image_editor_rotate">顺时针旋转</string>
+    <string name="image_editor_reset">重置裁剪和旋转</string>
+    <string name="image_editor_undo">撤销编辑</string>
+    <string name="image_editor_redo">重做编辑</string>
+    <string name="image_editor_delete_cover">删除遮挡</string>
+    <string name="image_editor_red">红色</string>
+    <string name="image_editor_yellow">黄色</string>
+    <string name="image_editor_green">绿色</string>
+    <string name="image_editor_blue">蓝色</string>
+    <string name="image_editor_purple">紫色</string>
+    <string name="image_editor_black">黑色</string>
+    <string name="image_editor_white">白色</string>
 </resources>
 
 

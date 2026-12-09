@@ -1381,6 +1381,8 @@ internal class VoiceLinkRepository(context: Context, private val discovery: Host
     suspend fun draftImage(resourceId: String, edge: Int): android.graphics.Bitmap? =
         imageInput?.preview(resourceId, edge)
 
+    suspend fun editorImage(editorId: Long): android.graphics.Bitmap? = imageInput?.editorPreview(editorId)
+
     suspend fun historyImage(key: OutboxKey, edge: Int): android.graphics.Bitmap? = kotlinx.coroutines.withContext(Dispatchers.IO) {
         if (!::store.isInitialized || edge !in setOf(256, 1600)) return@withContext null
         runCatching { dao.visible(key)?.let { HistoryImages.read(app, store, it, edge) } }.getOrNull()

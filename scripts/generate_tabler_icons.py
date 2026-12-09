@@ -36,6 +36,7 @@ ICONS = {
     "Close": "x",
     "Stop": "player-stop",
     "Clear": "trash",
+    "Eraser": "eraser",
     "Broom": "sayin-broom",
     "ChevronRight": "chevron-right",
     "ChevronDown": "chevron-down",
@@ -93,6 +94,11 @@ ICONS = {
     "Activity": "activity",
     "LetterCase": "letter-case",
     "LayoutGrid": "layout-grid",
+    "Brush": "brush",
+    "Crop": "crop",
+    "RotateClockwise": "rotate-clockwise",
+    "Rectangle": "rectangle",
+    "PhotoEdit": "photo-edit",
 }
 
 

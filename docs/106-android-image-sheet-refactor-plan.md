@@ -192,6 +192,15 @@ K40 实测覆盖首、中、末项删除与撤销，连续删除只撤销最后�
 
 P3 完成条件为每个工具及二次进入继续编辑均可在真机完成，电脑接收像素与发送预览来自同一提交，且取消、失败、换图或切换电脑时旧编辑结果不会误提交。[参考编辑模型](../refer/sayin-image-sheet-editor-kotlin/src/main/java/com/sayin/feature/imageeditor/model/ImageEditSpec.kt) · [参考图片导出](../refer/sayin-image-sheet-editor-kotlin/src/main/java/com/sayin/feature/imageeditor/render/ImageBakePipeline.kt) · [生产图片准备](../android/app/src/main/java/seeyuer/sayin/data/MobileImagePreparation.kt) · [协议限额](../android/app/src/main/java/seeyuer/sayin/data/ImageProtocol.kt)
 
+### 6.3 K40 阶段回归
+
+2026-12-09 在 Redmi K40（API 33、440 dpi、60 Hz）验证。P2 的确认图可选、可重排和发送。P3 新增全屏编辑，确认图、加密草稿和发送共用已提交的导出结果，再次编辑沿用原图和已保留的操作。
+
+- `:app:testDebugUnitTest :app:lintDebug :app:assembleDebug` 与 `python scripts/check_i18n.py` 通过。JVM 331 项通过，1 项条件跳过。
+- 隔离设备全量回归使用 `verify_android_transport.ps1 -SkipBuild -SkipInstall -FullSuite`。常规 205 项通过、10 项条件跳过，独立图片 5 项通过、2 项条件跳过，电脑分别记录 2 次和 1 次假输入，无重放。定向编辑手势及像素用例另跑 3 项，全部通过。
+- 独立真实 LAN 使用 `verify_android_transport.ps1 -SkipBuild -SkipInstall -Lan`，5 项通过、2 项条件跳过，记录 1 次假输入。电脑在内存解密并解码接收的 2×3 PNG，6 个像素均为 `ff124578`。覆盖编辑确认图、重开同一源、过期保存拒绝、历史和恢复。该用例使用真实网络及接收存储，电脑目标输入使用测试替身。
+- K40 日常 Debug 包覆盖安装成功。完整转场、实际快捷窗、反复编辑与最大图性能归入 P4 验收。
+
 ## 7. P4 动效与整体验收
 
 | 动效及手势 | 实现和可见验收 |

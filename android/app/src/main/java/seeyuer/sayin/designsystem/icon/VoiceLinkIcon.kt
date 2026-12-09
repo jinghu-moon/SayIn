@@ -10,7 +10,7 @@ enum class VoiceLinkIcon {
     DeviceDesktopExclamation, DeviceDesktopX, ArrowsLeftRight, Loader2, Radar, Dots, Hourglass, Eye, EyeOff, ArrowsDiagonal,
     Database, Folder, File, ExternalLink, Wallet, Waveform, Upload, InfoCircle, ArrowUpRight, Laptop, Tablet,
     Move, Tap, DoubleTap, LongPress, Broom, HelpCircle, World, AppIcon, Tag, Scale, Activity,
-    LetterCase, LayoutGrid;
+    LetterCase, LayoutGrid, Brush, Crop, RotateClockwise, Rectangle, PhotoEdit;
 
     val vector: ImageVector
         get() = when (this) {
@@ -94,5 +94,10 @@ enum class VoiceLinkIcon {
             Activity -> TablerVectors.Activity
             LetterCase -> TablerVectors.LetterCase
             LayoutGrid -> TablerVectors.LayoutGrid
+            Brush -> TablerVectors.Brush
+            Crop -> TablerVectors.Crop
+            RotateClockwise -> TablerVectors.RotateClockwise
+            Rectangle -> TablerVectors.Rectangle
+            PhotoEdit -> TablerVectors.PhotoEdit
         }
 }

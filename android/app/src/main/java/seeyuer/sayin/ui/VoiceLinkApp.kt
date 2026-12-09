@@ -151,6 +151,7 @@ internal fun VoiceLinkApp(quick: Boolean = false, onExpand: (SettingsRoute?) -> 
         onCleanupHistory = repository::cleanupHistory,
         loadHistoryImage = repository::historyImage,
         loadDraftImage = repository::draftImage,
+        loadEditorImage = repository::editorImage,
         onSelectImage = repository::selectImages,
         onChangeImageSelection = repository::changeImageSelection,
         onSendImage = repository::sendImage,

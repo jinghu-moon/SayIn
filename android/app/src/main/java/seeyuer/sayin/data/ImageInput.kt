@@ -22,6 +22,9 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import seeyuer.sayin.imageeditor.model.ImageEditSpec
+import seeyuer.sayin.imageeditor.render.EDITOR_WORK_EDGE
+import seeyuer.sayin.imageeditor.render.bakeImageEdit
 
 internal enum class ImageIssue { INVALID, NOT_READY, NOT_SUPPORTED, CONNECTION, STORAGE, QUOTA, UPLOAD_LIMIT, CANCELLED, PATH_COPIED }
 
@@ -42,7 +45,8 @@ internal sealed interface ImageEvent {
     data class Select(val images: List<Uri>) : ImageEvent
     data class ChangeSelection(val revision: Long, val change: ImageSelectionChange) : ImageEvent
     data class ExpireUndo(val itemId: Long, val expiresAt: Long) : ImageEvent
-    data class Prepared(val ticket: Long, val host: PairedHost, val image: ImageReference, val preview: ByteArray) : ImageEvent
+    data class Prepared(val ticket: Long, val host: PairedHost, val image: ImageReference, val preview: ByteArray,
+        val edit: SavedImageEdit? = null) : ImageEvent
     data class PreparationFailed(val ticket: Long) : ImageEvent
     data class Send(val resource: String, val reception: ReceptionScope?, val revision: Long) : ImageEvent
     data class Ready(val run: ImageRun, val image: ImageReference) : ImageEvent
@@ -84,9 +88,11 @@ internal class ImageInput(
     private data class Removal(val item: ImageSelectionItem, val index: Int, val expiresAt: Long)
     private var removal: Removal? = null
     private var undoJob: Job? = null
-    private data class Preparation(val item: ImageSelectionItem, val newSelection: List<ImageSelectionItem>?)
+    private data class Preparation(val item: ImageSelectionItem, val newSelection: List<ImageSelectionItem>?,
+        val openEditor: Boolean = false)
     private var preparing: Preparation? = null
     private var batchScope: ReceptionScope? = null
+    private var nextEditorId = 0L
 
     suspend fun open() {
         files.cleanOrphans(dao.imageResources().toSet())
@@ -162,7 +168,11 @@ internal class ImageInput(
                 preparation = null
                 preparing = null
                 stopBatch(ImageIssue.INVALID)
-                state.update { it.copy(imagePreparing = false, imageIssue = ImageIssue.INVALID) }
+                val editor = selection.editing
+                state.update {
+                    it.copy(imagePreparing = false, imageIssue = ImageIssue.INVALID,
+                        imageSelection = it.imageSelection.copy(editing = editor?.copy(saving = false, failed = true)))
+                }
             }
             is ImageEvent.Send -> if (batchScope == null) send(event)
             is ImageEvent.Ready -> ready(event)
@@ -170,6 +180,7 @@ internal class ImageInput(
             ImageEvent.StorageFailed -> { stopBatch(); run?.stop(); storageFailure() }
             ImageEvent.Cancel -> {
                 cancelPreparation()
+                setEditor(null)
                 forgetUndo()
                 stopBatch(ImageIssue.CANCELLED)
                 run?.let { current -> if (!current.submitted) failed(current, ImageIssue.CANCELLED) }
@@ -194,7 +205,7 @@ internal class ImageInput(
     }
 
     private suspend fun select(images: List<Uri>) {
-        if (run != null || batchScope != null || images.isEmpty()) return
+        if (run != null || batchScope != null || selection.editing != null || images.isEmpty()) return
         if (images.size > MAX_IMAGE_BATCH_SIZE) { issue(ImageIssue.INVALID); return }
         val saved = host() ?: return
         cancelPreparation()
@@ -207,6 +218,25 @@ internal class ImageInput(
         val saved = host() ?: return
         val items = selection.items
         val current = selection.selectedId
+        val editor = selection.editing
+        if (editor != null) {
+            when (val change = event.change) {
+                is ImageSelectionChange.SaveEdit -> if (change.editorId == editor.id && !editor.saving) {
+                    val item = items.firstOrNull { it.id == editor.itemId && it.version == editor.version } ?: return
+                    if (editor.spec == change.spec) setEditor(null)
+                    else {
+                        setEditor(editor.copy(saving = true, failed = false))
+                        launchPreparation(Preparation(item, null), saved, SavedImageEdit(editor.source, change.spec))
+                    }
+                }
+                is ImageSelectionChange.CloseEditor -> if (change.editorId == editor.id) {
+                    cancelPreparation()
+                    setEditor(null)
+                }
+                else -> Unit
+            }
+            return
+        }
         when (val change = event.change) {
             is ImageSelectionChange.Select -> if (items.any { it.id == change.id }) {
                 publishSelection(items, change.id)
@@ -220,7 +250,7 @@ internal class ImageInput(
             }
             is ImageSelectionChange.Replace -> {
                 val item = items.firstOrNull { it.id == change.id } ?: return
-                prepare(item.copy(source = change.image, version = item.version + 1, draft = null), saved)
+                prepare(item.copy(source = change.image, version = item.version + 1, draft = null, edit = null), saved)
             }
             is ImageSelectionChange.Move -> {
                 val item = items.firstOrNull { it.id == change.id } ?: return
@@ -260,14 +290,33 @@ internal class ImageInput(
                 removal = null
                 publishSelection(restored.toList(), removed.item.id, resetProgress = true)
             }
+            is ImageSelectionChange.Edit -> {
+                if (preparation != null) return
+                val item = items.firstOrNull { it.id == change.id } ?: return
+                if (item.draft == null) launchPreparation(Preparation(item, null, openEditor = true), saved)
+                else openEditor(item)
+            }
+            is ImageSelectionChange.CloseEditor, is ImageSelectionChange.SaveEdit -> Unit
         }
+    }
+
+    private fun openEditor(item: ImageSelectionItem) {
+        val source = item.edit?.source ?: checkNotNull(item.draft).image
+        setEditor(EditingImage(++nextEditorId, item.id, item.version, source, item.edit?.spec ?: ImageEditSpec()))
+    }
+
+    private fun setEditor(editor: EditingImage?) {
+        state.update { it.copy(imageSelection = it.imageSelection.copy(editing = editor)) }
     }
 
     private fun publishSelection(items: List<ImageSelectionItem>, selectedId: Long?, resetProgress: Boolean = false) {
         state.update {
             val revision = it.imageSelection.revision + if (it.imageSelection.items == items) 0 else 1
+            val open = it.imageSelection.editing?.takeIf { editor ->
+                items.any { item -> item.id == editor.itemId && item.version == editor.version }
+            }
             it.copy(
-                imageSelection = ImageSelection(revision, items, selectedId, removal?.expiresAt),
+                imageSelection = ImageSelection(revision, items, selectedId, removal?.expiresAt, open),
                 imageBatch = if (resetProgress) items.size.takeIf { size -> size > 1 }?.let(::ImageBatchProgress)
                     else it.imageBatch,
                 imageIssue = if (resetProgress) null else it.imageIssue,
@@ -293,8 +342,7 @@ internal class ImageInput(
     }
 
     private suspend fun release(item: ImageSelectionItem) {
-        val id = item.draft?.image?.resourceId ?: return
-        cleanup(listOf(id))
+        cleanup(listOfNotNull(item.draft?.image?.resourceId, item.edit?.source?.resourceId))
     }
 
     private suspend fun persistHead(saved: PairedHost, draft: LocalImageDraft?) {
@@ -307,7 +355,7 @@ internal class ImageInput(
         launchPreparation(Preparation(item, newSelection), saved)
     }
 
-    private fun launchPreparation(operation: Preparation, saved: PairedHost) {
+    private fun launchPreparation(operation: Preparation, saved: PairedHost, edit: SavedImageEdit? = null) {
         val owner = ++ticket
         preparation?.cancel()
         preparing = operation
@@ -316,20 +364,24 @@ internal class ImageInput(
             var image: ImageReference? = null
             var transferred = false
             try {
-                val uri = checkNotNull(operation.item.source)
-                require(uri.scheme == "content")
                 val source = measureImageStage(timing, "source_read") {
-                    requireNotNull(app.contentResolver.openInputStream(uri)).use { boundedImageRead(it) }
+                    if (edit != null) files.read(saved.hostId, saved.deviceId, edit.source)
+                    else {
+                        val uri = checkNotNull(operation.item.source)
+                        require(uri.scheme == "content")
+                        requireNotNull(app.contentResolver.openInputStream(uri)).use { boundedImageRead(it) }
+                    }
                 }
                 try {
-                    prepareMobileImage(source, timing).use { prepared ->
+                    val prepared = if (edit == null) prepareMobileImage(source, timing) else bakeEdit(source, edit)
+                    prepared.use {
                         currentCoroutineContext().ensureActive()
                         val thumbnail = measureImageStage(timing, "thumbnail") { preview(prepared.bytes) }
                         image = measureImageStage(timing, "encrypt_and_sync") {
                             files.write(saved.hostId, saved.deviceId, prepared.metadata, prepared.bytes, timing)
                         }
                         currentCoroutineContext().ensureActive()
-                        transferred = emit(ImageEvent.Prepared(owner, saved, checkNotNull(image), thumbnail))
+                        transferred = emit(ImageEvent.Prepared(owner, saved, checkNotNull(image), thumbnail, edit))
                     }
                 } finally { source.fill(0) }
             } catch (cancel: CancellationException) { throw cancel }
@@ -338,6 +390,16 @@ internal class ImageInput(
         } }
     }
 
+    private fun bakeEdit(bytes: ByteArray, edit: SavedImageEdit): PreparedMobileImage {
+        val source = decodeImagePixels(bytes)
+        try {
+            // Reserve heap for the working preview, encoding, encryption and the rest of the application.
+            val pixelBudget = (Runtime.getRuntime().maxMemory() / 8).coerceAtMost(32_000_000)
+            val output = bakeImageEdit(source, edit.spec, pixelBudget)
+            try { return encodeImagePixels(output, edit.source.metadata.mime, timing) }
+            finally { output.recycle() }
+        } finally { source.recycle() }
+    }
     private suspend fun prepared(event: ImageEvent.Prepared) {
         val operation = preparing
         val items = operation?.newSelection ?: selection.items
@@ -357,11 +419,15 @@ internal class ImageInput(
         preparing = null
         val abandoned = if (operation.newSelection == null) listOf(items[index]) else selection.items
         if (operation.newSelection != null) forgetUndo()
-        val updated = items.toMutableList().apply { this[index] = operation.item.copy(draft = draft) }
-        val selected = if (operation.newSelection == null) selection.selectedId else operation.item.id
+        val updatedItem = operation.item.copy(draft = draft, edit = event.edit)
+        val updated = items.toMutableList().apply { this[index] = updatedItem }
+        val selected = if (operation.newSelection == null && !operation.openEditor && event.edit == null) selection.selectedId
+            else operation.item.id
+        if (event.edit != null) setEditor(null)
         publishSelection(updated.toList(), selected, resetProgress = batchScope == null)
         for (previous in abandoned) release(previous)
         state.update { it.copy(imagePreparing = false, imageIssue = null) }
+        if (operation.openEditor) openEditor(updatedItem)
         val authorized = batchScope
         if (authorized != null && index == 0) {
             if (state.value.imageBatch?.active != true) batchScope = null
@@ -369,7 +435,7 @@ internal class ImageInput(
         }
     }
     private suspend fun send(event: ImageEvent.Send) {
-        if (run != null || state.value.imagePreparing) return
+        if (run != null || state.value.imagePreparing || selection.editing != null) return
         val saved = host() ?: run { issue(ImageIssue.NOT_READY); return }
         val head = selection.items.firstOrNull() ?: return
         if (event.reception == null || state.value.receptionScope != event.reception ||
@@ -541,10 +607,20 @@ internal class ImageInput(
         } finally { bytes.fill(0) }
     }
 
+    suspend fun editorPreview(id: Long): Bitmap? = withContext(Dispatchers.IO) {
+        val editor = selection.editing?.takeIf { it.id == id } ?: return@withContext null
+        val saved = host() ?: return@withContext null
+        try {
+            val bytes = files.read(saved.hostId, saved.deviceId, editor.source)
+            try { decodeImagePixels(bytes, EDITOR_WORK_EDGE) } finally { bytes.fill(0) }
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { null }
+    }
+
     suspend fun cleanup(ids: List<String>) {
         for (id in ids) {
-            if (selection.items.none { it.draft?.image?.resourceId == id } &&
-                removal?.item?.draft?.image?.resourceId != id &&
+            if (selection.items.none { it.draft?.image?.resourceId == id || it.edit?.source?.resourceId == id } &&
+                removal?.item?.draft?.image?.resourceId != id && removal?.item?.edit?.source?.resourceId != id &&
                 !dao.imageReferenced(id)) files.remove(id)
         }
     }

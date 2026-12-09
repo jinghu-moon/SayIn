@@ -58,17 +58,34 @@ internal fun prepareMobileImage(
     }
     validDimensions(bounds.outWidth, bounds.outHeight)
     require(bounds.outMimeType == mime.wire)
-    val decoded = measureImageStage(onStage, "pixel_decode") { ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(source))) { decoder, info, _ ->
-        validDimensions(info.size.width, info.size.height)
+    val decoded = measureImageStage(onStage, "pixel_decode") { decodeImagePixels(source) }
+    try {
+        return encodeImagePixels(decoded, mime, onStage)
+    } finally {
+        decoded.recycle()
+    }
+}
+
+/** ImageDecoder applies EXIF once before any editing coordinates are interpreted. */
+internal fun decodeImagePixels(source: ByteArray, maxEdge: Int = MAX_IMAGE_SIDE): Bitmap =
+    ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(source))) { decoder, info, _ ->
+        val (width, height) = info.size.run { width to height }
+        require(width in 1..MAX_IMAGE_SIDE && height in 1..MAX_IMAGE_SIDE && width.toLong() * height <= MAX_IMAGE_PIXELS)
+        val edge = maxOf(width, height)
+        if (edge > maxEdge) {
+            decoder.setTargetSize(maxOf(1, width * maxEdge / edge), maxOf(1, height * maxEdge / edge))
+        }
         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
         decoder.setOnPartialImageListener { false }
-    } }
-    try {
-        // ImageDecoder applies EXIF exactly once on every supported OS.
-        validDimensions(decoded.width, decoded.height)
-        // Bitmap compression writes pixels, not the source EXIF/GPS. Preserve
-        // PNG transparency; JPEG is normalized once, then preview those bytes.
+    }
+
+/** The encoder writes fresh pixels without source EXIF/GPS and preserves PNG alpha. */
+internal fun encodeImagePixels(
+    decoded: Bitmap, mime: ImageMime, onStage: ((String, Long) -> Unit)? = null,
+): PreparedMobileImage {
+    require(decoded.width in 1..MAX_IMAGE_SIDE && decoded.height in 1..MAX_IMAGE_SIDE &&
+        decoded.width.toLong() * decoded.height <= MAX_IMAGE_PIXELS)
         val output = object : ByteArrayOutputStream() {
             override fun write(value: ByteArray, offset: Int, length: Int) {
                 require(length >= 0 && size() <= MAX_IMAGE_BYTES - length)
@@ -86,7 +103,4 @@ internal fun prepareMobileImage(
         val digest = measureImageStage(onStage, "sha256") { imageDigest(bytes) }
         val metadata = ImageMetadata(bytes.size, mime, decoded.width, decoded.height, digest)
         return PreparedMobileImage(metadata, bytes)
-    } finally {
-        decoded.recycle()
-    }
 }

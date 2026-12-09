@@ -189,8 +189,8 @@ internal object TablerVectors {
 
     val Eraser: ImageVector by lazy {
         outline("Tabler.eraser",
-            "M19 20h-10.5l-4.21 -4.21a1 1 0 0 1 0 -1.42l9.08 -9.08a1 1 0 0 1 1.42 0l5.92 5.92a1 1 0 0 1 0 1.42l-7.37 7.37",
-            "M18 13l-6.3 -6.3"
+            "M19 20h-10.5l-4.21 -4.3a1 1 0 0 1 0 -1.41l10 -10a1 1 0 0 1 1.41 0l5 5a1 1 0 0 1 0 1.41l-9.2 9.3",
+            "M18 13.3l-6.3 -6.3"
         )
     }
 
@@ -655,6 +655,44 @@ internal object TablerVectors {
             "M14 5a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1l0 -4",
             "M4 15a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1l0 -4",
             "M14 15a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1l0 -4"
+        )
+    }
+
+    val Brush: ImageVector by lazy {
+        outline("Tabler.brush",
+            "M3 21v-4a4 4 0 1 1 4 4h-4",
+            "M21 3a16 16 0 0 0 -12.8 10.2",
+            "M21 3a16 16 0 0 1 -10.2 12.8",
+            "M10.6 9a9 9 0 0 1 4.4 4.4"
+        )
+    }
+
+    val Crop: ImageVector by lazy {
+        outline("Tabler.crop",
+            "M8 5v10a1 1 0 0 0 1 1h10",
+            "M5 8h10a1 1 0 0 1 1 1v10"
+        )
+    }
+
+    val RotateClockwise: ImageVector by lazy {
+        outline("Tabler.rotate-clockwise",
+            "M4.05 11a8 8 0 1 1 .5 4m-.5 5v-5h5"
+        )
+    }
+
+    val Rectangle: ImageVector by lazy {
+        outline("Tabler.rectangle",
+            "M3 7a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-10"
+        )
+    }
+
+    val PhotoEdit: ImageVector by lazy {
+        outline("Tabler.photo-edit",
+            "M15 8h.01",
+            "M11 20h-4a3 3 0 0 1 -3 -3v-10a3 3 0 0 1 3 -3h10a3 3 0 0 1 3 3v4",
+            "M4 15l4 -4c.928 -.893 2.072 -.893 3 0l3 3",
+            "M14 14l1 -1c.31 -.298 .644 -.497 .987 -.596",
+            "M18.42 15.61a2.1 2.1 0 0 1 2.97 2.97l-3.39 3.42h-3v-3l3.42 -3.39"
         )
     }
 

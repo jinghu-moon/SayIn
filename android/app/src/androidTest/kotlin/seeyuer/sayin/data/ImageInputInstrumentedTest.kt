@@ -23,6 +23,9 @@ import java.io.File
 import java.nio.ByteBuffer
 import javax.crypto.AEADBadTagException
 import java.util.UUID
+import seeyuer.sayin.imageeditor.model.EditOp
+import seeyuer.sayin.imageeditor.model.ImageEditSpec
+import seeyuer.sayin.imageeditor.model.NormalizedRect
 
 @RunWith(AndroidJUnit4::class)
 class ImageInputInstrumentedTest {
@@ -439,15 +442,40 @@ class ImageInputInstrumentedTest {
             repository.pairCode(args.getString("fixtureAddress")?:"127.0.0.1",args.getString("fixturePort")?:"17889",code!!)
             waitFor{it.ready&&it.imageSupported}
             repository.selectImage(FileProvider.getUriForFile(target,"${target.packageName}.fixtures",source))
-            val prepared=waitFor{it.imageDraft!=null&&!it.imagePreparing}
-            val image=checkNotNull(prepared.imageDraft).image
+            val original = waitFor { it.imageDraft != null && !it.imagePreparing }
+            val originalItem = original.imageSelection.items.single()
+            repository.changeImageSelection(original.imageSelection.revision, ImageSelectionChange.Edit(originalItem.id))
+            val open = waitFor { it.imageSelection.editing != null }
+            val firstEditor = checkNotNull(open.imageSelection.editing)
+            val spec = ImageEditSpec(rotationQuarterTurns = 1, ops = listOf(
+                EditOp.RedactRect(1, 0xff124578.toInt(), NormalizedRect.Full),
+            ))
+            repository.changeImageSelection(open.imageSelection.revision, ImageSelectionChange.SaveEdit(firstEditor.id, spec))
+            val prepared = waitFor { it.imageSelection.items.singleOrNull()?.edit?.spec == spec && !it.imagePreparing }
+            val image = checkNotNull(prepared.imageDraft).image
+            assertNotEquals(originalItem.draft!!.image.resourceId, image.resourceId)
+            assertTrue(prepared.history.isEmpty())
+            repository.changeImageSelection(prepared.imageSelection.revision, ImageSelectionChange.Edit(originalItem.id))
+            val reopened = waitFor { it.imageSelection.editing != null }
+            val secondEditor = checkNotNull(reopened.imageSelection.editing)
+            assertEquals(firstEditor.source, secondEditor.source)
+            assertEquals(spec, secondEditor.spec)
+            repository.changeImageSelection(reopened.imageSelection.revision, ImageSelectionChange.CloseEditor(secondEditor.id))
+            repository.changeImageSelection(reopened.imageSelection.revision, ImageSelectionChange.SaveEdit(secondEditor.id, ImageEditSpec()))
+            val reviewed = waitFor { it.imageSelection.editing == null }
+            assertEquals(image, reviewed.imageDraft!!.image)
+            val preview = checkNotNull(repository.draftImage(image.resourceId, 256))
+            try { assertEquals(0xff124578.toInt(), preview.getPixel(1, 1)) } finally { preview.recycle() }
             repository.sendImage(image.resourceId)
             val delivered=waitFor{it.history.any{row->row.kind=="image"&&row.state=="injected"}}
             val first=delivered.history.single()
             assertNull(first.payload);assertEquals("image",first.kind);assertNotNull(first.imageReference)
             assertEquals(0,first.byteCount);assertEquals(image.resourceId,first.imageResource)
             val thumbnail = checkNotNull(repository.historyImage(first.key, 256))
-            assertTrue(thumbnail.width <= 256 && thumbnail.height <= 256); thumbnail.recycle()
+            try {
+                assertTrue(thumbnail.width <= 256 && thumbnail.height <= 256)
+                assertEquals(0xff124578.toInt(), thumbnail.getPixel(1, 1))
+            } finally { thumbnail.recycle() }
             waitFor { it.historyApplications[first.key]?.name == "Fixture Editor" }
             // A committed image spends the single-use draft; the sheet starts from the picker again.
             waitFor { it.imageDraft == null }

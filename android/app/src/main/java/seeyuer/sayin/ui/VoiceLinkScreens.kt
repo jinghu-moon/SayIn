@@ -89,6 +89,7 @@ internal fun VoiceLinkContent(
     onSendImage: (String, ReceptionScope?, Long) -> Unit = { _, _, _ -> },
     onCancelImage: () -> Unit = {},
     loadDraftImage: suspend (String, Int) -> android.graphics.Bitmap? = { _, _ -> null },
+    loadEditorImage: suspend (Long) -> android.graphics.Bitmap? = { null },
     loadHistoryImage: suspend (OutboxKey, Int) -> android.graphics.Bitmap? = { _, _ -> null },
     onHideHistory: (List<OutboxKey>) -> Unit = {},
     onCleanupHistory: (Long) -> Unit = {},
@@ -282,6 +283,7 @@ internal fun VoiceLinkContent(
             onDismiss = { showImage = false }, onSendImage, onCancelImage,
             onChangeSelection = onChangeImageSelection,
             loadDraftImage = loadDraftImage,
+            loadEditorImage = loadEditorImage,
             onDismissFinished = { imageSheetVisible = false })
         val shownShareText = rememberLastNonNull(pendingShareText)
         OverlayBottomSheet(insideMargin = AppSheetInsideMargin, show = pendingShareText != null, onDismissRequest = { pendingShareText = null }) {

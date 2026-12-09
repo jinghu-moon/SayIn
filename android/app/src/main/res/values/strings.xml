@@ -1689,6 +1689,35 @@
     <string name="configuration_previous_scope">Current authorization scope</string>
     <string name="configuration_incoming_scope">Authorization scope in backup</string>
     <string name="configuration_scope_app_id">App ID · %1$s</string>
+    <string name="image_editor_edit">Edit</string>
+    <string name="image_editor_load_failed">Could not open this image for editing</string>
+    <string name="image_editor_save_failed">Could not save edits. Adjust the image and try again.</string>
+    <string name="image_editor_saving">Saving edits</string>
+    <string name="image_editor_crop_hint">Drag the frame to crop</string>
+    <string name="image_editor_redact_selected">Drag to move or resize the cover</string>
+    <string name="image_editor_brush_hint">Draw on the image</string>
+    <string name="image_editor_mosaic_hint">Mosaic blurs details</string>
+    <string name="image_editor_redact_hint">Cover details with an opaque rectangle</string>
+    <string name="image_editor_done">Done</string>
+    <string name="image_editor_brush">Brush</string>
+    <string name="image_editor_rect">Rectangle</string>
+    <string name="image_editor_free">Free</string>
+    <string name="image_editor_redact">Cover</string>
+    <string name="image_editor_mosaic">Mosaic</string>
+    <string name="image_editor_crop">Crop</string>
+    <string name="image_editor_eraser">Erase mosaic</string>
+    <string name="image_editor_rotate">Rotate clockwise</string>
+    <string name="image_editor_reset">Reset crop and rotation</string>
+    <string name="image_editor_undo">Undo edit</string>
+    <string name="image_editor_redo">Redo edit</string>
+    <string name="image_editor_delete_cover">Delete cover</string>
+    <string name="image_editor_red">Red</string>
+    <string name="image_editor_yellow">Yellow</string>
+    <string name="image_editor_green">Green</string>
+    <string name="image_editor_blue">Blue</string>
+    <string name="image_editor_purple">Purple</string>
+    <string name="image_editor_black">Black</string>
+    <string name="image_editor_white">White</string>
 </resources>
 
 
