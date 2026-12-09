@@ -157,6 +157,10 @@ K40 全量回归由 `verify_android_transport.ps1 -DeviceSerial dc39c31d -SkipBu
 
 P2 完成条件为页面、缩略图条和实际执行使用同一顺序；第一项已提交后，取消或失败的后续操作不会重发它；源 URI 失效及选图竞争有可复现的回归测试。[批次逻辑](../android/app/src/main/java/seeyuer/sayin/data/ImageInput.kt) · [生产图片用例](../android/app/src/androidTest/kotlin/seeyuer/sayin/data/ImageInputInstrumentedTest.kt)
 
+### 5.3 K40 阶段回归
+
+K40 实测覆盖首、中、末项删除与撤销，连续删除只撤销最后一次，撤销到期，10 项容量，替换保留 ID，旧选择版本的命令失效，以及发送冻结后拒绝再删。重排后的接收历史按 `38 → 31 px` 入账，随后独立一批的首张 `31 px` 正常提交，损坏的第二项停止该批。路径回执、切机和撤回授权分别通过，四组电脑假输入次数为 `3 / 1 / 1 / 1`。全量回归通过 202 项文字与界面测试、5 项独立图片测试，10 项及 2 项条件跳过。Debug 构建、JUnit、Lint 与双语资源检查通过，K40 日常包覆盖安装返回 `Success`。列表重排及撤销持久化当前已准备队首，进程重启持久化范围仍为受保护队首与 Outbox。证据见本机 `desktop/target/image-android-fixture-6eebce70-8eae-4bd3-9e4f-d5147164796a` 和 `desktop/target/image-android-fixture-f9f618c9-983f-4f1d-ba70-4a3504c5a6fe`。
+
 ## 6. P3 全屏编辑
 
 ### 6.1 编辑会话与坐标

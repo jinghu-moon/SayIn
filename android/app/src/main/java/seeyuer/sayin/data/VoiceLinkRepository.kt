@@ -58,7 +58,7 @@ internal data class ClientState(
     val historyText: Map<OutboxKey, String> = emptyMap(),
     val historyApplications: Map<OutboxKey, ForegroundApplication> = emptyMap(),
     val historyImages: Map<OutboxKey, ImageMetadata> = emptyMap(),
-    val imageDraft: LocalImageDraft? = null,
+    val imageSelection: ImageSelection = ImageSelection(),
     val imageBatch: ImageBatchProgress? = null,
     val imageSupported: Boolean = false,
     val imagePreparing: Boolean = false,
@@ -75,6 +75,7 @@ internal data class ClientState(
     val secondaryConnection: Connection? = null,
     val pairingCompletedHostId: String? = null,
 ) {
+    val imageDraft: LocalImageDraft? get() = imageSelection.items.firstOrNull()?.draft
     val ready: Boolean get() = storageHealthy && !recovering && !replacingPair && connection == Connection.ONLINE && active && !paused && target != null
     val busy: Boolean get() = connection in setOf(Connection.LOADING, Connection.CONNECTING, Connection.PAIRING, Connection.APPROVAL)
 }
@@ -310,9 +311,14 @@ internal class VoiceLinkRepository(context: Context, private val discovery: Host
     fun send(draft: SavedSpeakingDraft, expectedScope: ReceptionScope? = mutable.value.receptionScope, destination: AutoSendDestination? = null) =
         enqueue(Event.Send(draft, expectedScope, destination))
     fun selectImages(images: List<Uri>) = enqueue(Event.Image(ImageEvent.Select(images.toList())))
-    fun sendImage(resource: String, expectedScope: ReceptionScope? = mutable.value.receptionScope) = enqueue(Event.Image(ImageEvent.Send(resource, expectedScope)))
+    fun changeImageSelection(revision: Long, change: ImageSelectionChange) =
+        enqueue(Event.Image(ImageEvent.ChangeSelection(revision, change)))
+    fun sendImage(
+        resource: String,
+        expectedScope: ReceptionScope? = mutable.value.receptionScope,
+        expectedRevision: Long = mutable.value.imageSelection.revision,
+    ) = enqueue(Event.Image(ImageEvent.Send(resource, expectedScope, expectedRevision)))
     fun cancelImage() = enqueue(Event.Image(ImageEvent.Cancel))
-    fun clearImage() = enqueue(Event.Image(ImageEvent.Clear))
     fun action(key: OutboxKey, action: String) = enqueue(Event.Action(key, action))
     /** Presentation-only bulk hide. The transaction ledger and pending requests are untouched. */
     fun hideHistory(keys: List<OutboxKey>) = enqueue(Event.HideHistory(keys))

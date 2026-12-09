@@ -281,7 +281,7 @@ try {
         } else {
             $observed = Get-Content (Join-Path $fixtureDirectory 'target/observed.json') -Raw | ConvertFrom-Json
             if ($observed.observed_images -ne $expectedCalls -or $observed.pictures -ne 1 -or
-                $observed.text -ne 'existing| ' -or ($observed.picture_widths_twips -join ',') -ne '465,510,465') {
+                $observed.text -ne 'existing| ' -or ($observed.picture_widths_twips -join ',') -ne '570,465,465') {
                 throw 'RichEdit did not observe the expected picture sequence.'
             }
         }

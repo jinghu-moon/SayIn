@@ -75,8 +75,9 @@ class ImageUiInstrumentedTest {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
                 VoiceLinkTheme {
                     Scaffold {
-                        ImageInputSheet(shown, state, true, { shown = false }, { selected += it },
-                            { error("Selection cannot send") }, { cancels++ }, {})
+                        ImageInputSheet(shown, state, true, { shown = false },
+                            { _, _, _ -> error("Selection cannot send") }, { cancels++ },
+                            onChangeSelection = { _, change -> selected += (change as ImageSelectionChange.Add).images })
                     }
                 }
             }
@@ -103,9 +104,10 @@ class ImageUiInstrumentedTest {
         val image=ImageReference(id,ImageMetadata(png.size,ImageMime.PNG,3,2,imageDigest(png)))
         var shown by mutableStateOf(true)
         var state by mutableStateOf(ClientState(paired=true,connection=Connection.ONLINE,paused=false,active=true,target="scope",revision="2",
-            imageSupported=true,imageDraft=LocalImageDraft(image,png)))
+            imageSupported=true,imageSelection=ImageSelection(items=listOf(ImageSelectionItem(1, null, draft=LocalImageDraft(image,png))), selectedId=1)))
         var sends=0;var cancels=0
-        compose.setContent { VoiceLinkTheme { Scaffold { ImageInputSheet(shown,state,true,{shown=false},{fail("Picker was not invoked")},{assertEquals(id,it);sends++},{cancels++},{}) } } }
+        compose.setContent { VoiceLinkTheme { Scaffold { ImageInputSheet(shown,state,true,{shown=false},
+            { token, _, _ -> assertEquals(id,token);sends++ },{cancels++}) } } }
         val send = hasText(context.getString(R.string.image_send)) and hasClickAction()
         compose.onNode(send).assertIsDisplayed().assertIsEnabled()
         assertEquals(0,sends)
@@ -153,7 +155,9 @@ class ImageUiInstrumentedTest {
             var state by mutableStateOf(
                 ClientState(
                     connection = Connection.ONLINE, active = true, paused = false, target = "scope", imageSupported = true,
-                    imageDraft = draft, imageBatch = ImageBatchProgress(total = 2, previewUris = listOf(uri)),
+                    imageSelection = ImageSelection(items = listOf(ImageSelectionItem(1, null, draft = draft),
+                        ImageSelectionItem(2, uri)), selectedId = 1),
+                    imageBatch = ImageBatchProgress(total = 2),
                 )
             )
             var sent: String? = null
@@ -161,7 +165,12 @@ class ImageUiInstrumentedTest {
             compose.setContent {
                 VoiceLinkTheme {
                     Scaffold {
-                        ImageInputSheet(true, state, true, {}, {}, { sent = it }, { cancelled = true }, {})
+                        ImageInputSheet(true, state, true, {}, { token, _, _ -> sent = token }, { cancelled = true },
+                            onChangeSelection = { _, change ->
+                                if (change is ImageSelectionChange.Select) {
+                                    state = state.copy(imageSelection = state.imageSelection.copy(selectedId = change.id))
+                                }
+                            })
                     }
                 }
             }
@@ -173,7 +182,8 @@ class ImageUiInstrumentedTest {
             compose.waitUntil(5_000) { compose.onAllNodesWithText(dimensions).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("image-preview-stacked").assertIsDisplayed()
             compose.onNodeWithText(context.getString(R.string.image_preview_position, 2, 2)).assertExists()
-            compose.onNodeWithTag("image-preview-open").performClick()
+            compose.onNode(hasTestTag("image-preview-open") and hasAnyAncestor(hasTestTag("image-preview-stacked")))
+                .assertIsDisplayed().performClick()
             compose.onNodeWithTag("image-preview-dialog").assertIsDisplayed()
             compose.onAllNodesWithContentDescription(context.getString(R.string.image_close))
                 .filterToOne(hasAnyAncestor(hasTestTag("image-preview-dialog"))).performClick()
@@ -223,7 +233,7 @@ class ImageUiInstrumentedTest {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides compose.activity,
                 LocalContext provides localized, LocalConfiguration provides configuration,
                 LocalDensity provides Density(density.density,fontScale)) {
-                VoiceLinkTheme(dark) { Scaffold { ImageInputSheet(true,state,true,{}, {}, {}, {}, {}) } }
+                VoiceLinkTheme(dark) { Scaffold { ImageInputSheet(true,state,true,{}, { _, _, _ -> }, {}) } }
             }
         }
         for ((locale,night,scale) in listOf(Triple("en",false,1f),Triple("zh-Hans",true,1.5f))) {

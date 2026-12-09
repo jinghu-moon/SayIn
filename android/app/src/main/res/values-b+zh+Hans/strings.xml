@@ -748,6 +748,11 @@
     <string name="image_empty_hint">PNG / JPEG · 最大 10 MiB</string>
     <string name="image_size_mime">%2$s · %1$d KiB</string>
     <string name="image_change">更换</string>
+    <string name="image_add">添加图片</string>
+    <string name="image_selection_full">已达图片数量上限</string>
+    <string name="image_undo_remove">撤销移除</string>
+    <string name="image_move_earlier">前移</string>
+    <string name="image_move_later">后移</string>
     <string name="image_change_selection">更换所选</string>
     <string name="image_remove_selection">移除所选</string>
     <string name="image_preview_position">%1$d / %2$d</string>

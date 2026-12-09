@@ -187,31 +187,84 @@ class ImageInputInstrumentedTest {
                 checkNotNull(arguments.getString("fixtureCode")))
             await { it.ready && it.imageSupported }
 
-            suspend fun send(images: List<android.net.Uri>) {
+            suspend fun pick(images: List<android.net.Uri>): ClientState {
                 repository.selectImages(images)
-                val ready = await { it.imageDraft != null && !it.imagePreparing && it.imageBatch?.total == images.size }
-                repository.sendImage(checkNotNull(ready.imageDraft).image.resourceId)
+                return await { it.imageDraft != null && !it.imagePreparing && it.imageSelection.items.map { item -> item.source } == images }
             }
+            fun send(ready: ClientState) = repository.sendImage(ready.imageSelection.items.first().sendToken,
+                ready.receptionScope, ready.imageSelection.revision)
+            fun change(selection: ImageSelection, action: ImageSelectionChange) =
+                repository.changeImageSelection(selection.revision, action)
+
             if (arguments.getString("fixtureBatchPathReceipt") == "true") {
-                send(listOf(first, second))
+                send(pick(listOf(first, second)))
                 val copied = await { it.imageBatch?.stopped == true && it.history.any { row -> row.state == "injected" } }
                 assertEquals(ImageBatchProgress(total = 2, sent = 1, stopped = true), copied.imageBatch)
                 assertEquals(ImageIssue.PATH_COPIED, copied.imageIssue)
                 assertEquals(IMAGE_PATH_COPY_METHOD, copied.history.single().method)
                 return@runBlocking
             }
-            send(listOf(first, second))
+            val initial = pick(listOf(first, second, third)).imageSelection
+            val (firstItem, secondItem, thirdItem) = initial.items
+            for (item in listOf(secondItem, thirdItem, firstItem)) {
+                val original = repository.state.value.imageSelection
+                change(original, ImageSelectionChange.Select(item.id))
+                val selected = await { it.imageSelection.selectedId == item.id }.imageSelection
+                change(selected, ImageSelectionChange.Remove(item.id))
+                val removed = await { it.imageSelection.items.size == 2 && it.imageSelection.undoUntil != null }.imageSelection
+                assertEquals(original.items.filterNot { it.id == item.id }, removed.items)
+                change(removed, ImageSelectionChange.Undo)
+                val revived = await { it.imageSelection.undoUntil == null && it.imageSelection.items.size == 3 }.imageSelection
+                assertEquals(original.items, revived.items)
+                assertEquals(item.id, revived.selectedId)
+            }
+
+            val beforeAdd = repository.state.value.imageSelection
+            change(beforeAdd, ImageSelectionChange.Add(List(8) { first }))
+            assertEquals(beforeAdd, await { it.imageIssue == ImageIssue.INVALID }.imageSelection)
+            change(beforeAdd, ImageSelectionChange.Add(List(7) { first }))
+            val full = await { it.imageSelection.items.size == MAX_IMAGE_BATCH_SIZE }.imageSelection
+            assertEquals(MAX_IMAGE_BATCH_SIZE, full.items.map { it.id }.distinct().size)
+            change(full, ImageSelectionChange.Remove(full.items.last().id))
+            val firstRemoval = await { it.imageSelection.items.size == 9 }.imageSelection
+            change(firstRemoval, ImageSelectionChange.Remove(firstRemoval.items.last().id))
+            val secondRemoval = await { it.imageSelection.items.size == 8 }.imageSelection
+            change(secondRemoval, ImageSelectionChange.Undo)
+            val undoLastOnly = await { it.imageSelection.items.size == 9 }.imageSelection
+            assertEquals(full.items.dropLast(1), undoLastOnly.items)
+            change(undoLastOnly, ImageSelectionChange.Remove(undoLastOnly.items.last().id))
+            val expired = await { it.imageSelection.items.size == 8 && it.imageSelection.undoUntil == null }.imageSelection
+            change(expired, ImageSelectionChange.Undo)
+            change(expired, ImageSelectionChange.Select(secondItem.id))
+            assertEquals(expired.items, await { it.imageSelection.selectedId == secondItem.id }.imageSelection.items)
+
+            val beforeReplace = pick(listOf(first, second)).imageSelection
+            val oldTail = beforeReplace.items.last()
+            change(beforeReplace, ImageSelectionChange.Replace(oldTail.id, third))
+            val replaced = await { it.imageSelection.items.lastOrNull()?.draft?.image?.metadata?.width == 38 && !it.imagePreparing }
+            val newTail = replaced.imageSelection.items.last()
+            assertEquals(oldTail.id, newTail.id)
+            assertEquals(oldTail.version + 1, newTail.version)
+            change(beforeReplace, ImageSelectionChange.Add(listOf(invalid)))
+            change(replaced.imageSelection, ImageSelectionChange.Move(newTail.id, replaced.imageSelection.items.first().id))
+            val reordered = await { it.imageSelection.items.firstOrNull()?.id == newTail.id }
+            assertEquals(listOf(newTail.id, beforeReplace.items.first().id), reordered.imageSelection.items.map { it.id })
+            send(replaced)
+            val stale = await { it.imageIssue == ImageIssue.NOT_READY }
+            assertTrue(stale.history.isEmpty())
+            send(reordered)
+            change(reordered.imageSelection, ImageSelectionChange.Remove(reordered.imageSelection.items.last().id))
             val complete = await { it.imageBatch?.sent == 2 && it.history.count { row -> row.state == "injected" } == 2 }
             val delivered = complete.history.filter { it.kind == "image" }.sortedBy { it.order?.toLong() }
             assertEquals(2, delivered.map { it.id }.distinct().size)
-            assertEquals(listOf(31, 34), delivered.map { complete.historyImages[it.key]?.width })
+            assertEquals(listOf(38, 31), delivered.map { complete.historyImages[it.key]?.width })
 
-            send(listOf(first, invalid, third))
+            send(pick(listOf(first, invalid, third)))
             val stopped = await { it.imageBatch?.stopped == true && it.imageIssue == ImageIssue.INVALID }
             assertEquals(1, stopped.imageBatch?.sent)
             assertEquals(3, stopped.imageBatch?.total)
             val after = await { it.history.count { row -> row.state == "injected" } == 3 }
-            assertEquals(listOf(31, 34, 31), after.history.sortedBy { it.order?.toLong() }
+            assertEquals(listOf(38, 31, 31), after.history.sortedBy { it.order?.toLong() }
                 .map { after.historyImages[it.key]?.width })
         } finally {
             repository.close()

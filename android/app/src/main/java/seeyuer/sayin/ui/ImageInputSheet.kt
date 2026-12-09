@@ -15,6 +15,8 @@ import androidx.core.content.ContextCompat
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -29,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -39,10 +42,14 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.window.Dialog
@@ -62,9 +69,14 @@ import seeyuer.sayin.data.ClientState
 import seeyuer.sayin.designsystem.YuePalette
 import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
 import seeyuer.sayin.data.ImageIssue
+import seeyuer.sayin.data.ImageSelection
+import seeyuer.sayin.data.ImageSelectionItem
+import seeyuer.sayin.data.ImageSelectionChange
 import seeyuer.sayin.data.LocalImageDraft
 import seeyuer.sayin.data.IMAGE_PATH_COPY_METHOD
+import seeyuer.sayin.data.ReceptionScope
 import seeyuer.sayin.data.receiptPresentation
+import seeyuer.sayin.data.receptionScope
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -73,33 +85,47 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 @Composable
 internal fun ImageInputSheet(
     show: Boolean, state: ClientState, inputAvailable: Boolean,
-    onDismiss: () -> Unit, onSelect: (List<Uri>) -> Unit, onSend: (String) -> Unit,
-    onCancel: () -> Unit, onClear: () -> Unit,
+    onDismiss: () -> Unit, onSend: (String, ReceptionScope?, Long) -> Unit,
+    onCancel: () -> Unit,
+    onChangeSelection: (Long, ImageSelectionChange) -> Unit = { _, _ -> },
     loadDraftImage: suspend (String, Int) -> Bitmap? = { _, _ -> null },
     onDismissFinished: () -> Unit = {},
 ) {
     val context = LocalContext.current
-    val latestSelect by rememberUpdatedState(onSelect)
     val latestShow by rememberUpdatedState(show)
     val canSelect = show && inputAvailable && state.storageHealthy &&
         state.imageBatch?.active != true && !state.imageBusy && !state.imagePreparing
     val latestCanSelect by rememberUpdatedState(canSelect)
     val session = remember(show, state.selectedHostId) { Any() }
     val latestSession by rememberUpdatedState(session)
-    var picking by remember { mutableStateOf<Any?>(null) }
+    var picking by remember { mutableStateOf<ImagePick?>(null) }
+    val latestChange by rememberUpdatedState(onChangeSelection)
+    val latestSelection by rememberUpdatedState(state.imageSelection)
     var fullscreen by remember(session) { mutableStateOf<SheetPreview?>(null) }
     var closing by remember(session) { mutableStateOf(false) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_IMAGE_BATCH_SIZE)) { images ->
         val requested = picking
         picking = null
-        if (requested === latestSession && !closing && latestCanSelect && images.isNotEmpty()) latestSelect(images)
+        if (requested?.session === latestSession && !closing && latestCanSelect &&
+            requested.revision == latestSelection.revision && images.isNotEmpty()) {
+            latestChange(requested.revision, ImageSelectionChange.Add(images))
+        }
     }
-    val chooseImage: () -> Unit = {
+    val singlePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        val requested = picking
+        picking = null
+        if (requested?.session === latestSession && !closing && latestCanSelect &&
+            requested.revision == latestSelection.revision && uri != null && requested.replaceId != null) {
+            latestChange(requested.revision, ImageSelectionChange.Replace(requested.replaceId, uri))
+        }
+    }
+    fun chooseImage(replaceId: Long? = null) {
         if (picking == null && canSelect && !closing) {
-            picking = session
+            picking = ImagePick(session, state.imageSelection.revision, replaceId)
             try {
-                picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                if (replaceId != null) singlePicker.launch(request) else picker.launch(request)
             } catch (_: android.content.ActivityNotFoundException) {
                 picking = null
             }
@@ -125,7 +151,7 @@ internal fun ImageInputSheet(
             when (event) {
                 Lifecycle.Event.ON_START -> stopped = false
                 Lifecycle.Event.ON_STOP -> {
-                    stopped = picking !== latestSession
+                    stopped = picking?.session !== latestSession
                     if (stopped) stopSheet()
                 }
                 else -> Unit
@@ -145,7 +171,10 @@ internal fun ImageInputSheet(
         val sheetState = rememberSheetValue(state, show) ?: state
         val draft = sheetState.imageDraft
         val batch = sheetState.imageBatch
+        val selection = sheetState.imageSelection
+        val items = selection.items
         val canChangeImage = canSelect && !closing && picking == null
+        val change: (ImageSelectionChange) -> Unit = { onChangeSelection(selection.revision, it) }
 
         BoxWithConstraints(
             Modifier.fillMaxWidth().navigationBarsPadding().heightIn(max = 560.dp)
@@ -162,20 +191,25 @@ internal fun ImageInputSheet(
                     Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).testTag("image-sheet-content"),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (draft == null) {
-                        ImageSourceCards(session, show, canChangeImage, previewHeight, chooseImage) { uri ->
-                            if (latestCanSelect && !closing) latestSelect(listOf(uri))
+                    if (items.isEmpty()) {
+                        ImageSourceCards(session, show, canChangeImage, previewHeight, { chooseImage() }) { uri ->
+                            if (latestCanSelect && !closing) change(ImageSelectionChange.Add(listOf(uri)))
                         }
                     } else {
                         SelectedImagePreview(
-                            draft = draft,
-                            previewUris = batch?.previewUris.orEmpty().takeIf { !sheetState.imagePreparing }.orEmpty(),
+                            selection = selection,
                             maxPreviewHeight = previewHeight,
                             canChange = canChangeImage,
-                            onChange = chooseImage,
-                            onRemove = onClear,
+                            onChange = { chooseImage(it) },
+                            onAdd = { chooseImage() },
+                            onUpdate = change,
                             onPreview = { if (show && !closing) fullscreen = it },
+                            active = batch?.active == true,
                         )
+                    }
+                    if (selection.undoUntil != null) {
+                        ImagePreviewAction(R.string.image_undo_remove, VoiceLinkIcon.ArrowsLeftRight, canChangeImage,
+                            { change(ImageSelectionChange.Undo) })
                     }
 
                     if (batch != null) {
@@ -213,12 +247,12 @@ internal fun ImageInputSheet(
                     sheetState.imageBusy && !sheetState.imageSubmitted -> ImageSheetButton(
                         stringResource(R.string.image_cancel_upload), VoiceLinkIcon.Close, show, onCancel, primary = false,
                     )
-                    draft != null && !sheetState.imageBusy -> ImageSheetButton(
-                        label = if (batch != null && !batch.stopped) stringResource(R.string.image_batch_send, batch.total)
+                    items.isNotEmpty() && !sheetState.imageBusy -> ImageSheetButton(
+                        label = if (items.size > 1) stringResource(R.string.image_batch_send, items.size)
                             else stringResource(R.string.image_send),
                         icon = VoiceLinkIcon.Send,
                         enabled = sheetState.ready && sheetState.imageSupported && canChangeImage,
-                        onClick = { onSend(draft.image.resourceId) },
+                        onClick = { onSend(items.first().sendToken, sheetState.receptionScope, selection.revision) },
                         primary = true,
                         modifier = Modifier.testTag("image-send"),
                     )
@@ -227,10 +261,10 @@ internal fun ImageInputSheet(
         }
     }
     if (show) when (val preview = fullscreen) {
-        is SheetPreview.Draft -> if (preview.id == state.imageDraft?.image?.resourceId) {
+        is SheetPreview.Draft -> if (state.imageSelection.items.any { it.draft?.image?.resourceId == preview.id }) {
             ImagePreviewDialog(preview.id, loadDraftImage, initial = preview.bitmap) { fullscreen = null }
         }
-        is SheetPreview.Source -> if (preview.uri in state.imageBatch?.previewUris.orEmpty()) {
+        is SheetPreview.Source -> if (state.imageSelection.items.any { it.id == preview.id && it.version == preview.version }) {
             val image by produceState(preview.bitmap, preview) {
                 value = loadImageSourcePreview(context, preview.uri, 1600)?.bitmap ?: preview.bitmap
             }
@@ -240,9 +274,11 @@ internal fun ImageInputSheet(
     }
 }
 
+private data class ImagePick(val session: Any, val revision: Long, val replaceId: Long?)
+
 private sealed interface SheetPreview {
     data class Draft(val id: String, val bitmap: ImageBitmap) : SheetPreview
-    data class Source(val uri: Uri, val bitmap: ImageBitmap) : SheetPreview
+    data class Source(val id: Long, val version: Long, val uri: Uri, val bitmap: ImageBitmap) : SheetPreview
 }
 
 @Composable
@@ -378,51 +414,171 @@ private fun ImageSourceLayout(
 
 @Composable
 private fun SelectedImagePreview(
-    draft: LocalImageDraft,
-    previewUris: List<Uri>,
+    selection: ImageSelection,
     maxPreviewHeight: Dp,
     canChange: Boolean,
-    onChange: () -> Unit,
-    onRemove: () -> Unit,
+    onChange: (Long) -> Unit,
+    onAdd: () -> Unit,
+    onUpdate: (ImageSelectionChange) -> Unit,
     onPreview: (SheetPreview) -> Unit,
+    active: Boolean,
 ) {
-    val bitmap by key(draft.image.resourceId) {
-        produceState<ImageBitmap?>(null, draft) {
-            value = withContext(Dispatchers.Default) {
-                BitmapFactory.decodeByteArray(draft.preview, 0, draft.preview.size)?.asImageBitmap()
+    val items = selection.items
+    val selectedPage = items.indexOfFirst { it.id == selection.selectedId }.coerceAtLeast(0)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (items.size == 1 || active) {
+            ImageSelectionPage(items.first(), maxPreviewHeight, canChange, onChange, onUpdate, onPreview)
+        } else key(selection.revision) {
+            val pager = rememberPagerState(initialPage = selectedPage) { items.size }
+            LaunchedEffect(selectedPage) {
+                if (pager.settledPage != selectedPage) pager.scrollToPage(selectedPage)
             }
-        }
-    }
-    val metadata = draft.image.metadata
-    val firstPage: @Composable () -> Unit = {
-        SelectedImageCard(
-            metadata.width, metadata.height, bitmap,
-            stringResource(
-                R.string.image_size_mime, (metadata.bytes + 1023) / 1024,
-                metadata.mime.wire.substringAfter('/').uppercase(),
-            ),
-            canChange, onChange, onRemove,
-            { bitmap?.let { onPreview(SheetPreview.Draft(draft.image.resourceId, it)) } },
-            batch = previewUris.isNotEmpty(), maxPreviewHeight = maxPreviewHeight,
-        )
-    }
-    if (previewUris.isEmpty()) {
-        firstPage()
-    } else key(draft.image.resourceId, previewUris) {
-        val pager = rememberPagerState { previewUris.size + 1 }
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            LaunchedEffect(pager) {
+                snapshotFlow { pager.settledPage }.collect { page ->
+                    items.getOrNull(page)?.let { onUpdate(ImageSelectionChange.Select(it.id)) }
+                }
+            }
             HorizontalPager(
                 state = pager, modifier = Modifier.fillMaxWidth().testTag("image-preview-pager"),
-                pageSpacing = 8.dp, verticalAlignment = Alignment.Top, userScrollEnabled = canChange,
+                contentPadding = PaddingValues(horizontal = 8.dp),
+                pageSpacing = 6.dp, verticalAlignment = Alignment.Top, userScrollEnabled = canChange,
+                key = { items[it].id },
             ) { page ->
-                if (page == 0) firstPage()
-                else QueuedImagePreview(previewUris[page - 1], canChange, onChange, onRemove, maxPreviewHeight, onPreview)
+                ImageSelectionPage(items[page], maxPreviewHeight, canChange, onChange, onUpdate, onPreview)
             }
             Text(
                 stringResource(R.string.image_preview_position, pager.currentPage + 1, pager.pageCount),
                 modifier = Modifier.align(Alignment.CenterHorizontally),
                 fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary,
             )
+        }
+        if (!active) ImageFilmstrip(selection, canChange, onAdd, onUpdate)
+    }
+}
+
+@Composable
+private fun ImageSelectionPage(
+    item: ImageSelectionItem,
+    maxPreviewHeight: Dp,
+    canChange: Boolean,
+    onChange: (Long) -> Unit,
+    onUpdate: (ImageSelectionChange) -> Unit,
+    onPreview: (SheetPreview) -> Unit,
+) {
+    val image = rememberSelectionPreview(item, 480)
+    val draft = item.draft
+    val metadata = draft?.image?.metadata
+    val details = if (metadata != null) stringResource(
+        R.string.image_size_mime, (metadata.bytes + 1023) / 1024,
+        metadata.mime.wire.substringAfter('/').uppercase(),
+    ) else if (image.failed) stringResource(R.string.image_preview_failed) else null
+    SelectedImageCard(
+        metadata?.width ?: image.preview?.width ?: 0,
+        metadata?.height ?: image.preview?.height ?: 0,
+        image.preview?.bitmap, details, canChange,
+        { onChange(item.id) }, { onUpdate(ImageSelectionChange.Remove(item.id)) },
+        {
+            image.preview?.bitmap?.let { bitmap ->
+                val full = draft?.let { SheetPreview.Draft(it.image.resourceId, bitmap) } ?:
+                    item.source?.let { SheetPreview.Source(item.id, item.version, it, bitmap) }
+                if (full != null) onPreview(full)
+            }
+        },
+        maxPreviewHeight = maxPreviewHeight,
+    )
+}
+
+private data class LoadedSelectionPreview(val preview: ImageSourcePreview? = null, val failed: Boolean = false)
+
+@Composable
+private fun rememberSelectionPreview(item: ImageSelectionItem, edge: Int): LoadedSelectionPreview {
+    val context = LocalContext.current
+    val draft = item.draft
+    val source = item.source
+    val loaded by key(item.id, item.version, draft?.image?.resourceId, edge) {
+        produceState(LoadedSelectionPreview(), context) {
+            val preview = if (draft != null) withContext(Dispatchers.Default) {
+                BitmapFactory.decodeByteArray(draft.preview, 0, draft.preview.size)?.asImageBitmap()?.let { bitmap ->
+                    val metadata = draft.image.metadata
+                    ImageSourcePreview(bitmap, metadata.width, metadata.height)
+                }
+            } else source?.let { loadImageSourcePreview(context, it, edge) }
+            value = if (preview == null) LoadedSelectionPreview(failed = true) else LoadedSelectionPreview(preview)
+        }
+    }
+    return loaded
+}
+
+@Composable
+private fun ImageFilmstrip(
+    selection: ImageSelection,
+    enabled: Boolean,
+    onAdd: () -> Unit,
+    onUpdate: (ImageSelectionChange) -> Unit,
+) {
+    val items = selection.items
+    val scheme = MiuixTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    val update by rememberUpdatedState(onUpdate)
+    val scroll = rememberScrollState()
+    val earlier = stringResource(R.string.image_move_earlier)
+    val later = stringResource(R.string.image_move_later)
+    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (items.size > 1) Row(
+            Modifier.weight(1f).horizontalScroll(scroll).testTag("image-filmstrip"),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            items.forEachIndexed { index, item -> key(item.id) {
+                var drag by remember(selection.revision) { mutableFloatStateOf(0f) }
+                val image = rememberSelectionPreview(item, 96).preview?.bitmap
+                val isSelected = item.id == selection.selectedId
+                fun moveTo(destination: Int): Boolean {
+                    if (destination !in items.indices || destination == index) return false
+                    val before = items.getOrNull(if (destination > index) destination + 1 else destination)?.id
+                    update(ImageSelectionChange.Move(item.id, before))
+                    return true
+                }
+                val label = stringResource(R.string.image_preview_position, index + 1, items.size)
+                Box(
+                    Modifier.size(52.dp).graphicsLayer { translationX = drag }
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (isSelected) scheme.primary else scheme.surfaceContainerHigh)
+                        .clickable(enabled = enabled) { onUpdate(ImageSelectionChange.Select(item.id)) }
+                        .semantics {
+                            selected = isSelected
+                            if (enabled) customActions = buildList {
+                                if (index > 0) add(CustomAccessibilityAction(earlier) { moveTo(index - 1) })
+                                if (index < items.lastIndex) add(CustomAccessibilityAction(later) { moveTo(index + 1) })
+                            }
+                        }
+                        .testTag("image-thumbnail-${item.id}")
+                        .pointerInput(selection.revision, enabled, rtl) {
+                            if (enabled) detectDragGesturesAfterLongPress(
+                                onDragStart = { haptic.performHapticFeedback(HapticFeedbackType.LongPress) },
+                                onDragCancel = { drag = 0f },
+                                onDragEnd = {
+                                    val slots = kotlin.math.round(drag / 58.dp.toPx()).toInt() * if (rtl) -1 else 1
+                                    if (moveTo((index + slots).coerceIn(items.indices))) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    }
+                                    drag = 0f
+                                },
+                                onDrag = { change, amount -> change.consume(); drag += amount.x },
+                            )
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (image != null) Image(image, label, Modifier.fillMaxSize().padding(2.dp).clip(RoundedCornerShape(10.dp)),
+                        contentScale = ContentScale.Crop)
+                    else Icon(VoiceLinkIcon.Photo.vector, label, Modifier.size(20.dp), tint = scheme.onSurfaceSecondary)
+                }
+            } }
+        } else Spacer(Modifier.weight(1f))
+        IconButton(onAdd, Modifier.size(48.dp).testTag("image-add"), enabled = enabled && items.size < MAX_IMAGE_BATCH_SIZE) {
+            Icon(VoiceLinkIcon.Plus.vector, stringResource(
+                if (items.size < MAX_IMAGE_BATCH_SIZE) R.string.image_add else R.string.image_selection_full,
+            ), Modifier.size(20.dp))
         }
     }
 }
@@ -455,30 +611,6 @@ private suspend fun loadImageSourcePreview(context: Context, uri: Uri, edge: Int
         }.getOrNull()
     }
 
-@Composable
-private fun QueuedImagePreview(
-    uri: Uri,
-    canChange: Boolean,
-    onChange: () -> Unit,
-    onRemove: () -> Unit,
-    maxPreviewHeight: Dp,
-    onPreview: (SheetPreview) -> Unit,
-) {
-    val context = LocalContext.current
-    var failed by remember(uri) { mutableStateOf(false) }
-    val thumbnail by produceState<ImageSourcePreview?>(null, uri, context) {
-        value = loadImageSourcePreview(context, uri, 480)
-        failed = value == null
-    }
-    val image = thumbnail
-    SelectedImageCard(
-        image?.width ?: 0, image?.height ?: 0, image?.bitmap,
-        if (failed) stringResource(R.string.image_preview_failed) else null,
-        canChange, onChange, onRemove, { image?.let { onPreview(SheetPreview.Source(uri, it.bitmap)) } },
-        batch = true, maxPreviewHeight = maxPreviewHeight,
-    )
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SelectedImageCard(
@@ -490,7 +622,6 @@ private fun SelectedImageCard(
     onChange: () -> Unit,
     onRemove: () -> Unit,
     onPreview: () -> Unit,
-    batch: Boolean,
     maxPreviewHeight: Dp,
 ) {
     val ratio = if (width > 0 && height > 0) width.toFloat() / height else 1f
@@ -542,11 +673,11 @@ private fun SelectedImageCard(
         val actions: @Composable () -> Unit = {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 ImagePreviewAction(
-                    if (batch) R.string.image_change_selection else R.string.image_change,
+                    R.string.image_change,
                     VoiceLinkIcon.ArrowsLeftRight, canChange, onChange,
                 )
                 ImagePreviewAction(
-                    if (batch) R.string.image_remove_selection else R.string.image_remove,
+                    R.string.image_remove,
                     VoiceLinkIcon.Close, canChange, onRemove,
                 )
             }

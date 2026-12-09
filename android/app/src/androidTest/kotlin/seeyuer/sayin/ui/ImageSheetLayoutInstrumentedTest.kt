@@ -49,6 +49,8 @@ import seeyuer.sayin.data.ImageBatchProgress
 import seeyuer.sayin.data.ImageMetadata
 import seeyuer.sayin.data.ImageMime
 import seeyuer.sayin.data.ImageReference
+import seeyuer.sayin.data.ImageSelection
+import seeyuer.sayin.data.ImageSelectionItem
 import seeyuer.sayin.data.LocalImageDraft
 import seeyuer.sayin.data.imageDigest
 import seeyuer.sayin.designsystem.VoiceLinkTheme
@@ -106,7 +108,7 @@ class ImageSheetLayoutInstrumentedTest {
                                     VoiceLinkContent(state, session, rememberTestPhraseLibrary(),
                                         { error("A layout probe cannot send text") },
                                         { _, _ -> }, {}, quick = quick,
-                                        onSendImage = { error("A layout probe cannot send images") },
+                                        onSendImage = { _, _, _ -> error("A layout probe cannot send images") },
                                     )
                                 }
                             }
@@ -117,7 +119,7 @@ class ImageSheetLayoutInstrumentedTest {
                                     else -> Modifier.fillMaxSize()
                                 }
                                 Box(size) {
-                                    Scaffold { ImageInputSheet(true, state, true, {}, {}, {}, {}, {}) }
+                                    Scaffold { ImageInputSheet(true, state, true, {}, { _, _, _ -> }, {}) }
                                 }
                             }
                         }
@@ -131,7 +133,7 @@ class ImageSheetLayoutInstrumentedTest {
                 "long" to long, "wide" to wide,
             )) {
                 val start = compose.runOnIdle {
-                    state = ready.copy(imageDraft = image)
+                    state = ready.copy(imageSelection = selection(image))
                     SystemClock.elapsedRealtime()
                 }
                 awaitDimensions(image)
@@ -141,13 +143,13 @@ class ImageSheetLayoutInstrumentedTest {
                 compose.onNodeWithTag("image-send").assertIsDisplayed()
             }
             compose.runOnIdle {
-                state = ready.copy(imageDraft = portrait, imageBatch = ImageBatchProgress(3, previewUris = items))
+                state = ready.copy(imageSelection = selection(portrait, items), imageBatch = ImageBatchProgress(3))
             }
             compose.onNodeWithTag("image-preview-pager").assertIsDisplayed()
             samples.put(capture(output, "three-images"))
             compose.runOnIdle {
                 state = ready.copy(
-                    imageDraft = portrait, imageBatch = ImageBatchProgress(3, active = true),
+                    imageSelection = selection(portrait, items), imageBatch = ImageBatchProgress(3, active = true),
                     imageBusy = true, imageProgress = portrait.preview.size / 2,
                 )
             }
@@ -164,7 +166,7 @@ class ImageSheetLayoutInstrumentedTest {
                     compose.onNodeWithTag("choose-image").performClick()
                     samples.put(capture(output, "$prefix-picker"))
                 }
-                compose.runOnIdle { state = ready.copy(imageDraft = portrait) }
+                compose.runOnIdle { state = ready.copy(imageSelection = selection(portrait)) }
                 awaitDimensions(portrait)
                 samples.put(capture(output, "$prefix-portrait"))
                 compose.onNodeWithTag("image-send").assertIsDisplayed()
@@ -176,6 +178,12 @@ class ImageSheetLayoutInstrumentedTest {
     }
 
     private enum class Viewport { Device, Main, Quick, Narrow, Short }
+
+    private fun selection(draft: LocalImageDraft, sources: List<android.net.Uri> = emptyList()) = ImageSelection(
+        items = listOf(ImageSelectionItem(1, null, draft = draft)) +
+            sources.mapIndexed { index, uri -> ImageSelectionItem(index.toLong() + 2, uri) },
+        selectedId = 1,
+    )
 
     private fun awaitPreviewEdges() {
         val node = compose.onNodeWithTag("image-preview-open")

@@ -45,6 +45,8 @@ import seeyuer.sayin.data.OutboxKey
 import seeyuer.sayin.data.ClientState
 import seeyuer.sayin.data.Connection
 import seeyuer.sayin.data.PhraseLibrary
+import seeyuer.sayin.data.ImageSelectionChange
+import seeyuer.sayin.data.ReceptionScope
 import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
 import seeyuer.sayin.designsystem.slideBetweenPages
 import seeyuer.sayin.ui.settings.SettingsHost
@@ -83,9 +85,9 @@ internal fun VoiceLinkContent(
     sharedText: String? = null,
     shareVersion: Int = 0,
     onSelectImage: (List<android.net.Uri>) -> Unit = {},
-    onSendImage: (String) -> Unit = {},
+    onChangeImageSelection: (Long, ImageSelectionChange) -> Unit = { _, _ -> },
+    onSendImage: (String, ReceptionScope?, Long) -> Unit = { _, _, _ -> },
     onCancelImage: () -> Unit = {},
-    onClearImage: () -> Unit = {},
     loadDraftImage: suspend (String, Int) -> android.graphics.Bitmap? = { _, _ -> null },
     loadHistoryImage: suspend (OutboxKey, Int) -> android.graphics.Bitmap? = { _, _ -> null },
     onHideHistory: (List<OutboxKey>) -> Unit = {},
@@ -277,7 +279,8 @@ internal fun VoiceLinkContent(
             }
         }
         ImageInputSheet(showImage, state, !session.busy && !session.requestLocked,
-            onDismiss = { showImage = false }, onSelectImage, onSendImage, onCancelImage, onClearImage,
+            onDismiss = { showImage = false }, onSendImage, onCancelImage,
+            onChangeSelection = onChangeImageSelection,
             loadDraftImage = loadDraftImage,
             onDismissFinished = { imageSheetVisible = false })
         val shownShareText = rememberLastNonNull(pendingShareText)

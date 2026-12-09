@@ -35,20 +35,20 @@ internal data class ImageBatchProgress(
     val sent: Int = 0,
     val active: Boolean = false,
     val stopped: Boolean = false,
-    val previewUris: List<Uri> = emptyList(),
 )
 
 internal data class LocalImageDraft(val image: ImageReference, val preview: ByteArray)
 internal sealed interface ImageEvent {
     data class Select(val images: List<Uri>) : ImageEvent
+    data class ChangeSelection(val revision: Long, val change: ImageSelectionChange) : ImageEvent
+    data class ExpireUndo(val itemId: Long, val expiresAt: Long) : ImageEvent
     data class Prepared(val ticket: Long, val host: PairedHost, val image: ImageReference, val preview: ByteArray) : ImageEvent
     data class PreparationFailed(val ticket: Long) : ImageEvent
-    data class Send(val resource: String, val reception: ReceptionScope?) : ImageEvent
+    data class Send(val resource: String, val reception: ReceptionScope?, val revision: Long) : ImageEvent
     data class Ready(val run: ImageRun, val image: ImageReference) : ImageEvent
     data class Failed(val run: ImageRun, val issue: ImageIssue = ImageIssue.CONNECTION) : ImageEvent
     data object StorageFailed : ImageEvent
     data object Cancel : ImageEvent
-    data object Clear : ImageEvent
 }
 internal class ImageRun(val item: OutboxItem, val reception: ReceptionScope, val transfer: ImageTransfer, val active: AtomicBoolean) {
     var job: Job? = null
@@ -79,7 +79,13 @@ internal class ImageInput(
     private var ticket = 0L
     private var binding: String? = null
     private var run: ImageRun? = null
-    private val remainingImages = ArrayDeque<Uri>()
+    private var nextItemId = 0L
+    private val selection get() = state.value.imageSelection
+    private data class Removal(val item: ImageSelectionItem, val index: Int, val expiresAt: Long)
+    private var removal: Removal? = null
+    private var undoJob: Job? = null
+    private data class Preparation(val item: ImageSelectionItem, val newSelection: List<ImageSelectionItem>?)
+    private var preparing: Preparation? = null
     private var batchScope: ReceptionScope? = null
 
     suspend fun open() {
@@ -90,8 +96,9 @@ internal class ImageInput(
         cancelPreparation()
         stopBatch()
         interrupt()
+        releaseSelection()
         loadDraft()
-        state.update { it.copy(imageBatch = null) }
+        state.update { it.copy(imageBatch = null, imageSelection = it.imageSelection.copy(revision = it.imageSelection.revision + 1)) }
     }
     private suspend fun loadDraft() {
         val saved = host()
@@ -112,7 +119,8 @@ internal class ImageInput(
             val bytes = files.read(saved.hostId, saved.deviceId, image)
             try { LocalImageDraft(image, preview(bytes)) } finally { bytes.fill(0) }
         } else null
-        state.update { it.copy(imageDraft = displayed) }
+        val restored = displayed?.let { ImageSelectionItem(++nextItemId, null, draft = it) }
+        publishSelection(listOfNotNull(restored), restored?.id)
     }
     fun welcome(value: JSONObject) {
         binding = null
@@ -140,14 +148,19 @@ internal class ImageInput(
         val current = run ?: return
         if (state.value.receptionScope != current.reception) { current.stop(); emit(ImageEvent.Failed(current)) }
     }
-    fun close() { preparation?.cancel(); run?.stop() }
+    fun close() { preparation?.cancel(); undoJob?.cancel(); run?.stop() }
 
     suspend fun handle(event: ImageEvent) {
         when (event) {
             is ImageEvent.Select -> select(event.images)
+            is ImageEvent.ChangeSelection -> changeSelection(event)
+            is ImageEvent.ExpireUndo -> if (removal?.let { it.item.id == event.itemId && it.expiresAt == event.expiresAt } == true) {
+                forgetUndo()
+            }
             is ImageEvent.Prepared -> prepared(event)
             is ImageEvent.PreparationFailed -> if (event.ticket == ticket) {
                 preparation = null
+                preparing = null
                 stopBatch(ImageIssue.INVALID)
                 state.update { it.copy(imagePreparing = false, imageIssue = ImageIssue.INVALID) }
             }
@@ -157,19 +170,9 @@ internal class ImageInput(
             ImageEvent.StorageFailed -> { stopBatch(); run?.stop(); storageFailure() }
             ImageEvent.Cancel -> {
                 cancelPreparation()
+                forgetUndo()
                 stopBatch(ImageIssue.CANCELLED)
                 run?.let { current -> if (!current.submitted) failed(current, ImageIssue.CANCELLED) }
-            }
-            ImageEvent.Clear -> {
-                cancelPreparation()
-                stopBatch()
-                run?.let { failed(it, ImageIssue.CANCELLED) }
-                host()?.let { saved ->
-                    val previous = dao.imageDraft(saved.hostId, saved.deviceId)
-                    dao.deleteImageDraft(saved.hostId, saved.deviceId)
-                    if (previous != null && !dao.imageReferenced(previous.resourceId)) files.remove(previous.resourceId)
-                }
-                state.update { it.copy(imageDraft = null, imagePreparing = false, imageIssue = null, imageBatch = null) }
             }
         }
     }
@@ -177,42 +180,143 @@ internal class ImageInput(
         ticket++
         preparation?.cancel()
         preparation = null
+        preparing = null
         state.update { it.copy(imagePreparing = false) }
     }
 
     private fun stopBatch(issue: ImageIssue? = null) {
-        val progress = state.value.imageBatch ?: return
-        if (progress.sent == progress.total || progress.stopped) return
+        if (batchScope == null) return
         batchScope = null
-        remainingImages.clear()
-        if (progress.active) cancelPreparation()
+        cancelPreparation()
         state.update {
-            it.copy(imageBatch = progress.copy(active = false, stopped = true, previewUris = emptyList()), imageIssue = issue ?: it.imageIssue)
+            it.copy(imageBatch = it.imageBatch?.copy(active = false, stopped = true), imageIssue = issue ?: it.imageIssue)
         }
     }
 
-    private fun select(images: List<Uri>) {
-        if (run != null || state.value.imageBatch?.active == true || images.isEmpty()) return
+    private suspend fun select(images: List<Uri>) {
+        if (run != null || batchScope != null || images.isEmpty()) return
         if (images.size > MAX_IMAGE_BATCH_SIZE) { issue(ImageIssue.INVALID); return }
         val saved = host() ?: return
-        remainingImages.clear()
-        remainingImages.addAll(images.drop(1))
-        state.update {
-            it.copy(imageBatch = images.size.takeIf { size -> size > 1 }?.let { size ->
-                ImageBatchProgress(size, previewUris = remainingImages.toList())
-            })
-        }
-        prepare(images.first(), saved)
+        cancelPreparation()
+        val items = images.map { ImageSelectionItem(++nextItemId, it) }
+        prepare(items.first(), saved, newSelection = items)
     }
 
-    private fun prepare(uri: Uri, saved: PairedHost) {
+    private suspend fun changeSelection(event: ImageEvent.ChangeSelection) {
+        if (selection.revision != event.revision || run != null || batchScope != null) return
+        val saved = host() ?: return
+        val items = selection.items
+        val current = selection.selectedId
+        when (val change = event.change) {
+            is ImageSelectionChange.Select -> if (items.any { it.id == change.id }) {
+                publishSelection(items, change.id)
+            }
+            is ImageSelectionChange.Add -> {
+                if (change.images.isEmpty()) return
+                if (items.size + change.images.size > MAX_IMAGE_BATCH_SIZE) { issue(ImageIssue.INVALID); return }
+                val newItems = change.images.map { ImageSelectionItem(++nextItemId, it) }
+                if (items.isEmpty()) prepare(newItems.first(), saved, newSelection = newItems)
+                else publishSelection(items + newItems, current, resetProgress = true)
+            }
+            is ImageSelectionChange.Replace -> {
+                val item = items.firstOrNull { it.id == change.id } ?: return
+                prepare(item.copy(source = change.image, version = item.version + 1, draft = null), saved)
+            }
+            is ImageSelectionChange.Move -> {
+                val item = items.firstOrNull { it.id == change.id } ?: return
+                if (item.id == change.before) return
+                val reordered = items.filterNot { it.id == item.id }.toMutableList()
+                val destination = change.before?.let { id -> reordered.indexOfFirst { it.id == id } } ?: reordered.size
+                if (destination < 0) return
+                reordered.add(destination, item)
+                if (reordered == items) return
+                persistHead(saved, reordered.first().draft)
+                publishSelection(reordered.toList(), current, resetProgress = true)
+            }
+            is ImageSelectionChange.Remove -> {
+                val index = items.indexOfFirst { it.id == change.id }
+                if (index < 0) return
+                val item = items[index]
+                val remaining = items.filterNot { it.id == item.id }
+                val next = if (current == item.id) remaining.getOrNull(index.coerceAtMost(remaining.lastIndex))?.id else current
+                if (preparing?.item?.id == item.id) cancelPreparation()
+                forgetUndo()
+                val expiresAt = SystemClock.elapsedRealtime() + 3_000
+                removal = Removal(item, index, expiresAt)
+                undoJob = scope.launch {
+                    delay(3_000)
+                    emit(ImageEvent.ExpireUndo(item.id, expiresAt))
+                }
+                if (index == 0) persistHead(saved, remaining.firstOrNull()?.draft)
+                publishSelection(remaining, next, resetProgress = true)
+            }
+            ImageSelectionChange.Undo -> {
+                val removed = removal ?: return
+                if (SystemClock.elapsedRealtime() >= removed.expiresAt) { forgetUndo(); return }
+                if (items.size >= MAX_IMAGE_BATCH_SIZE) return
+                val restored = items.toMutableList().apply { add(removed.index.coerceAtMost(size), removed.item) }
+                persistHead(saved, restored.first().draft)
+                undoJob?.cancel()
+                removal = null
+                publishSelection(restored.toList(), removed.item.id, resetProgress = true)
+            }
+        }
+    }
+
+    private fun publishSelection(items: List<ImageSelectionItem>, selectedId: Long?, resetProgress: Boolean = false) {
+        state.update {
+            val revision = it.imageSelection.revision + if (it.imageSelection.items == items) 0 else 1
+            it.copy(
+                imageSelection = ImageSelection(revision, items, selectedId, removal?.expiresAt),
+                imageBatch = if (resetProgress) items.size.takeIf { size -> size > 1 }?.let(::ImageBatchProgress)
+                    else it.imageBatch,
+                imageIssue = if (resetProgress) null else it.imageIssue,
+                imageRequest = if (resetProgress) null else it.imageRequest,
+            )
+        }
+    }
+
+    private suspend fun forgetUndo() {
+        val removed = removal ?: return
+        undoJob?.cancel()
+        undoJob = null
+        removal = null
+        publishSelection(selection.items, selection.selectedId)
+        release(removed.item)
+    }
+
+    private suspend fun releaseSelection() {
+        val old = selection.items
+        forgetUndo()
+        publishSelection(emptyList(), null)
+        for (item in old) release(item)
+    }
+
+    private suspend fun release(item: ImageSelectionItem) {
+        val id = item.draft?.image?.resourceId ?: return
+        cleanup(listOf(id))
+    }
+
+    private suspend fun persistHead(saved: PairedHost, draft: LocalImageDraft?) {
+        if (draft == null) dao.deleteImageDraft(saved.hostId, saved.deviceId)
+        else dao.saveImageDraft(ImageDraftEntity(saved.hostId, saved.deviceId, draft.image.resourceId,
+            store.encrypt(saved.hostId, saved.pairId, draft.image.json().toString().toByteArray()), System.currentTimeMillis()))
+    }
+
+    private fun prepare(item: ImageSelectionItem, saved: PairedHost, newSelection: List<ImageSelectionItem>? = null) {
+        launchPreparation(Preparation(item, newSelection), saved)
+    }
+
+    private fun launchPreparation(operation: Preparation, saved: PairedHost) {
         val owner = ++ticket
         preparation?.cancel()
+        preparing = operation
         state.update { it.copy(imagePreparing = true, imageIssue = null, imageRequest = null) }
         preparation = scope.launch { preparationLimit.withPermit {
             var image: ImageReference? = null
             var transferred = false
             try {
+                val uri = checkNotNull(operation.item.source)
                 require(uri.scheme == "content")
                 val source = measureImageStage(timing, "source_read") {
                     requireNotNull(app.contentResolver.openInputStream(uri)).use { boundedImageRead(it) }
@@ -233,29 +337,66 @@ internal class ImageInput(
             finally { if (!transferred) image?.let { files.remove(it.resourceId) } }
         } }
     }
+
     private suspend fun prepared(event: ImageEvent.Prepared) {
-        if (event.ticket != ticket || host()?.hostId != event.host.hostId || host()?.deviceId != event.host.deviceId) {
+        val operation = preparing
+        val items = operation?.newSelection ?: selection.items
+        val index = items.indexOfFirst { it.id == operation?.item?.id }
+        if (event.ticket != ticket || operation == null || index < 0 ||
+            host()?.hostId != event.host.hostId || host()?.deviceId != event.host.deviceId) {
             files.remove(event.image.resourceId); return
         }
-        val previous = dao.imageDraft(event.host.hostId, event.host.deviceId)
+        val draft = LocalImageDraft(event.image, event.preview)
         try {
-            dao.saveImageDraft(ImageDraftEntity(event.host.hostId, event.host.deviceId, event.image.resourceId,
-                store.encrypt(event.host.hostId, event.host.pairId, event.image.json().toString().toByteArray()), System.currentTimeMillis()))
-            if (previous != null && !dao.imageReferenced(previous.resourceId)) files.remove(previous.resourceId)
+            if (index == 0) persistHead(event.host, draft)
         } catch (_: Exception) {
             if (!dao.imageReferenced(event.image.resourceId)) files.remove(event.image.resourceId)
             storageFailure(); return
         }
         preparation = null
-        state.update { it.copy(imageDraft = LocalImageDraft(event.image, event.preview), imagePreparing = false, imageIssue = null) }
+        preparing = null
+        val abandoned = if (operation.newSelection == null) listOf(items[index]) else selection.items
+        if (operation.newSelection != null) forgetUndo()
+        val updated = items.toMutableList().apply { this[index] = operation.item.copy(draft = draft) }
+        val selected = if (operation.newSelection == null) selection.selectedId else operation.item.id
+        publishSelection(updated.toList(), selected, resetProgress = batchScope == null)
+        for (previous in abandoned) release(previous)
+        state.update { it.copy(imagePreparing = false, imageIssue = null) }
         val authorized = batchScope
-        if (authorized != null) send(ImageEvent.Send(event.image.resourceId, authorized))
+        if (authorized != null && index == 0) {
+            if (state.value.imageBatch?.active != true) batchScope = null
+            upload(draft, authorized, event.host)
+        }
     }
     private suspend fun send(event: ImageEvent.Send) {
         if (run != null || state.value.imagePreparing) return
         val saved = host() ?: run { issue(ImageIssue.NOT_READY); return }
-        val draft = state.value.imageDraft ?: run { issue(ImageIssue.NOT_READY); return }
-        if (event.reception == null || state.value.receptionScope != event.reception || draft.image.resourceId != event.resource) { issue(ImageIssue.NOT_READY); return }
+        val head = selection.items.firstOrNull() ?: return
+        if (event.reception == null || state.value.receptionScope != event.reception ||
+            selection.revision != event.revision || head.sendToken != event.resource) {
+            issue(ImageIssue.NOT_READY)
+            return
+        }
+        forgetUndo()
+        if (selection.items.size > 1) {
+            batchScope = event.reception
+            state.update { it.copy(imageBatch = ImageBatchProgress(selection.items.size, active = true)) }
+        }
+        val draft = head.draft
+        if (draft == null) {
+            // A reordered source may still need normalization before an explicit send.
+            if (batchScope == null) batchScope = event.reception
+            prepare(head, saved)
+        } else upload(draft, event.reception, saved)
+    }
+
+    private suspend fun upload(draft: LocalImageDraft, reception: ReceptionScope, saved: PairedHost) {
+        if (state.value.receptionScope != reception) { issue(ImageIssue.NOT_READY); return }
+        val prior = dao.imageRequest(saved.hostId, saved.deviceId, draft.image.resourceId)
+        if (prior?.state == IMAGE_CONSUMED_STATE || prior?.state == "uncertain") {
+            issue(ImageIssue.NOT_READY)
+            return
+        }
         val token = binding ?: run { issue(ImageIssue.NOT_SUPPORTED); return }
         val transport = client() ?: run { issue(ImageIssue.NOT_READY); return }
         val sessionId = session() ?: run { issue(ImageIssue.NOT_READY); return }
@@ -263,20 +404,15 @@ internal class ImageInput(
             dao.pendingImagesFor(saved.hostId, saved.deviceId) >= 1 ||
             dao.pendingImagesForHost(saved.hostId) >= 2 ||
             dao.pendingImageBytesForHost(saved.hostId).toLong() + draft.image.metadata.bytes > 2L * MAX_IMAGE_BYTES) { issue(ImageIssue.QUOTA); return }
-        val item = OutboxItem(UUID.randomUUID().toString(), saved.hostId, saved.deviceId, event.reception.target,
+        val item = OutboxItem(UUID.randomUUID().toString(), saved.hostId, saved.deviceId, reception.target,
             store.encrypt(saved.hostId, saved.pairId, JSONObject().put("kind", "image_pending").toString().toByteArray()), 0, "uploading", null, null, System.currentTimeMillis(),
             kind = "image", imageResource = draft.image.resourceId,
             imageReference = store.encrypt(saved.hostId, saved.pairId, draft.image.json().toString().toByteArray()), imageByteCount = draft.image.metadata.bytes)
         try { cleanup(dao.enqueue(item)) } catch (_: Exception) { storageFailure(); return }
-        val progress = state.value.imageBatch
-        if (progress != null && !progress.active && !progress.stopped && progress.sent == 0) {
-            batchScope = event.reception
-            state.update { it.copy(imageBatch = progress.copy(active = true, previewUris = emptyList())) }
-        }
         val active = AtomicBoolean(true)
-        val transfer = ImageTransfer(transport::openImages, saved.hostId, saved.deviceId, sessionId, token, event.reception,
-            { active.get() && state.value.receptionScope == event.reception })
-        val current = ImageRun(item, event.reception, transfer, active)
+        val transfer = ImageTransfer(transport::openImages, saved.hostId, saved.deviceId, sessionId, token, reception,
+            { active.get() && state.value.receptionScope == reception })
+        val current = ImageRun(item, reception, transfer, active)
         run = current
         state.update { it.copy(imageBusy = true, imageSubmitted = false, imageProgress = 0, imageIssue = null, imageRequest = item.key) }
         current.job = scope.launch {
@@ -328,15 +464,17 @@ internal class ImageInput(
             state.update { it.copy(imageBusy = false, imageSubmitted = false) }
         }
         if (terminal && status == IMAGE_CONSUMED_STATE) {
-            dropFinishedDraft(item)
-            if (current != null) advanceBatch(current, item.method)
+            val removedHead = dropFinishedDraft(item)
+            if (current != null) {
+                if (removedHead) advanceBatch(current, item.method) else stopBatch(ImageIssue.NOT_READY)
+            }
         } else if (current != null && (terminal || status in setOf("held", "uncertain", "review"))) {
             stopBatch()
         }
     }
 
-    private fun advanceBatch(completed: ImageRun, method: String?) {
-        val progress = state.value.imageBatch ?: return
+    private suspend fun advanceBatch(completed: ImageRun, method: String?) {
+        val progress = state.value.imageBatch ?: run { batchScope = null; return }
         if (!progress.active || batchScope != completed.reception) return
         val sent = progress.sent + 1
         if (sent == progress.total) {
@@ -354,29 +492,42 @@ internal class ImageInput(
             stopBatch(ImageIssue.NOT_READY)
             return
         }
-        prepare(remainingImages.removeFirst(), saved)
+        val next = checkNotNull(selection.items.firstOrNull())
+        val draft = next.draft
+        if (draft == null) prepare(next, saved)
+        else {
+            persistHead(saved, draft)
+            upload(draft, completed.reception, saved)
+        }
     }
 
     /** Removes the single-use input draft once its request can never be uploaded again. */
-    private suspend fun dropFinishedDraft(item: OutboxItem) {
-        val saved = host() ?: return
-        if (item.hostId != saved.hostId || item.deviceId != saved.pairId) return
-        val draft = dao.imageDraft(saved.hostId, saved.deviceId) ?: return
-        if (item.imageResource != draft.resourceId) return
-        dao.deleteImageDraft(saved.hostId, saved.deviceId)
-        if (!dao.imageReferenced(draft.resourceId)) files.remove(draft.resourceId)
+    private suspend fun dropFinishedDraft(item: OutboxItem): Boolean {
+        val saved = host() ?: return false
+        if (item.hostId != saved.hostId || item.deviceId != saved.deviceId) return false
+        val resource = item.imageResource ?: return false
+        val removed = selection.items.firstOrNull { it.draft?.image?.resourceId == resource }
+        val removedHead = removed != null && selection.items.firstOrNull()?.id == removed.id
+        val remaining = selection.items.filterNot { it.id == removed?.id }
+        if (removedHead) persistHead(saved, remaining.firstOrNull()?.draft)
+        if (removal?.item?.draft?.image?.resourceId == resource) forgetUndo()
+        if (removed == null) return false
+        if (preparing?.item?.id == removed.id) cancelPreparation()
+        val selected = selection.selectedId.takeIf { id -> remaining.any { it.id == id } } ?: remaining.firstOrNull()?.id
+        publishSelection(remaining, selected)
+        release(removed)
         state.update {
             it.copy(
-                imageDraft = null,
                 imageIssue = if (it.imageRequest == item.key && it.imageBatch?.stopped != true) null else it.imageIssue,
             )
         }
+        return removedHead
     }
     suspend fun preview(resourceId: String, edge: Int): Bitmap? = withContext(Dispatchers.IO) {
         val saved = host() ?: return@withContext null
-        val draft = dao.imageDraft(saved.hostId, saved.deviceId) ?: return@withContext null
-        if (draft.resourceId != resourceId) return@withContext null
-        val image = runCatching { decodeReference(draft) }.getOrNull() ?: return@withContext null
+        val image = selection.items.firstNotNullOfOrNull { item ->
+            item.draft?.image?.takeIf { it.resourceId == resourceId }
+        } ?: return@withContext null
         val bytes = runCatching { files.read(saved.hostId, saved.deviceId, image) }.getOrNull() ?: return@withContext null
         try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -390,12 +541,18 @@ internal class ImageInput(
         } finally { bytes.fill(0) }
     }
 
-    suspend fun cleanup(ids: List<String>) { for (id in ids) if (!dao.imageReferenced(id)) files.remove(id) }
+    suspend fun cleanup(ids: List<String>) {
+        for (id in ids) {
+            if (selection.items.none { it.draft?.image?.resourceId == id } &&
+                removal?.item?.draft?.image?.resourceId != id &&
+                !dao.imageReferenced(id)) files.remove(id)
+        }
+    }
     suspend fun abandon(event: ImageEvent) {
         if (event is ImageEvent.Prepared && !dao.imageReferenced(event.image.resourceId)) files.remove(event.image.resourceId)
     }
     private fun issue(issue: ImageIssue) {
-        if (state.value.imageBatch?.active == true) stopBatch(issue)
+        stopBatch(issue)
         state.update { it.copy(imageIssue = issue) }
     }
     private fun decodeReference(draft: ImageDraftEntity): ImageReference {

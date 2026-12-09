@@ -752,6 +752,11 @@
     <string name="image_empty_hint">PNG / JPEG · up to 10 MiB</string>
     <string name="image_size_mime">%2$s · %1$d KiB</string>
     <string name="image_change">Change</string>
+    <string name="image_add">Add images</string>
+    <string name="image_selection_full">Image limit reached</string>
+    <string name="image_undo_remove">Undo removal</string>
+    <string name="image_move_earlier">Move earlier</string>
+    <string name="image_move_later">Move later</string>
     <string name="image_change_selection">Change selection</string>
     <string name="image_remove_selection">Clear selection</string>
     <string name="image_preview_position">%1$d / %2$d</string>

@@ -152,9 +152,9 @@ internal fun VoiceLinkApp(quick: Boolean = false, onExpand: (SettingsRoute?) -> 
         loadHistoryImage = repository::historyImage,
         loadDraftImage = repository::draftImage,
         onSelectImage = repository::selectImages,
-        onSendImage = { repository.sendImage(it, state.receptionScope) },
+        onChangeImageSelection = repository::changeImageSelection,
+        onSendImage = repository::sendImage,
         onCancelImage = repository::cancelImage,
-        onClearImage = repository::clearImage,
         connectionPage = {
             MobileConnectionPage(
                 state,

@@ -89,7 +89,9 @@ class ImagePerformanceInstrumentedTest {
                     val oldResource=repository.state.value.imageDraft?.image?.resourceId
                     val prepareStart=SystemClock.elapsedRealtimeNanos()
                     repository.selectImage(FileProvider.getUriForFile(target,"${target.packageName}.fixtures",source))
-                    val prepared=waitFor{!it.imagePreparing&&it.imageDraft!=null&&it.imageDraft.image.resourceId!=oldResource}
+                    val prepared = waitFor { state ->
+                        !state.imagePreparing && state.imageDraft?.image?.resourceId?.let { it != oldResource } == true
+                    }
                     val preparationMs=(SystemClock.elapsedRealtimeNanos()-prepareStart)/1e6
                     val image=checkNotNull(prepared.imageDraft).image
                     val previous=prepared.history.map{it.id}.toSet()
