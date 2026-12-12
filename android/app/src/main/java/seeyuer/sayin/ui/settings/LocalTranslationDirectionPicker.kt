@@ -39,7 +39,7 @@ import androidx.compose.ui.unit.sp
 import java.text.Collator
 import java.util.Locale
 import seeyuer.sayin.R
-import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
+import seeyuer.sayin.designsystem.icon.SayInIcon
 import seeyuer.sayin.translation.TranslationDirection.Companion.AUTOMATIC_SOURCE
 import seeyuer.sayin.ui.AppSheetInsideMargin
 import seeyuer.sayin.ui.SpeakSession
@@ -79,7 +79,7 @@ internal fun LocalTranslationDirectionPicker(session: SpeakSession, cloud: Boole
                     }
                 }) {
                 val colors = MiuixTheme.colorScheme
-                Icon(VoiceLinkIcon.ArrowsLeftRight.vector, stringResource(R.string.local_model_swap_languages), Modifier.size(22.dp),
+                Icon(SayInIcon.ArrowsLeftRight.vector, stringResource(R.string.local_model_swap_languages), Modifier.size(22.dp),
                     tint = if (canSwap) colors.onSurface else colors.disabledOnSurface)
             }
             LanguageButton(LanguageSide.Target.title, checkNotNull(profile.language(direction.target)).displayName(locale),
@@ -133,7 +133,7 @@ internal fun LocalTranslationDirectionPicker(session: SpeakSession, cloud: Boole
                                 enabled = enabled,
                                 modifier = Modifier.testTag("translation-language-$tag").semantics { selected = checked },
                                 endActions = if (checked) {
-                                    { Icon(VoiceLinkIcon.Check.vector, null, Modifier.size(20.dp), tint = MiuixTheme.colorScheme.primary) }
+                                    { Icon(SayInIcon.Check.vector, null, Modifier.size(20.dp), tint = MiuixTheme.colorScheme.primary) }
                                 } else null,
                                 onClick = {
                                     val next = if (side == LanguageSide.Source) direction.copy(source = tag)
@@ -159,6 +159,6 @@ private fun LanguageButton(@StringRes title: Int, name: String, enabled: Boolean
             Text(name, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 color = if (enabled) colors.onSurface else colors.onSurfaceSecondary)
         }
-        Icon(VoiceLinkIcon.ChevronDown.vector, null, Modifier.size(16.dp), tint = colors.onSurfaceSecondary)
+        Icon(SayInIcon.ChevronDown.vector, null, Modifier.size(16.dp), tint = colors.onSurfaceSecondary)
     }
 }

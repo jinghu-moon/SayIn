@@ -21,7 +21,6 @@ pub(crate) struct PreparedClear {
     window: Window,
     target: Target,
     pub(crate) application: String,
-    expires: Instant,
 }
 
 enum Target {
@@ -187,20 +186,19 @@ pub(crate) fn prepare() -> Result<PreparedClear> {
             } else {
                 Target::Edit(crate::windows_clear_edit::prepare(window)?)
             };
-            let display = crate::windows_input::ForegroundApplication::default()
-                .sample()
-                .ok_or(Error::Protocol("CLEAR_UNSUPPORTED"))?;
-            if crate::windows_input::foreground()? != window {
-                return Err(Error::Protocol("CLEAR_CHANGED"));
-            }
-            (target, display.name)
+            let application = crate::windows_field::application_name(window).map_err(|reason| {
+                Error::Protocol(match reason {
+                    crate::windows_field::Rejection::Changed => "CLEAR_CHANGED",
+                    _ => "CLEAR_UNSUPPORTED",
+                })
+            })?;
+            (target, application)
         }
     };
     Ok(PreparedClear {
         window,
         target,
         application,
-        expires: Instant::now() + Duration::from_secs(15),
     })
 }
 
@@ -222,19 +220,16 @@ fn prepare_shell(window: Window) -> Result<String> {
 }
 
 impl PreparedClear {
-    pub(crate) fn expired(&self) -> bool {
-        Instant::now() >= self.expires
-    }
-
     pub(crate) fn execute(
         self,
         id: &str,
+        expires: Instant,
         gate: &InputGate,
         generation: u64,
         ended: &[std::sync::Arc<AtomicBool>; 2],
     ) -> InputOutcome {
         let allowed = || {
-            Instant::now() < self.expires
+            Instant::now() < expires
                 && gate.snapshot() == generation
                 && ended.iter().all(|flag| !flag.load(Ordering::Acquire))
         };
@@ -243,7 +238,7 @@ impl PreparedClear {
             Target::Edit(edit) => return edit.execute(self.window, allowed),
             Target::Scintilla(edit) => return edit.execute(self.window, allowed),
         };
-        let remaining = self.expires.saturating_duration_since(Instant::now());
+        let remaining = expires.saturating_duration_since(Instant::now());
         let until = ticks() + EXCHANGE_MS.min(remaining.as_millis() as u64);
         let result = exchange(self.window, Some(&editor_token), id, until, allowed);
         match result {

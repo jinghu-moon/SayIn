@@ -27,7 +27,7 @@ class SpeakingPersistenceInstrumentedTest {
         }
         val file = File(target.noBackupFilesDir, "speaking$suffix.bin")
         val store = SpeakingDraftStore(isolated, suffix)
-        val repository = VoiceLinkRepository(isolated, HostDiscovery { _, _ -> emptyList() }, draftStore = store)
+        val repository = SayInRepository(isolated, HostDiscovery { _, _ -> emptyList() }, draftStore = store)
         try {
             val id = UUID.randomUUID().toString()
             val value = SavedSpeakingDraft(id, "Private 测试 original", 9, 3, id, "Private 测试 original", "uncertain")
@@ -39,14 +39,14 @@ class SpeakingPersistenceInstrumentedTest {
             assertFalse(ciphertext.toString(Charsets.UTF_8).contains(value.text))
 
             ciphertext[ciphertext.lastIndex] = (ciphertext.last().toInt() xor 1).toByte()
-            SQLiteDatabase.openDatabase(isolated.getDatabasePath("outbox.db").path, null, SQLiteDatabase.OPEN_READWRITE).use {
+            SQLiteDatabase.openDatabase(isolated.getDatabasePath("sayin-outbox.db").path, null, SQLiteDatabase.OPEN_READWRITE).use {
                 it.execSQL("UPDATE speaking_draft SET ciphertext=? WHERE id=1", arrayOf(ciphertext))
             }
             assertTrue(runCatching { repository.loadSpeakingDraft() }.isFailure)
             assertFalse(repository.state.value.storageHealthy)
         } finally {
             repository.close()
-            target.deleteDatabase("$suffix-outbox.db")
+            target.deleteDatabase("$suffix-sayin-outbox.db")
             file.delete()
             KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("sayin.speaking.v1$suffix") }
         }

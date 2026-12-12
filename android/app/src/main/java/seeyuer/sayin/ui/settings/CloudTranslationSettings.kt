@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
@@ -44,10 +45,16 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
+import com.iconkit.core.KitIcons
+import com.iconkit.lobe.AzureColor
+import com.iconkit.lobe.Bilibiliindex
+import com.iconkit.lobe.GoogleColor
+import com.iconkit.lobe.Lobe
+import com.iconkit.lobe.QwenColor
+import com.iconkit.lobe.TencentcloudColor
 import kotlin.math.roundToInt
 import seeyuer.sayin.R
-import seeyuer.sayin.designsystem.YuePalette
-import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
+import seeyuer.sayin.designsystem.icon.SayInIcon
 import seeyuer.sayin.polish.PolishConfigState
 import seeyuer.sayin.polish.PolishConfig
 import seeyuer.sayin.translation.CloudTranslationProvider
@@ -82,13 +89,14 @@ internal fun CloudTranslationProvider.detailTitleRes() = when (this) {
     CloudTranslationProvider.Azure, CloudTranslationProvider.Google -> titleRes()
 }
 
-private fun CloudTranslationProvider.logoRes() = when (this) {
-    CloudTranslationProvider.Qwen -> R.drawable.ic_provider_qwen
-    CloudTranslationProvider.Tencent -> R.drawable.ic_provider_tencentcloud
-    CloudTranslationProvider.Bilibili -> R.drawable.ic_watermark_bilibili_index
-    CloudTranslationProvider.Azure -> R.drawable.ic_provider_azure
-    CloudTranslationProvider.Google -> R.drawable.ic_provider_google
-}
+private val CloudTranslationProvider.logo: ImageVector
+    get() = when (this) {
+        CloudTranslationProvider.Qwen -> KitIcons.Lobe.QwenColor
+        CloudTranslationProvider.Tencent -> KitIcons.Lobe.TencentcloudColor
+        CloudTranslationProvider.Bilibili -> KitIcons.Lobe.Bilibiliindex
+        CloudTranslationProvider.Azure -> KitIcons.Lobe.AzureColor
+        CloudTranslationProvider.Google -> KitIcons.Lobe.GoogleColor
+    }
 
 @Composable
 internal fun CloudTranslationSettingsContent(session: SpeakSession, openService: (CloudTranslationProvider) -> Unit) {
@@ -97,7 +105,7 @@ internal fun CloudTranslationSettingsContent(session: SpeakSession, openService:
     val available = CloudTranslationProvider.entries.associateWith { provider ->
         session.translationAccountFor(provider) ?: session.translationAccounts(provider).singleOrNull()
     }
-    RecognitionNote(VoiceLinkIcon.Upload, stringResource(R.string.settings_translation_cloud_upload))
+    RecognitionNote(SayInIcon.Upload, stringResource(R.string.settings_translation_cloud_upload))
     CloudServiceCards(
         providers = CloudTranslationProvider.entries,
         current = active,
@@ -119,8 +127,8 @@ internal fun CloudTranslationSettingsContent(session: SpeakSession, openService:
         },
         title = { it.titleRes() },
         logo = { provider ->
-            ProviderLogo(provider.logoRes(), Modifier.size(36.dp),
-                tint = YuePalette.Brand.takeIf { provider == CloudTranslationProvider.Bilibili })
+            ProviderLogo(provider.logo, Modifier.size(36.dp),
+                tint = MiuixTheme.colorScheme.primary.takeIf { provider == CloudTranslationProvider.Bilibili })
         },
         busy = manager.saving,
         canSelect = session.canChangeModels,
@@ -134,7 +142,7 @@ internal fun CloudTranslationSettingsContent(session: SpeakSession, openService:
             }
             session.selectCloudTranslationProvider(provider)
         },
-        watermark = { it.logoRes() },
+        watermark = { it.logo },
         canConfigure = { it.requiresCredentials },
         canOpenDetails = { true },
         isAvailable = { provider ->
@@ -209,14 +217,14 @@ internal fun TranslationApiServiceFields(
             modifier = Modifier.testTag("translation-azure-region"),
             enabled = canEdit,
         )
-        RecognitionNote(VoiceLinkIcon.InfoCircle, stringResource(
+        RecognitionNote(SayInIcon.InfoCircle, stringResource(
             if (showsRegion) R.string.settings_translation_azure_region_note else R.string.settings_translation_google_key_note,
         ))
         if (settings.readFailed) {
-            RecognitionNote(VoiceLinkIcon.InfoCircle, stringResource(R.string.settings_engine_cloud_read_error), warningColor())
+            RecognitionNote(SayInIcon.InfoCircle, stringResource(R.string.settings_engine_cloud_read_error), warningColor())
         }
         editor.error?.let {
-            RecognitionNote(VoiceLinkIcon.InfoCircle, stringResource(it), warningColor())
+            RecognitionNote(SayInIcon.InfoCircle, stringResource(it), warningColor())
         }
         if (settings.credentials != null || settings.readFailed) {
             TextButton(
@@ -276,10 +284,10 @@ internal fun CloudTranslationServiceFields(
             keyboardType = KeyboardType.Password,
         )
         if (manager.state == PolishConfigState.Corrupt) {
-            RecognitionNote(VoiceLinkIcon.InfoCircle, stringResource(R.string.polish_config_corrupt), warningColor())
+            RecognitionNote(SayInIcon.InfoCircle, stringResource(R.string.polish_config_corrupt), warningColor())
         }
         editor.localError?.let {
-            RecognitionNote(VoiceLinkIcon.InfoCircle, stringResource(it), warningColor())
+            RecognitionNote(SayInIcon.InfoCircle, stringResource(it), warningColor())
         }
     }
 }
@@ -498,10 +506,10 @@ internal fun TranslationCredentialField(
 @Composable
 private fun TranslationCredentialNotes(showStorageNote: Boolean) {
     Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        RecognitionNote(VoiceLinkIcon.Upload, stringResource(
+        RecognitionNote(SayInIcon.Upload, stringResource(
             if (showStorageNote) R.string.settings_translation_cloud_upload
             else R.string.settings_translation_public_upload,
         ))
-        if (showStorageNote) RecognitionNote(VoiceLinkIcon.Shield, stringResource(R.string.settings_cloud_credentials_note))
+        if (showStorageNote) RecognitionNote(SayInIcon.Shield, stringResource(R.string.settings_cloud_credentials_note))
     }
 }

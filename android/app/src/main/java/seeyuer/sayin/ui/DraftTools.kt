@@ -12,7 +12,7 @@ import seeyuer.sayin.config.observe
 import seeyuer.sayin.config.updateCore
 import seeyuer.sayin.config.userConfiguration
 import seeyuer.sayin.R
-import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
+import seeyuer.sayin.designsystem.icon.SayInIcon
 
 /**
  * One configurable button in the draft card's tool row. The enum order is the default order;
@@ -35,26 +35,27 @@ internal enum class DraftTool(val id: String, @StringRes val labelRes: Int) {
     SelectParagraph("select_paragraph", R.string.draft_tool_select_paragraph),
     Paste("paste", R.string.assist_paste),
     ClearTarget("clear_target", R.string.clear_target_title),
+    SubmitTarget("submit_target", R.string.submit_target_title),
     ;
 
-    val icon: VoiceLinkIcon
-        get() = when (this) {
-            Assist -> VoiceLinkIcon.Clipboard
-            Image -> VoiceLinkIcon.Photo
-            Translate -> VoiceLinkIcon.Translate
-            Polish -> VoiceLinkIcon.Ai
-            Copy -> VoiceLinkIcon.Copy
-            Clear -> VoiceLinkIcon.Clear
-            SendMode -> VoiceLinkIcon.Send
-            Engine -> VoiceLinkIcon.Cloud
-            SavePhrase -> VoiceLinkIcon.Plus
-            Share -> VoiceLinkIcon.Share
-            SendSelection -> VoiceLinkIcon.TextSend
-            InsertNewline -> VoiceLinkIcon.Pilcrow
-            SelectParagraph -> VoiceLinkIcon.CursorText
-            Paste -> VoiceLinkIcon.ClipboardPlain
-            ClearTarget -> VoiceLinkIcon.Eraser
-        }
+    fun icon(surface: DraftToolSurface): SayInIcon = when (this) {
+        Assist -> SayInIcon.Clipboard
+        Image -> SayInIcon.Photo
+        Translate -> SayInIcon.Translate
+        Polish -> SayInIcon.Ai
+        Copy -> SayInIcon.Copy
+        Clear -> SayInIcon.Clear
+        SendMode -> if (surface == DraftToolSurface.Page) SayInIcon.StopwatchSend else SayInIcon.Send
+        Engine -> SayInIcon.Cloud
+        SavePhrase -> SayInIcon.Plus
+        Share -> SayInIcon.Share
+        SendSelection -> SayInIcon.TextSend
+        InsertNewline -> SayInIcon.Pilcrow
+        SelectParagraph -> SayInIcon.CursorText
+        Paste -> SayInIcon.ClipboardPlain
+        ClearTarget -> if (surface == DraftToolSurface.Page) SayInIcon.DesktopInputClear else SayInIcon.Eraser
+        SubmitTarget -> if (surface == DraftToolSurface.Page) SayInIcon.DesktopInputEnter else SayInIcon.Send
+    }
 }
 
 /** Stable Compose test tag shared by the tool row and the overflow sheet. */
@@ -74,6 +75,7 @@ internal fun DraftTool.testTag(): String = when (this) {
     DraftTool.SelectParagraph -> "select-paragraph"
     DraftTool.Paste -> "paste-draft"
     DraftTool.ClearTarget -> "clear-target"
+    DraftTool.SubmitTarget -> "submit-target"
 }
 
 /** Identity plus the user's visibility choice; the list position is the user's order. */
@@ -140,13 +142,14 @@ internal const val QUICK_DRAFT_TOOL_LIMIT = 5
 internal const val DRAFT_TOOL_SIDE_CHOICE_MAX = 3
 
 internal fun defaultDraftTools(): List<DraftToolEntry> =
-    DraftTool.entries.map { DraftToolEntry(it, it != DraftTool.ClearTarget) }
+    DraftTool.entries.map { DraftToolEntry(it, it != DraftTool.ClearTarget && it != DraftTool.SubmitTarget) }
 
 /** First-run quick profile: keep the page's first visible tools, hide the rest, keep the order. */
 internal fun defaultQuickDraftTools(full: List<DraftToolEntry> = defaultDraftTools()): List<DraftToolEntry> {
     var shown = 0
     return full.map { entry ->
-        val visible = entry.tool != DraftTool.ClearTarget && entry.visible && shown < QUICK_DRAFT_TOOL_LIMIT
+        val visible = entry.tool != DraftTool.ClearTarget && entry.tool != DraftTool.SubmitTarget &&
+            entry.visible && shown < QUICK_DRAFT_TOOL_LIMIT
         if (visible) shown++
         entry.copy(visible = visible)
     }

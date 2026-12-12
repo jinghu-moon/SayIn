@@ -1,4 +1,10 @@
 //! Verifies the receiver and an isolated PowerShell bridge against synthetic input.
+use sayin_receiver::{
+    Error as ReceiverError,
+    protocol::{State, TargetAction::Clear},
+    windows_input::{NativeInput, open_ledger},
+    worker::Receiver,
+};
 use std::{
     error::Error,
     fs,
@@ -7,12 +13,6 @@ use std::{
     time::Duration,
 };
 use uuid::Uuid;
-use voicelink_receiver::{
-    Error as ReceiverError,
-    protocol::State,
-    windows_input::{NativeInput, open_ledger},
-    worker::Receiver,
-};
 use zeroize::Zeroizing;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -44,17 +44,25 @@ async fn main() -> Result<()> {
     let control = receiver.bind_target(Uuid::new_v4().to_string()).await?;
     receiver.resume(control.state_rev, false).await?;
 
-    let (first, _) = receiver.prepare_clear(session.clone()).await?;
+    let rejected = Uuid::new_v4().to_string();
+    let (first, _) = receiver
+        .prepare_target_action(Clear, session.clone(), rejected.clone())
+        .await?;
     fs::write(directory.join("case.txt"), "edit")?;
     observe(directory, "case=edit;len=36;").await?;
-    let rejected = Uuid::new_v4().to_string();
     let alive = Arc::new(AtomicBool::new(false));
     receiver
-        .commit_clear(session.clone(), rejected.clone(), first, alive.clone())
+        .commit_target_action(
+            Clear,
+            session.clone(),
+            rejected.clone(),
+            first,
+            alive.clone(),
+        )
         .await?;
     tokio::time::sleep(Duration::from_secs(2)).await;
     let result = receiver
-        .query_clear(session.clone(), rejected)
+        .query_target_action(Clear, session.clone(), rejected)
         .await?
         .ok_or("Missing rejection")?;
     assert_eq!(result.st, State::Failed);
@@ -63,10 +71,13 @@ async fn main() -> Result<()> {
     observe(directory, "case=check_changed;len=36;").await?;
     println!("An edit after confirmation leaves the original shell input intact");
 
-    let (ticket, _) = receiver.prepare_clear(session.clone()).await?;
     let accepted = Uuid::new_v4().to_string();
+    let (ticket, _) = receiver
+        .prepare_target_action(Clear, session.clone(), accepted.clone())
+        .await?;
     receiver
-        .commit_clear(
+        .commit_target_action(
+            Clear,
             session.clone(),
             accepted.clone(),
             ticket.clone(),
@@ -75,7 +86,8 @@ async fn main() -> Result<()> {
         .await?;
     tokio::time::sleep(Duration::from_secs(2)).await;
     let result = receiver
-        .commit_clear(
+        .commit_target_action(
+            Clear,
             session.clone(),
             accepted.clone(),
             ticket.clone(),
@@ -85,7 +97,8 @@ async fn main() -> Result<()> {
     assert_eq!(result.st, State::Injected);
     assert!(
         receiver
-            .commit_clear(
+            .commit_target_action(
+                Clear,
                 session.clone(),
                 Uuid::new_v4().to_string(),
                 ticket,
@@ -97,20 +110,28 @@ async fn main() -> Result<()> {
     fs::write(directory.join("case.txt"), "check_empty")?;
     observe(directory, "case=check_empty;len=0;").await?;
     assert!(matches!(
-        receiver.prepare_clear(session.clone()).await,
+        receiver
+            .prepare_target_action(Clear, session.clone(), Uuid::new_v4().to_string())
+            .await,
         Err(ReceiverError::Protocol("CLEAR_ALREADY_EMPTY"))
     ));
     fs::write(directory.join("case.txt"), "undo")?;
     observe(directory, "case=undo;len=36;").await?;
     let session = receiver.authenticate(device, token()).await?;
     let result = receiver
-        .query_clear(session.clone(), accepted.clone())
+        .query_target_action(Clear, session.clone(), accepted.clone())
         .await?
         .ok_or("Missing durable result")?;
     assert_eq!(result.st, State::Injected);
     assert!(
         receiver
-            .commit_clear(session.clone(), accepted, Uuid::new_v4().to_string(), alive)
+            .commit_target_action(
+                Clear,
+                session.clone(),
+                accepted,
+                Uuid::new_v4().to_string(),
+                alive
+            )
             .await
             .is_err()
     );

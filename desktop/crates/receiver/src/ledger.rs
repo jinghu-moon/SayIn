@@ -127,6 +127,7 @@ pub struct Execution {
     target: String,
     operation: Operation,
     image_authorization: Option<std::sync::Arc<crate::images::ImageAuthorization>>,
+    batch_session_ended: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 impl Drop for Execution {
     fn drop(&mut self) {
@@ -139,11 +140,14 @@ impl Drop for Execution {
 }
 impl Execution {
     pub fn image_authorized(&self) -> bool {
-        !matches!(self.operation, Operation::Image { .. })
-            || self
-                .image_authorization
-                .as_ref()
-                .is_some_and(|value| value.valid())
+        self.batch_session_ended
+            .as_ref()
+            .is_none_or(|ended| !ended.load(std::sync::atomic::Ordering::Acquire))
+            && (!matches!(self.operation, Operation::Image { .. })
+                || self
+                    .image_authorization
+                    .as_ref()
+                    .is_some_and(|value| value.valid()))
     }
     pub fn device(&self) -> &str {
         &self.device
@@ -454,7 +458,7 @@ impl Ledger {
             prepared_images: HashMap::new(),
             image_authorizations: HashMap::new(),
         };
-        let expected = ledger.mac(b"ledger-key-check", b"voicelink-v2");
+        let expected = ledger.mac(b"ledger-key-check", b"sayin-v2");
         let existing: Option<Vec<u8>> = ledger
             .database
             .query_row(
@@ -464,7 +468,7 @@ impl Ledger {
             )
             .optional()?;
         if let Some(existing) = existing {
-            if !ledger.verify(b"ledger-key-check", b"voicelink-v2", &existing) {
+            if !ledger.verify(b"ledger-key-check", b"sayin-v2", &existing) {
                 return Err(Error::Protocol("LEDGER_KEY_MISMATCH"));
             }
         } else if !existing_database {
@@ -1119,7 +1123,10 @@ impl Ledger {
     fn submit_at(&mut self, session: &Session, submit: &Submit, now: Instant) -> Result<Receipt> {
         self.authorize(session)?;
         submit.validate()?;
-        if matches!(submit.op, Operation::ClearTarget) {
+        if matches!(
+            submit.op,
+            Operation::Key { .. } | Operation::ClearTarget | Operation::SubmitTarget
+        ) {
             return Err(Error::Protocol("UNSUPPORTED"));
         }
         if submit.session_id != session.id {
@@ -1148,7 +1155,16 @@ impl Ledger {
         if control.target.as_deref() != Some(&submit.target) {
             return Err(Error::Protocol("TARGET_MISMATCH"));
         }
-        if let Operation::Image { image } = &submit.op {
+        if let Some(batch) = submit.op.image_batch()
+            && (self.image_store.is_none()
+                || control.paused
+                || control.active_device_id.as_deref() != Some(session.device())
+                || batch.session != session.id()
+                || batch.revision != control.state_rev)
+        {
+            return Err(Error::Protocol("IMAGE_SCOPE"));
+        }
+        if let Operation::Image { image, .. } = &submit.op {
             let (scope, original, expires) = self
                 .prepared_images
                 .get(&image.resource_id)
@@ -1222,22 +1238,24 @@ impl Ledger {
             params![session.device, submit.id, digest, protected, submit.target, bytes, state.key(), reason, hold_expires_at])?;
         let accept_order = tx.last_insert_rowid();
         let order = accept_order.to_string();
-        if let Operation::Image { image } = &submit.op {
+        if let Operation::Image { image, .. } = &submit.op {
             tx.execute("INSERT INTO image_resources(resource_id,pair_id,metadata,accept_order) VALUES(?1,?2,?3,?4)", params![image.resource_id,session.device,serde_json::to_string(&image.metadata).expect("metadata"),accept_order])?;
             tx.execute(
                 "UPDATE receipts SET image_resource=?1 WHERE pair_id=?2 AND id=?3",
                 params![image.resource_id, session.device, submit.id],
             )?;
         }
-        tx.execute(
-            "INSERT INTO message_history(accept_order,body,received_at,source_name) SELECT ?1,?2,?3,d.display_name FROM history_policy p JOIN pairs d ON d.id=?4 WHERE p.singleton=1 AND p.enabled=1",
-            params![
-                accept_order,
-                history,
-                crate::history::now_millis(),
-                session.device
-            ],
-        )?;
+        if !matches!(submit.op, Operation::ImageBatchFinish { .. }) {
+            tx.execute(
+                "INSERT INTO message_history(accept_order,body,received_at,source_name) SELECT ?1,?2,?3,d.display_name FROM history_policy p JOIN pairs d ON d.id=?4 WHERE p.singleton=1 AND p.enabled=1",
+                params![
+                    accept_order,
+                    history,
+                    crate::history::now_millis(),
+                    session.device
+                ],
+            )?;
+        }
         tx.commit()?;
         self.observe_commit(&submit.op, &submit.id, state);
         if hold_expires_at.is_some() {
@@ -1246,7 +1264,7 @@ impl Ledger {
                 now + self.hold_retention,
             );
         }
-        if let Operation::Image { image } = &submit.op
+        if let Operation::Image { image, .. } = &submit.op
             && let Some((_, resource, _)) = self.prepared_images.remove(&image.resource_id)
         {
             resource.accept();
@@ -1286,12 +1304,18 @@ impl Ledger {
         Ok(state)
     }
 
-    fn clear_fingerprint(&self, ticket: &str) -> Vec<u8> {
-        self.mac(b"clear-target-ticket", ticket.as_bytes())
+    fn action_fingerprint(&self, action: crate::protocol::TargetAction, ticket: &str) -> Vec<u8> {
+        use crate::protocol::TargetAction;
+        let domain: &[u8] = match action {
+            TargetAction::Clear => b"clear-target-ticket",
+            TargetAction::Submit => b"submit-target-ticket",
+        };
+        self.mac(domain, ticket.as_bytes())
     }
 
-    pub(crate) fn previous_clear(
+    pub(crate) fn previous_target_action(
         &self,
+        action: crate::protocol::TargetAction,
         session: &Session,
         id: &str,
         ticket: Option<&str>,
@@ -1301,7 +1325,11 @@ impl Ledger {
         let Some(receipt) = self.find(session.device(), id)? else {
             return Ok(None);
         };
-        if receipt.method.as_deref() != Some("clear_target") {
+        if !receipt
+            .method
+            .as_deref()
+            .is_some_and(|method| action.owns(method))
+        {
             return Err(Error::Protocol("ID_CONFLICT"));
         }
         if let Some(ticket) = ticket {
@@ -1310,15 +1338,16 @@ impl Ledger {
                 params![session.device(), id],
                 |row| row.get(0),
             )?;
-            if original != self.clear_fingerprint(ticket) {
+            if original != self.action_fingerprint(action, ticket) {
                 return Err(Error::Protocol("ID_CONFLICT"));
             }
         }
         Ok(Some(receipt))
     }
 
-    pub(crate) fn begin_clear(
+    pub(crate) fn begin_target_action(
         &mut self,
+        action: crate::protocol::TargetAction,
         session: &Session,
         id: String,
         ticket: &str,
@@ -1350,16 +1379,17 @@ impl Ledger {
         }
         self.database.execute(
             "INSERT INTO receipts(pair_id,id,payload_mac,original_target,execute_target,state,method,execution_stage,confirmed)
-             VALUES(?1,?2,?3,?4,?4,'executing','clear_target','prepared',0)",
-            params![session.device(), id, self.clear_fingerprint(ticket), target],
+             VALUES(?1,?2,?3,?4,?4,'executing',?5,'prepared',0)",
+            params![session.device(), id, self.action_fingerprint(action, ticket), target, action.method()],
         )?;
         Ok(Execution {
             device: session.device().into(),
             id,
             request_rev: 0,
             target,
-            operation: Operation::ClearTarget,
+            operation: action.operation(),
             image_authorization: None,
+            batch_session_ended: None,
         })
     }
 
@@ -1675,7 +1705,22 @@ impl Ledger {
             let operation: Operation = serde_json::from_slice(&plaintext)
                 .map_err(|_| Error::Protocol("CORRUPT_PENDING_PAYLOAD"))?;
             operation.validate()?;
-            let image_authorization = if let Operation::Image { image } = &operation {
+            let batch_session_ended = if let Some(batch) = operation.image_batch() {
+                let authorized = self.sessions.get(device).filter(|session| {
+                    batch.session == session.id()
+                        && batch.revision == control.state_rev
+                        && control.active_device_id.as_deref() == Some(device)
+                        && !session.ended.load(std::sync::atomic::Ordering::Acquire)
+                });
+                let Some(session) = authorized else {
+                    self.hold_request(device, id, request_rev, "image_session_ended", None)?;
+                    continue;
+                };
+                Some(session.ended.clone())
+            } else {
+                None
+            };
+            let image_authorization = if let Operation::Image { image, .. } = &operation {
                 let alive = self
                     .image_authorizations
                     .get(&image.resource_id)
@@ -1706,6 +1751,7 @@ impl Ledger {
                 target: target.ok_or(Error::Protocol("MISSING_TARGET"))?,
                 operation,
                 image_authorization,
+                batch_session_ended,
             }));
         }
     }
@@ -1770,7 +1816,12 @@ impl Ledger {
             return Err(Error::Protocol("STORAGE_UNAVAILABLE"));
         }
         let state = self.state()?;
-        if !job.image_authorized() {
+        if !job.image_authorized()
+            || job
+                .operation()
+                .image_batch()
+                .is_some_and(|batch| batch.revision != state.state_rev)
+        {
             self.hold(job, "image_session_ended")?;
             return Ok(false);
         }
@@ -1815,8 +1866,9 @@ impl Ledger {
         }
         let method = method.unwrap_or(match job.operation() {
             Operation::Key { .. } => "key",
-            Operation::Image { .. } => "clipboard_image_path",
+            Operation::Image { .. } | Operation::ImageBatchFinish { .. } => "clipboard_image_path",
             Operation::ClearTarget => "clear_target",
+            Operation::SubmitTarget => "submit_target",
             Operation::Text { .. } | Operation::AutoText { .. } => "unicode",
         });
         let stage = "prepared";
@@ -1838,6 +1890,14 @@ impl Ledger {
         let (state, reason, method, stage, confirmed) = match outcome {
             InputOutcome::Injected { method } => {
                 let stage = match job.operation() {
+                    Operation::Image { .. } if method == crate::protocol::IMAGE_SAVED_METHOD => {
+                        "file_saved"
+                    }
+                    Operation::Image { .. } | Operation::ImageBatchFinish { .. }
+                        if method == crate::protocol::IMAGE_PATH_METHOD =>
+                    {
+                        "input_submitted"
+                    }
                     Operation::Image { .. } => "paste_submitted",
                     _ if method == "clipboard_text" => "paste_submitted",
                     _ => "input_submitted",
@@ -1927,7 +1987,7 @@ impl Ledger {
         if state == State::Uncertain {
             self.refresh_hold_deadlines()?;
         }
-        if let Operation::Image { image } = &job.operation {
+        if let Operation::Image { image, .. } = &job.operation {
             self.image_authorizations.remove(&image.resource_id);
         }
         self.find(&job.device, &job.id)?
@@ -1949,7 +2009,7 @@ mod tests {
     }
     fn fixture() -> (Ledger, Session, String, std::path::PathBuf) {
         let directory =
-            std::env::temp_dir().join(format!("voicelink-ledger-limits-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("sayin-ledger-limits-{}", Uuid::new_v4()));
         std::fs::create_dir(&directory).unwrap();
         let mut ledger = Ledger::open(
             &directory.join("test.db"),
@@ -2019,11 +2079,12 @@ mod tests {
 
     #[test]
     fn unverified_clear_keeps_reception_open_and_recovers_without_review() {
+        use crate::protocol::TargetAction::Clear;
         let (mut ledger, session, target, directory) = fixture();
         let revision = ledger.state().unwrap().state_rev;
         let id = Uuid::new_v4().to_string();
         let job = ledger
-            .begin_clear(&session, id.clone(), "ticket", &revision)
+            .begin_target_action(Clear, &session, id.clone(), "ticket", &revision)
             .unwrap();
         ledger
             .finish(
@@ -2037,14 +2098,20 @@ mod tests {
         assert_eq!(ledger.state().unwrap().state_rev, revision);
         assert!(ledger.review_ticket().unwrap().is_none());
         let receipt = ledger
-            .previous_clear(&session, &id, Some("ticket"))
+            .previous_target_action(Clear, &session, &id, Some("ticket"))
             .unwrap()
             .unwrap();
         assert_eq!(receipt.st, State::Uncertain);
         assert!(receipt.uncertain_scope.is_none());
         let interrupted = Uuid::new_v4().to_string();
         ledger
-            .begin_clear(&session, interrupted.clone(), "second ticket", &revision)
+            .begin_target_action(
+                Clear,
+                &session,
+                interrupted.clone(),
+                "second ticket",
+                &revision,
+            )
             .unwrap();
         let message = submit(&session, &target, "next dictated text".into());
         assert_eq!(
@@ -2083,6 +2150,46 @@ mod tests {
     }
 
     #[test]
+    fn unverifiable_clear_result_stays_bound_to_its_clear_request() {
+        use crate::protocol::{
+            CLEAR_UNVERIFIED_METHOD,
+            TargetAction::{Clear, Submit},
+        };
+        let (mut ledger, session, _target, directory) = fixture();
+        let revision = ledger.state().unwrap().state_rev;
+        let id = Uuid::new_v4().to_string();
+        let job = ledger
+            .begin_target_action(Clear, &session, id.clone(), "ticket", &revision)
+            .unwrap();
+        let finished = ledger
+            .finish(
+                &job,
+                InputOutcome::Injected {
+                    method: CLEAR_UNVERIFIED_METHOD,
+                },
+            )
+            .unwrap();
+        assert_eq!(finished.st, State::Injected);
+        let receipt = ledger
+            .previous_target_action(Clear, &session, &id, Some("ticket"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(receipt.st, State::Injected);
+        assert_eq!(receipt.method.as_deref(), Some(CLEAR_UNVERIFIED_METHOD));
+        for (action, ticket) in [(Submit, None), (Clear, Some("other"))] {
+            assert!(matches!(
+                ledger.previous_target_action(action, &session, &id, ticket),
+                Err(Error::Protocol("ID_CONFLICT"))
+            ));
+        }
+        assert!(!Submit.owns(CLEAR_UNVERIFIED_METHOD));
+        assert!(!ledger.state().unwrap().paused);
+        assert!(ledger.review_ticket().unwrap().is_none());
+        drop(ledger);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn only_observed_partial_unicode_text_with_a_known_window_is_target_scoped() {
         use crate::{
             images::{ImageMetadata, ImageMime, ImageReference},
@@ -2101,6 +2208,7 @@ mod tests {
                 name: KeyName::Enter,
             },
             Operation::Image {
+                batch: None,
                 image: ImageReference {
                     resource_id: Uuid::new_v4().to_string(),
                     metadata: ImageMetadata {
@@ -2137,6 +2245,58 @@ mod tests {
                 UncertainScope::Global
             );
         }
+    }
+
+    #[test]
+    fn submitted_action_is_bound_to_its_ticket_and_uncertainty_requires_local_review() {
+        use crate::protocol::TargetAction::{Clear, Submit};
+        let (mut ledger, session, target, directory) = fixture();
+        let revision = ledger.state().unwrap().state_rev;
+        let id = Uuid::new_v4().to_string();
+        let mut old_key = submit(&session, &target, "draft".into());
+        old_key.op = Operation::Key {
+            name: crate::protocol::KeyName::Enter,
+        };
+        assert!(matches!(
+            ledger.submit(&session, &old_key),
+            Err(Error::Protocol("UNSUPPORTED"))
+        ));
+        let job = ledger
+            .begin_target_action(Submit, &session, id.clone(), "ticket", &revision)
+            .unwrap();
+        assert!(matches!(
+            ledger.previous_target_action(Clear, &session, &id, Some("ticket")),
+            Err(Error::Protocol("ID_CONFLICT"))
+        ));
+        assert!(matches!(
+            ledger.previous_target_action(Submit, &session, &id, Some("other")),
+            Err(Error::Protocol("ID_CONFLICT"))
+        ));
+        assert_eq!(
+            ledger
+                .previous_target_action(Submit, &session, &id, Some("ticket"))
+                .unwrap()
+                .unwrap()
+                .st,
+            State::Executing
+        );
+        ledger
+            .finish(
+                &job,
+                InputOutcome::Uncertain {
+                    reason: "submit_result_unknown",
+                },
+            )
+            .unwrap();
+        let receipt = ledger
+            .previous_target_action(Submit, &session, &id, Some("ticket"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(receipt.st, State::Uncertain);
+        assert_eq!(receipt.uncertain_scope, Some(UncertainScope::Global));
+        assert!(ledger.review_ticket().unwrap().is_some());
+        drop(ledger);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

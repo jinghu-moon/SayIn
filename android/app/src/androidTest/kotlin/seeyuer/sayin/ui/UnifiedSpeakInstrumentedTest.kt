@@ -20,7 +20,7 @@ import org.junit.Assert.*
 import org.junit.rules.ExternalResource
 import seeyuer.sayin.asr.*
 import seeyuer.sayin.data.*
-import seeyuer.sayin.designsystem.VoiceLinkTheme
+import seeyuer.sayin.designsystem.SayInTheme
 import java.io.File
 import java.io.FileInputStream
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -55,9 +55,9 @@ class UnifiedSpeakInstrumentedTest {
             DisposableEffect(retained) { onDispose { retained.close() } }
             val phrases = rememberTestPhraseLibrary()
             CompositionLocalProvider(LocalContext provides context) {
-                VoiceLinkTheme {
+                SayInTheme {
                     Box(Modifier.size(360.dp, 680.dp)) {
-                        VoiceLinkContent(receiver, retained, phrases, { sends++ }, { _, _ -> }, {}, quick = quick,
+                        SayInContent(receiver, retained, phrases, { sends++ }, { _, _ -> }, { _, _ -> }, quick = quick,
                             onSendSelection = { if (retained.markSubmitted(selectionOnly = true)) sends++ })
                     }
                 }

@@ -23,9 +23,41 @@ import java.io.File
 import java.nio.ByteBuffer
 import javax.crypto.AEADBadTagException
 import java.util.UUID
+import seeyuer.sayin.imageeditor.model.EditOp
+import seeyuer.sayin.imageeditor.model.ImageEditSpec
+import seeyuer.sayin.imageeditor.model.NormalizedRect
+import seeyuer.sayin.imageeditor.render.ImageBakePipeline
+import seeyuer.sayin.imageeditor.render.ImageFormat
 
 @RunWith(AndroidJUnit4::class)
 class ImageInputInstrumentedTest {
+    @Test fun editorBakePreservesTransparencyAndWritesCropAndRedactionPixels() = runBlocking {
+        val bitmap = Bitmap.createBitmap(100, 80, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(0x00000000)
+        val source = ByteArrayOutputStream().use { output ->
+            assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output))
+            output.toByteArray()
+        }
+        bitmap.recycle()
+        val spec = ImageEditSpec(
+            rotationQuarterTurns = 1,
+            cropRect = NormalizedRect(0f, 0f, .8f, 1f),
+            ops = listOf(EditOp.RedactRect(1, 0xff000000.toInt(), NormalizedRect(.2f, .2f, .6f, .6f))),
+        )
+        val baked = ImageBakePipeline.bakeForSend(source, ImageFormat.PNG, spec)
+        assertEquals(80, baked.width)
+        assertEquals(80, baked.height)
+        assertEquals(ImageMime.PNG, inspectImageContainer(baked.bytes))
+        val decoded = BitmapFactory.decodeByteArray(baked.bytes, 0, baked.bytes.size)
+        try {
+            assertEquals(0, decoded.getPixel(0, 0) ushr 24)
+            assertEquals(0xff000000.toInt(), decoded.getPixel(48, 32))
+        } finally {
+            decoded.recycle()
+            source.fill(0)
+            baked.bytes.fill(0)
+        }
+    }
     @Test fun jpegAllExifOrientationsAreAppliedOnceAndMetadataIsRemoved() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         check(context.packageName.endsWith(".imagetest"))
@@ -162,23 +194,23 @@ class ImageInputInstrumentedTest {
                 target.getSharedPreferences(namespace + name, mode)
         }
         val source = File(target.filesDir, "test-images/$namespace").apply { mkdirs() }
-        val repository = VoiceLinkRepository(context, HostDiscovery { _, _ -> emptyList() })
+        val repository = SayInRepository(context, HostDiscovery { _, _ -> emptyList() })
         try {
             suspend fun await(predicate: (ClientState) -> Boolean): ClientState = withTimeout(15_000) {
                 repository.state.first { check(it.storageHealthy); predicate(it) }
             }
-            fun photo(name: String, width: Int): android.net.Uri {
+            fun photo(name: String, width: Int, height: Int = 32): android.net.Uri {
                 val file = File(source, "$name.png")
                 if (width == 0) file.writeBytes(byteArrayOf(0, 1, 2))
                 else {
-                    val bitmap = Bitmap.createBitmap(width, 32, Bitmap.Config.ARGB_8888)
+                    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                     try { file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) } }
                     finally { bitmap.recycle() }
                 }
                 return FileProvider.getUriForFile(target, target.packageName + ".fixtures", file)
             }
             val first = photo("first", 31)
-            val second = photo("second", 34)
+            val second = photo("second", 32, 34)
             val invalid = photo("broken", 0)
             val third = photo("third", 38)
             await { it.connection == Connection.OFFLINE }
@@ -193,18 +225,90 @@ class ImageInputInstrumentedTest {
                 repository.sendImage(checkNotNull(ready.imageDraft).image.resourceId)
             }
             if (arguments.getString("fixtureBatchPathReceipt") == "true") {
-                send(listOf(first, second))
-                val copied = await { it.imageBatch?.stopped == true && it.history.any { row -> row.state == "injected" } }
-                assertEquals(ImageBatchProgress(total = 2, sent = 1, stopped = true), copied.imageBatch)
-                assertEquals(ImageIssue.PATH_COPIED, copied.imageIssue)
-                assertEquals(IMAGE_PATH_COPY_METHOD, copied.history.single().method)
+                send(listOf(first, invalid, third))
+                val partial = await { it.imageBatch?.pathsCopied == true }
+                assertEquals(ImageBatchProgress(total = 3, sent = 1, stopped = true, savedPaths = 1, pathsCopied = true),
+                    partial.imageBatch)
+                assertEquals(ImageIssue.INVALID, partial.imageIssue)
+
+                send((41..50).map { photo("batch-$it", it) })
+                val copied = await {
+                    it.imageBatch?.let { progress -> progress.total == 10 && progress.pathsCopied } == true &&
+                        it.history.count { row -> row.kind == "image" && row.state == "injected" } == 11 &&
+                        it.history.count { row -> row.kind == IMAGE_BATCH_FINISH && row.state == "injected" } == 2
+                }
+                assertEquals(ImageBatchProgress(total = 10, sent = 10, savedPaths = 10, pathsCopied = true),
+                    copied.imageBatch)
+                val images = copied.history.filter { it.kind == "image" }.sortedBy { it.order?.toLong() }
+                assertTrue(images.all { it.method == IMAGE_FILE_METHOD && it.executionStage == "file_saved" })
+                assertEquals(listOf(31) + (41..50), images.map { copied.historyImages[it.key]?.width })
+                assertTrue(copied.history.filter { it.kind == IMAGE_BATCH_FINISH }.all { it.historyHidden })
                 return@runBlocking
             }
-            send(listOf(first, second))
+            fun change(state: ClientState, operation: ImageSelectionChange) {
+                repository.changeImageSelection(ImageEvent.ChangeSelection(
+                    checkNotNull(state.imageDraft).image.resourceId, state.imageBatch?.queued.orEmpty(), operation,
+                ))
+            }
+            repository.selectImages(listOf(third, first))
+            val initial = await { !it.imagePreparing && it.imageBatch?.queued == listOf(QueuedImage(first)) }
+            val crop = ImageEditSpec(cropRect = NormalizedRect(0f, 0f, .5f, 1f))
+            change(initial, ImageSelectionChange.Edit(1, crop))
+            val editedQueue = await { it.imageBatch?.queued?.firstOrNull()?.editSpec == crop }
+            change(editedQueue, ImageSelectionChange.Remove(0))
+            val promoted = await { !it.imagePreparing && it.imageBatch == null && it.imageDraft?.editSpec == crop }
+            val sourceImage = checkNotNull(promoted.imageDraft?.editSource)
+            assertEquals(31, sourceImage.metadata.width)
+            assertEquals(16, promoted.imageDraft?.image?.metadata?.width)
+            assertNotNull(repository.draftImage(sourceImage.resourceId, 256)?.also { it.recycle() })
+            val sourceFile = imageStorageFile(imageStorageDirectory(context), sourceImage.resourceId)
+            val unavailableSource = File(sourceFile.parentFile, "${sourceImage.resourceId}.unavailable")
+            check(sourceFile.renameTo(unavailableSource))
+            try {
+                val failed = kotlinx.coroutines.CompletableDeferred<ImageIssue?>()
+                repository.changeImageSelection(ImageEvent.ChangeSelection(
+                    checkNotNull(promoted.imageDraft).image.resourceId, emptyList(),
+                    ImageSelectionChange.Edit(0, ImageEditSpec()), failed,
+                ))
+                assertEquals(ImageIssue.INVALID, withTimeout(15_000) { failed.await() })
+                assertEquals(promoted.imageDraft.image, repository.state.value.imageDraft?.image)
+            } finally {
+                check(unavailableSource.renameTo(sourceFile))
+            }
+            val retry = kotlinx.coroutines.CompletableDeferred<ImageIssue?>()
+            repository.changeImageSelection(ImageEvent.ChangeSelection(
+                checkNotNull(promoted.imageDraft).image.resourceId, emptyList(),
+                ImageSelectionChange.Edit(0, ImageEditSpec()), retry,
+            ))
+            assertNull(withTimeout(15_000) { retry.await() })
+            val restored = await { !it.imagePreparing && it.imageDraft?.editSpec == ImageEditSpec() }
+            assertEquals(sourceImage, restored.imageDraft?.editSource)
+            assertEquals(31, restored.imageDraft?.image?.metadata?.width)
+            assertFalse(sourceImage.resourceId == restored.imageDraft?.image?.resourceId)
+            change(restored, ImageSelectionChange.Rotate(0, 1))
+            val rotated = await { !it.imagePreparing && it.imageDraft?.image?.metadata?.height == 31 }
+            assertEquals(32, rotated.imageDraft?.image?.metadata?.width)
+            assertNull(repository.draftImage(sourceImage.resourceId, 256))
+            change(rotated, ImageSelectionChange.Replace(invalid))
+            val rejected = await { !it.imagePreparing && it.imageIssue == ImageIssue.INVALID }
+            assertEquals(rotated.imageDraft?.image, rejected.imageDraft?.image)
+            change(rejected, ImageSelectionChange.Replace(first))
+            val replaced = await { !it.imagePreparing && it.imageDraft?.image?.metadata?.width == 31 }
+            change(replaced, ImageSelectionChange.Add(listOf(third, second)))
+            val extended = await { it.imageBatch?.queued == listOf(QueuedImage(third), QueuedImage(second)) }
+            change(extended, ImageSelectionChange.Remove(1))
+            val shortened = await { it.imageBatch?.queued == listOf(QueuedImage(second)) }
+            change(shortened, ImageSelectionChange.Rotate(1, 1))
+            val rotatedQueue = await { it.imageBatch?.queued == listOf(QueuedImage(second, 1)) }
+            change(rotatedQueue, ImageSelectionChange.Edit(1, ImageEditSpec()))
+            val selection = await { it.imageBatch?.queued == listOf(QueuedImage(second, 1, ImageEditSpec())) }
+            repository.sendImage(checkNotNull(selection.imageDraft).image.resourceId)
             val complete = await { it.imageBatch?.sent == 2 && it.history.count { row -> row.state == "injected" } == 2 }
             val delivered = complete.history.filter { it.kind == "image" }.sortedBy { it.order?.toLong() }
             assertEquals(2, delivered.map { it.id }.distinct().size)
-            assertEquals(listOf(31, 34), delivered.map { complete.historyImages[it.key]?.width })
+            assertEquals(listOf(31 to 32, 34 to 32), delivered.map {
+                complete.historyImages[it.key]?.let { image -> image.width to image.height }
+            })
 
             send(listOf(first, invalid, third))
             val stopped = await { it.imageBatch?.stopped == true && it.imageIssue == ImageIssue.INVALID }
@@ -215,8 +319,8 @@ class ImageInputInstrumentedTest {
                 .map { after.historyImages[it.key]?.width })
         } finally {
             repository.close()
-            target.deleteDatabase(namespace + "outbox.db")
-            target.deleteSharedPreferences(namespace + "paired_host")
+            target.deleteDatabase(namespace + "sayin-outbox.db")
+            target.deleteSharedPreferences(namespace + "sayin_paired_host")
             File(target.noBackupFilesDir, "images/${namespace}outbox").deleteRecursively()
             source.deleteRecursively()
         }
@@ -275,7 +379,7 @@ class ImageInputInstrumentedTest {
                 target.getSharedPreferences(namespace + name, mode)
         }
         val source = File(target.filesDir, "test-images/$namespace").apply { mkdirs() }
-        val repository = VoiceLinkRepository(context, HostDiscovery { _, _ -> emptyList() })
+        val repository = SayInRepository(context, HostDiscovery { _, _ -> emptyList() })
         try {
             suspend fun await(predicate: (ClientState) -> Boolean): ClientState = withTimeout(15_000) {
                 repository.state.first { check(it.storageHealthy); predicate(it) }
@@ -348,8 +452,8 @@ class ImageInputInstrumentedTest {
             }
         } finally {
             repository.close()
-            target.deleteDatabase(namespace + "outbox.db")
-            target.deleteSharedPreferences(namespace + "paired_host")
+            target.deleteDatabase(namespace + "sayin-outbox.db")
+            target.deleteSharedPreferences(namespace + "sayin_paired_host")
             File(target.noBackupFilesDir, "images/${namespace}outbox").deleteRecursively()
             source.deleteRecursively()
         }
@@ -367,7 +471,7 @@ class ImageInputInstrumentedTest {
             override fun getSharedPreferences(name:String,mode:Int)=target.getSharedPreferences(namespace+name,mode)
         }
         val source=File(target.filesDir,"test-images/${UUID.randomUUID()}.png").apply { parentFile!!.mkdirs();writeBytes(png()) }
-        var repository=VoiceLinkRepository(context,HostDiscovery{_,_->emptyList()})
+        var repository=SayInRepository(context,HostDiscovery{_,_->emptyList()})
         suspend fun waitFor(predicate:(ClientState)->Boolean):ClientState=withTimeout(15000) {
             while(!predicate(repository.state.value)) { check(repository.state.value.storageHealthy);delay(20) }
             repository.state.value
@@ -402,7 +506,7 @@ class ImageInputInstrumentedTest {
             }.imageDraft!!.image
             val paired=PairedHost(checkNotNull(ProtectedStore(context).load()))
             repository.foreground(false);waitFor{it.connection==Connection.OFFLINE};repository.close();delay(200)
-            val database=Room.databaseBuilder(context,OutboxDatabase::class.java,"outbox.db").addMigrations(OutboxDatabase.KEEP_LEDGER, OutboxDatabase.ADD_IMAGES, OutboxDatabase.ADD_HISTORY_DISPLAY, OutboxDatabase.ADD_V3_RECEIPT_FIELDS, OutboxDatabase.SCOPE_REQUEST_KEYS).build()
+            val database=Room.databaseBuilder(context,OutboxDatabase::class.java,"sayin-outbox.db").addMigrations(OutboxDatabase.KEEP_LEDGER, OutboxDatabase.ADD_IMAGES, OutboxDatabase.ADD_HISTORY_DISPLAY, OutboxDatabase.ADD_V3_RECEIPT_FIELDS, OutboxDatabase.SCOPE_REQUEST_KEYS).build()
             val pendingId=UUID.randomUUID().toString()
             try {
                 database.outbox().enqueue(OutboxItem(pendingId,paired.hostId,paired.deviceId,checkNotNull(prepared.target),
@@ -411,7 +515,7 @@ class ImageInputInstrumentedTest {
                     imageReference=ProtectedStore(context).encrypt(paired.hostId,paired.pairId,
                         pendingDraft.json().toString().toByteArray()),imageByteCount=pendingDraft.metadata.bytes))
             } finally {database.close()}
-            repository=VoiceLinkRepository(context,HostDiscovery{_,_->emptyList()})
+            repository=SayInRepository(context,HostDiscovery{_,_->emptyList()})
             waitFor{it.connection==Connection.OFFLINE};repository.foreground(true)
             val restored=waitFor{it.ready&&!it.recovering&&it.history.any{row->row.id==pendingId&&row.state=="review"}}
             assertEquals(pendingDraft,restored.imageDraft!!.image)
@@ -421,10 +525,10 @@ class ImageInputInstrumentedTest {
             assertEquals(1,repository.state.value.history.count{it.state=="injected"})
         } finally {
             repository.close();delay(200)
-            target.deleteDatabase(namespace+"outbox.db");target.deleteSharedPreferences(namespace+"paired_host")
+            target.deleteDatabase(namespace+"sayin-outbox.db");target.deleteSharedPreferences(namespace+"sayin_paired_host")
             File(target.noBackupFilesDir,"images/${namespace}outbox").deleteRecursively();source.delete()
         }
     }
 }
 
-internal fun VoiceLinkRepository.selectImage(uri: android.net.Uri) = selectImages(listOf(uri))
+internal fun SayInRepository.selectImage(uri: android.net.Uri) = selectImages(listOf(uri))

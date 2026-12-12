@@ -2,6 +2,11 @@
 mod manual_clock;
 
 use manual_clock::ManualClock;
+use sayin_receiver::{
+    Error, Result,
+    ledger::{Clock, InputOutcome, Ledger, Protector, Session},
+    protocol::{Operation, State, Submit, TextSource},
+};
 use std::{
     fs,
     path::PathBuf,
@@ -12,11 +17,6 @@ use std::{
     time::Duration,
 };
 use uuid::Uuid;
-use voicelink_receiver::{
-    Error, Result,
-    ledger::{Clock, InputOutcome, Ledger, Protector, Session},
-    protocol::{Operation, State, Submit, TextSource},
-};
 use zeroize::Zeroizing;
 
 // Deliberately test-only framing: production always uses Windows DPAPI.
@@ -35,7 +35,7 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 
 #[test]
 fn receipt_application_is_an_identity_bound_execution_snapshot_not_live_metadata() {
-    use voicelink_receiver::{application_icon::ApplicationDisplay, history::TargetApplication};
+    use sayin_receiver::{application_icon::ApplicationDisplay, history::TargetApplication};
     let fixture = Fixture::new();
     let (mut ledger, session) = fixture.ready();
     let mut request = fixture.submit(&session, "snapshot test");
@@ -120,7 +120,7 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let directory = std::env::temp_dir().join(format!(
-            "voicelink-ledger-{}-{}",
+            "sayin-ledger-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
@@ -224,7 +224,7 @@ fn unknown_input_side_effects_are_global_in_the_committed_receipt() {
 
 #[test]
 fn partial_unicode_with_a_preflight_window_has_a_target_scope_in_queries() {
-    use voicelink_receiver::ledger::InputWindow;
+    use sayin_receiver::ledger::InputWindow;
     let fixture = Fixture::new();
     let (mut ledger, session) = fixture.ready();
     let request = fixture.submit(&session, "partially entered text");
@@ -246,7 +246,7 @@ fn partial_unicode_with_a_preflight_window_has_a_target_scope_in_queries() {
 
 #[test]
 fn target_uncertainty_holds_only_the_same_execution_window_across_pairs() {
-    use voicelink_receiver::ledger::InputWindow;
+    use sayin_receiver::ledger::InputWindow;
     let fixture = Fixture::new();
     let (mut ledger, sender) = fixture.ready();
     let other = Uuid::new_v4().to_string();
@@ -298,7 +298,7 @@ fn target_uncertainty_holds_only_the_same_execution_window_across_pairs() {
 
 #[test]
 fn global_review_leaves_other_pairs_window_blocked_until_its_own_review() {
-    use voicelink_receiver::{ledger::InputWindow, protocol_v3::UncertainScope};
+    use sayin_receiver::{ledger::InputWindow, protocol_v3::UncertainScope};
 
     let fixture = Fixture::new();
     let (mut ledger, a) = fixture.ready();
@@ -1075,7 +1075,7 @@ fn failed_accept_transaction_allocates_no_receipt_and_can_retry_same_id() {
 
 #[test]
 fn abrupt_child() {
-    let Some(directory) = std::env::var_os("VOICELINK_CRASH_FIXTURE") else {
+    let Some(directory) = std::env::var_os("SAYIN_CRASH_FIXTURE") else {
         return;
     };
     let directory = PathBuf::from(directory);
@@ -1090,7 +1090,7 @@ fn abrupt_child() {
     let submit = fixture.submit(&session, "crash boundary");
     ledger.submit(&session, &submit).unwrap();
     fs::write(directory.join("id"), &submit.id).unwrap();
-    if std::env::var_os("VOICELINK_CRASH_EXECUTING").is_some() {
+    if std::env::var_os("SAYIN_CRASH_EXECUTING").is_some() {
         let job = ledger.prepare_next().unwrap().unwrap();
         assert!(ledger.mark_executing(&job).unwrap());
     }
@@ -1104,9 +1104,9 @@ fn unclean_process_exit_preserves_accepted_and_executing_boundaries() {
         let mut child = std::process::Command::new(std::env::current_exe().unwrap());
         child
             .args(["--exact", "abrupt_child", "--nocapture"])
-            .env("VOICELINK_CRASH_FIXTURE", &fixture.directory);
+            .env("SAYIN_CRASH_FIXTURE", &fixture.directory);
         if executing {
-            child.env("VOICELINK_CRASH_EXECUTING", "1");
+            child.env("SAYIN_CRASH_EXECUTING", "1");
         }
         assert_eq!(child.status().unwrap().code(), Some(23));
         let id = fs::read_to_string(fixture.directory.join("id")).unwrap();
@@ -1149,7 +1149,7 @@ fn same_scope_resume_never_releases_old_text_at_a_potentially_new_cursor() {
 
 #[test]
 fn protected_history_retains_original_target_and_terminal_text_across_restart() {
-    use voicelink_receiver::history::{HistoryQuery, TargetApplication};
+    use sayin_receiver::history::{HistoryQuery, TargetApplication};
     let fixture = Fixture::new();
     let (mut ledger, session) = fixture.ready_named("我的手机 Phone");
     let submit = fixture.submit(&session, "中文 original text — keep unchanged");
@@ -1200,7 +1200,7 @@ fn protected_history_retains_original_target_and_terminal_text_across_restart() 
 
 #[test]
 fn history_pending_has_no_fabricated_destination_and_keyset_is_exclusive() {
-    use voicelink_receiver::history::HistoryQuery;
+    use sayin_receiver::history::HistoryQuery;
     let fixture = Fixture::new();
     let (mut ledger, session) = fixture.ready();
     let first = fixture.submit(&session, "same original");
@@ -1261,7 +1261,7 @@ fn missing_installed_history_fails_without_changing_receipts() {
 
 #[test]
 fn schema_seven_upgrade_preserves_pair_receipt_history_and_deduplication() {
-    use voicelink_receiver::history::HistoryQuery;
+    use sayin_receiver::history::HistoryQuery;
     for version in [1, 2, 3, 4, 5, 6] {
         let fixture = Fixture::new();
         let clock = ManualClock::new();
@@ -1375,7 +1375,7 @@ fn schema_seven_upgrade_preserves_pair_receipt_history_and_deduplication() {
             assert_eq!(uncertain.st, State::Uncertain);
             assert_eq!(
                 uncertain.uncertain_scope,
-                Some(voicelink_receiver::protocol_v3::UncertainScope::Global)
+                Some(sayin_receiver::protocol_v3::UncertainScope::Global)
             );
             assert!(uncertain.execution_stage.is_none());
             assert_eq!(uncertain.request_rev.as_deref(), Some("0"));
@@ -1506,7 +1506,7 @@ fn missing_installed_device_name_fails_before_recovery() {
 
 #[test]
 fn authenticated_rename_preserves_identity_pause_dedup_and_historical_name() {
-    use voicelink_receiver::history::HistoryQuery;
+    use sayin_receiver::history::HistoryQuery;
     let fixture = Fixture::new();
     let (mut ledger, session) = fixture.ready_named("M2012K11AC");
     let message = fixture.submit(&session, "original before rename");
@@ -1575,7 +1575,7 @@ fn authenticated_rename_preserves_identity_pause_dedup_and_historical_name() {
 
 #[test]
 fn history_pagination_is_bounded_and_does_not_skip_records() {
-    use voicelink_receiver::history::HistoryQuery;
+    use sayin_receiver::history::HistoryQuery;
     let fixture = Fixture::new();
     let (mut ledger, session) = fixture.ready();
     ledger
@@ -1619,7 +1619,7 @@ fn history_pagination_is_bounded_and_does_not_skip_records() {
 
 #[test]
 fn history_detects_swapped_body_and_target_context() {
-    use voicelink_receiver::history::{HistoryQuery, TargetApplication};
+    use sayin_receiver::history::{HistoryQuery, TargetApplication};
     for column in ["body", "target"] {
         let fixture = Fixture::new();
         let (mut ledger, session) = fixture.ready();
@@ -1654,7 +1654,7 @@ fn history_detects_swapped_body_and_target_context() {
 
 #[test]
 fn uncertain_history_keeps_body_and_target_but_never_retries_on_restart() {
-    use voicelink_receiver::history::{HistoryQuery, TargetApplication};
+    use sayin_receiver::history::{HistoryQuery, TargetApplication};
     let fixture = Fixture::new();
     let (mut ledger, session) = fixture.ready();
     ledger
@@ -1687,7 +1687,7 @@ fn uncertain_history_keeps_body_and_target_but_never_retries_on_restart() {
 
 #[test]
 fn review_history_finds_exact_uncertain_text_beyond_latest_page_and_respects_deletion() {
-    use voicelink_receiver::history::HistoryQuery;
+    use sayin_receiver::history::HistoryQuery;
     let fixture = Fixture::new();
     let (mut ledger, session) = fixture.ready();
     assert!(ledger.review_history().unwrap().is_none());
@@ -1751,7 +1751,7 @@ fn explicit_pause_survives_restart_for_automatic_startup_policy() {
 
 #[test]
 fn deleting_history_retains_deduplication_and_undo_restores_the_original() {
-    use voicelink_receiver::history::HistoryQuery;
+    use sayin_receiver::history::HistoryQuery;
     let fixture = Fixture::new();
     let (mut ledger, session) = fixture.ready();
     let submit = fixture.submit(&session, "原文 {ENTER} English");
@@ -1790,7 +1790,7 @@ fn deleting_history_retains_deduplication_and_undo_restores_the_original() {
 
 #[test]
 fn saving_can_be_disabled_without_blocking_input_or_forgetting_receipts() {
-    use voicelink_receiver::history::{HistoryPolicy, HistoryQuery};
+    use sayin_receiver::history::{HistoryPolicy, HistoryQuery};
     let fixture = Fixture::new();
     let (mut ledger, session) = fixture.ready();
     ledger
@@ -1829,7 +1829,7 @@ fn saving_can_be_disabled_without_blocking_input_or_forgetting_receipts() {
 
 #[test]
 fn retention_and_expired_undo_do_not_remove_delivery_identity() {
-    use voicelink_receiver::history::{HistoryPolicy, HistoryQuery};
+    use sayin_receiver::history::{HistoryPolicy, HistoryQuery};
     let fixture = Fixture::new();
     let (mut ledger, session) = fixture.ready();
     let mut message = fixture.submit(&session, "expired history");
@@ -1883,10 +1883,10 @@ fn prepared_image(
     ledger: &mut Ledger,
     session: &Session,
 ) -> (
-    voicelink_receiver::images::ImageReference,
-    std::sync::Arc<voicelink_receiver::images::ImageAuthorization>,
+    sayin_receiver::images::ImageReference,
+    std::sync::Arc<sayin_receiver::images::ImageAuthorization>,
 ) {
-    use voicelink_receiver::images::{
+    use sayin_receiver::images::{
         ImageAuthorization, ImageMetadata, ImageMime, digest, storage::ImageStore,
         wire::UploadScope,
     };
@@ -1941,7 +1941,7 @@ fn a_text_waiting_behind_a_slow_image_gets_its_full_execution_window() {
         session.id().into(),
         Uuid::new_v4().to_string(),
         fixture.target.clone(),
-        Operation::Image { image },
+        Operation::Image { image, batch: None },
     );
     assert_eq!(ledger.submit(&session, &image).unwrap().st, State::Accepted);
     let text = fixture.submit(&session, "after the image batch");
@@ -1978,7 +1978,7 @@ fn a_text_waiting_behind_a_slow_image_gets_its_full_execution_window() {
 
 #[test]
 fn image_acceptance_is_durable_deduplicated_and_never_replays_after_restart() {
-    use voicelink_receiver::{history::HistoryQuery, images::storage::ImageStore};
+    use sayin_receiver::{history::HistoryQuery, images::storage::ImageStore};
     for executing in [false, true] {
         let fixture = Fixture::new();
         let (mut ledger, session) = fixture.ready();
@@ -1988,6 +1988,7 @@ fn image_acceptance_is_durable_deduplicated_and_never_replays_after_restart() {
             Uuid::new_v4().to_string(),
             fixture.target.clone(),
             Operation::Image {
+                batch: None,
                 image: image.clone(),
             },
         );
@@ -1998,7 +1999,7 @@ fn image_acceptance_is_durable_deduplicated_and_never_replays_after_restart() {
             receipt.order
         );
         let mut conflict = message.clone();
-        if let Operation::Image { image } = &mut conflict.op {
+        if let Operation::Image { image, .. } = &mut conflict.op {
             image.metadata.sha256 = "a".repeat(64);
         }
         code(ledger.submit(&session, &conflict), "ID_CONFLICT");
@@ -2027,7 +2028,7 @@ fn image_acceptance_is_durable_deduplicated_and_never_replays_after_restart() {
         assert!(ledger.prepare_next().unwrap().is_none());
         let history = ledger.history(&HistoryQuery::default()).unwrap();
         assert!(
-            matches!(&history.entries[0].operation,Some(Operation::Image{image:original}) if original==&image)
+            matches!(&history.entries[0].operation,Some(Operation::Image{image:original, ..}) if original==&image)
         );
         store.remove(&image.resource_id).unwrap();
         drop(ledger);
@@ -2046,7 +2047,7 @@ fn image_authorization_cannot_survive_pause_new_session_or_revoke() {
             session.id().into(),
             Uuid::new_v4().to_string(),
             fixture.target.clone(),
-            Operation::Image { image },
+            Operation::Image { image, batch: None },
         );
         ledger.submit(&session, &message).unwrap();
         let job = ledger.prepare_next().unwrap().unwrap();
@@ -2094,6 +2095,7 @@ fn unaccepted_image_is_discarded_but_accepted_resource_is_not() {
         Uuid::new_v4().to_string(),
         fixture.target.clone(),
         Operation::Image {
+            batch: None,
             image: image.clone(),
         },
     );
@@ -2126,7 +2128,7 @@ fn unaccepted_image_is_discarded_but_accepted_resource_is_not() {
 
 #[test]
 fn image_history_cleanup_preserves_undo_pending_and_dedup_receipts() {
-    use voicelink_receiver::history::HistoryPolicy;
+    use sayin_receiver::history::HistoryPolicy;
     let fixture = Fixture::new();
     let (mut ledger, session) = fixture.ready();
     let (image, _) = prepared_image(&fixture, &mut ledger, &session);
@@ -2135,6 +2137,7 @@ fn image_history_cleanup_preserves_undo_pending_and_dedup_receipts() {
         Uuid::new_v4().to_string(),
         fixture.target.clone(),
         Operation::Image {
+            batch: None,
             image: image.clone(),
         },
     );
@@ -2194,7 +2197,7 @@ fn image_history_cleanup_preserves_undo_pending_and_dedup_receipts() {
     let mut ledger = fixture.open();
     ledger
         .attach_images(
-            voicelink_receiver::images::storage::ImageStore::open(
+            sayin_receiver::images::storage::ImageStore::open(
                 &fixture.directory.join("images"),
                 &fixture.target,
             )

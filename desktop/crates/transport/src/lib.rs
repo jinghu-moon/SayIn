@@ -14,13 +14,13 @@ pub enum Error {
     #[error("Network unavailable")]
     Io(#[from] std::io::Error),
     #[error("Receiver rejected operation")]
-    Receiver(#[from] voicelink_receiver::Error),
+    Receiver(#[from] sayin_receiver::Error),
     #[error("Invalid message")]
     Json(#[from] serde_json::Error),
     #[error("TLS configuration failed")]
     Tls(#[from] rustls::Error),
     #[error("Pairing failed")]
-    Pairing(#[from] voicelink_pairing::Error),
+    Pairing(#[from] sayin_pairing::Error),
     #[error("WebSocket closed")]
     WebSocket(#[from] tokio_tungstenite::tungstenite::Error),
 }

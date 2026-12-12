@@ -2,14 +2,19 @@ import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.util.zip.ZipFile
 
-plugins { kotlin("jvm") version "2.4.21" }
-repositories { mavenCentral() }
+plugins { kotlin("jvm") version "2.5.0" }
+repositories {
+    mavenCentral()
+    google { content { includeModule("com.android.tools", "r8") } }
+}
 val sdkRoot = providers.gradleProperty("sdkRoot").getOrElse("C:/Users/seeyuer/AppData/Local/Android/Sdk")
+val dexCompiler = configurations.create("dexCompiler") { isCanBeConsumed = false }
 dependencies {
     implementation("com.squareup.okhttp3:okhttp-jvm:5.5.1")
-    implementation("org.jetbrains.kotlin:kotlin-stdlib:2.4.21")
+    implementation("org.jetbrains.kotlin:kotlin-stdlib:2.5.0")
     implementation("tech.kwik:kwik:0.12.2")
     compileOnly(files("$sdkRoot/platforms/android-37.0/android.jar"))
+    add(dexCompiler.name, "com.android.tools:r8:9.4.24")
 }
 java {
     sourceCompatibility = JavaVersion.VERSION_17
@@ -24,7 +29,7 @@ tasks.withType<JavaCompile>().configureEach {
 }
 tasks.register<JavaExec>("dex") {
     dependsOn(tasks.jar)
-    classpath = files("$sdkRoot/build-tools/37.0.0/lib/d8.jar")
+    classpath = dexCompiler
     mainClass.set("com.android.tools.r8.D8")
     val output = layout.buildDirectory.file("bench-dex.zip")
     inputs.files(configurations.runtimeClasspath, tasks.jar.flatMap { it.archiveFile })

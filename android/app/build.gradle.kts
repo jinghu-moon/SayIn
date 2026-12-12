@@ -92,6 +92,7 @@ android {
         version = release(37) { minorApiLevel = 2 }
     }
     buildToolsVersion = "37.0.0"
+    ndkVersion = "29.0.14206865"
 
     defaultConfig {
         applicationId = "seeyuer.sayin"
@@ -101,11 +102,21 @@ android {
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += if (emulatorTests) "x86_64" else "arm64-v8a" }
+        externalNativeBuild.cmake {
+            arguments += "-DANDROID_STL=c++_shared"
+            cppFlags += listOf("-std=c++17", "-fvisibility=hidden", "-fno-exceptions", "-fno-rtti")
+        }
+    }
+    externalNativeBuild.cmake {
+        path = file("src/main/cpp/CMakeLists.txt")
+        version = "3.22.1"
     }
 
     buildFeatures { compose = true; buildConfig = true }
     androidResources {
-        noCompress += "onnx"
+        // Keep the X-ASR fixtures and VAD model stored as-is; the punctuation model is read into memory.
+        noCompress += listOf("encoder.onnx", "decoder.onnx", "joiner.onnx", "silero_vad.int8.onnx")
+        noCompress += "silero_vad.onnx"
         // Bundled translation weights must be directly openable as an asset descriptor.
         noCompress += "gguf"
         // Explicit locale_config.xml prevents dependency translations advertising extra languages.
@@ -154,6 +165,7 @@ kotlin {
 
 dependencies {
     implementation(project(":translation"))
+    implementation(project(":miuix-design"))
     // Reproducible download + model preparation: python scripts/prepare_x_asr.py
     implementation(files(rootProject.file("local-asr/sherpa-onnx-2.0.1.aar")))
     testImplementation(libs.junit)
@@ -184,10 +196,12 @@ dependencies {
     implementation(libs.androidx.appcompat)
     implementation(libs.aboutlibraries.compose.core)
     implementation(platform(libs.compose.bom))
+    implementation(libs.iconkit.tabler.outline)
+    implementation(libs.iconkit.lobe.icons)
+    implementation(libs.iconkit.custom)
     implementation(libs.compose.ui)
     implementation(libs.compose.foundation)
     implementation(libs.compose.tooling.preview)
-    implementation(libs.miuix.ui)
     implementation(libs.miuix.preference)
     debugImplementation(libs.compose.tooling)
 }
@@ -236,7 +250,7 @@ val buildPairingNative = tasks.register<BuildPairingNative>("buildPairingNative"
     inputs.file(projectRoot.resolve("desktop/Cargo.lock"))
     inputs.file(projectRoot.resolve("scripts/build_pairing_android.ps1"))
     inputs.property("abi", if (emulatorTests) "x86_64" else "arm64-v8a")
-    outputDirectory.set(layout.buildDirectory.dir("generated/pairingJni"))
+    outputDirectory.set(layout.buildDirectory.dir("generated/sayinPairingJni"))
     commandLine("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
         projectRoot.resolve("scripts/build_pairing_android.ps1").absolutePath,
         "-Abi", if (emulatorTests) "x86_64" else "arm64-v8a")
@@ -245,6 +259,9 @@ androidComponents.beforeVariants { variant ->
     if ((emulatorTests || r2t2Benchmark) && variant.buildType != "imageTest") variant.enable = false
 }
 androidComponents.onVariants { variant ->
+    if (variant.buildType == "release" || variant.buildType == "imageTest") {
+        variant.packaging.jniLibs.useLegacyPackaging.set(true)
+    }
     variant.sources.jniLibs?.addGeneratedSourceDirectory(buildPairingNative) { it.outputDirectory }
     if (variant.buildType == "imageTest" && !r2t2Benchmark ||
         variant.buildType == "release" && providers.gradleProperty("sayinVerification").orNull == "true"

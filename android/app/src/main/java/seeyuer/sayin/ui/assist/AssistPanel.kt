@@ -6,24 +6,31 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.os.SystemClock
+import android.text.format.DateUtils
 import android.view.View
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
@@ -32,26 +39,31 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -61,6 +73,7 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.paneTitle
@@ -68,9 +81,12 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -82,6 +98,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -96,9 +113,13 @@ import seeyuer.sayin.data.ClipboardRead
 import seeyuer.sayin.data.PhraseLibrary
 import seeyuer.sayin.data.PhraseRules
 import seeyuer.sayin.data.PhraseWriteResult
+import seeyuer.sayin.data.RootClip
 import seeyuer.sayin.data.StoredPhrase
-import seeyuer.sayin.designsystem.YuePalette
-import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
+import seeyuer.miuix.foundation.shape.CapsuleShapes
+import seeyuer.miuix.theme.YuePalette
+import seeyuer.miuix.component.SegmentSelector
+import seeyuer.miuix.component.SegmentedPageContent
+import seeyuer.sayin.designsystem.icon.SayInIcon
 import seeyuer.sayin.ui.SpeakSession
 import seeyuer.sayin.ui.AssistInsertResult
 import seeyuer.sayin.ui.AssistInsertion
@@ -107,6 +128,7 @@ import seeyuer.sayin.ui.SheetCloseButton
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
@@ -148,27 +170,57 @@ internal fun AssistPanel(
     onDismiss: (AssistDismissReason) -> Unit,
 ) {
     var modal by remember { mutableStateOf(false) }
+    var confirmDiscard by remember(openGeneration) { mutableStateOf<(() -> Unit)?>(null) }
+    val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(show) { if (!show) modal = false }
     OverlayBottomSheet(
         show = show,
-        onDismissRequest = { onDismiss(AssistDismissReason.User) },
-        cornerRadius = 26.dp,
-        outsideMargin = DpSize(8.dp, 8.dp),
+        modifier = if (confirmDiscard != null) Modifier.holdSheetHandleForConfirmation() else Modifier,
+        onDismissRequest = {
+            if (!modal) {
+                val confirm = confirmDiscard
+                if (confirm != null) confirm() else {
+                    keyboard?.hide()
+                    onDismiss(AssistDismissReason.User)
+                }
+            }
+        },
+        outsideMargin = DpSize(0.dp, 0.dp),
         insideMargin = DpSize(0.dp, 0.dp),
         allowDismiss = !modal,
+        enableNestedScroll = confirmDiscard == null,
     ) {
         key(openGeneration) {
             AssistPanelContent(
-                    session = session,
-                    phrases = phrases,
-                    ticket = ticket,
-                    initialTab = initialTab,
-                    onTicket = onTicket,
-                    onTab = onTab,
-                    onDismiss = onDismiss,
-                    onModalChange = { modal = it },
-                )
-            }
+                show = show,
+                session = session,
+                phrases = phrases,
+                ticket = ticket,
+                initialTab = initialTab,
+                onTicket = onTicket,
+                onTab = onTab,
+                onDismiss = onDismiss,
+                onSheetDismissChange = { blocked, confirm ->
+                    modal = blocked
+                    confirmDiscard = confirm
+                },
+            )
+        }
+    }
+}
+
+private fun Modifier.holdSheetHandleForConfirmation(): Modifier = pointerInput(Unit) {
+    // Miuix animates a handle drag off-screen before dispatching its dismissal callback.
+    // Keep the editor visible for confirmation while allowing taps on the native scrim.
+    val handleHeight = 24.dp.toPx()
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        if (down.position.y < handleHeight) {
+            do {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                event.changes.filter { it.positionChanged() }.forEach { it.consume() }
+            } while (event.changes.any { it.pressed })
+        }
     }
 }
 
@@ -191,6 +243,7 @@ private data class PhraseDrag(val id: String, val revision: Long, val firstIndex
 
 @Composable
 private fun AssistPanelContent(
+    show: Boolean,
     session: SpeakSession,
     phrases: PhraseLibrary,
     ticket: AssistInsertion?,
@@ -198,7 +251,7 @@ private fun AssistPanelContent(
     onTicket: (AssistInsertion?) -> Unit,
     onTab: (AssistTab) -> Unit,
     onDismiss: (AssistDismissReason) -> Unit,
-    onModalChange: (Boolean) -> Unit,
+    onSheetDismissChange: (blocked: Boolean, confirm: (() -> Unit)?) -> Unit,
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboard.current
@@ -216,7 +269,7 @@ private fun AssistPanelContent(
     val movedTemplate = stringResource(R.string.assist_moved)
 
     var tab by remember { mutableStateOf(initialTab) }
-    val rootClipboard = remember(tab) { RootClipboardState() }
+    val rootClipboard = remember { RootClipboardState() }
     var mode by remember { mutableStateOf(AssistMode.List) }
     var editor by remember { mutableStateOf<EditorDraft?>(null) }
     var viewerText by remember { mutableStateOf("") }
@@ -225,10 +278,11 @@ private fun AssistPanelContent(
     var editorRejection by remember { mutableStateOf<Int?>(null) }
     var notice by remember { mutableStateOf<Int?>(null) }
     var undo by remember { mutableStateOf<PhraseUndo?>(null) }
-    var moduleHistory by remember { mutableStateOf(false) }
+    var clipboardUndo by remember { mutableStateOf<ClipData?>(null) }
     var moduleModal by remember { mutableStateOf(false) }
+    var rootClearRequest by remember { mutableIntStateOf(0) }
+    val rootClient = LocalRootClipboardClient.current
     var clipboardRead by remember { mutableStateOf<ClipboardRead?>(null) }
-    var clipboardLoading by remember { mutableStateOf(false) }
     var revealed by remember { mutableStateOf(false) }
     var readAttempt by remember { mutableIntStateOf(0) }
     var readGeneration by remember { mutableIntStateOf(0) }
@@ -245,7 +299,6 @@ private fun AssistPanelContent(
     val confirmCancelFocus = remember { FocusRequester() }
     val phraseList = rememberLazyListState()
 
-    SideEffect { onModalChange(mode != AssistMode.List || drag != null || moduleModal) }
     DisposableEffect(lifecycle, rootClipboard) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -255,6 +308,7 @@ private fun AssistPanelContent(
                     readGeneration++
                     clipboardRead = null
                     rootClipboard.clear()
+                    clipboardUndo = null
                     viewerText = ""
                     if (mode == AssistMode.Viewer) mode = AssistMode.List
                     revealed = false
@@ -303,39 +357,33 @@ private fun AssistPanelContent(
             if (undo == current) undo = null
         }
     }
+    LaunchedEffect(clipboardUndo) {
+        if (clipboardUndo != null) {
+            delay(5_000)
+            clipboardUndo = null
+        }
+    }
     LaunchedEffect(pendingGripFocus, working) {
         val id = pendingGripFocus ?: return@LaunchedEffect
         withFrameNanos { }
         gripFocusers[id]?.requestFocus()
         pendingGripFocus = null
     }
-    // One read per panel open, plus one per switch back to the clipboard tab and per explicit
-    // retry. The Miuix sheet hosts its content in a non-focusable popup-style window, so the
-    // Activity window is the authority for "this app currently owns input focus"; the read also
-    // waits for the soft keyboard to be gone, as required by the design's open sequence.
-    LaunchedEffect(tab, readAttempt, resumed) {
-        if (tab != AssistTab.Clipboard || !resumed) {
-            readGeneration++
-            clipboardRead = null
-            revealed = false
-            clipboardLoading = false
-            return@LaunchedEffect
-        }
+    val suggestFromClipboard = libraryReady && !libraryIssue && working.isEmpty()
+    val useOrdinaryClipboard = when (tab) {
+        AssistTab.Clipboard -> rootClipboard.resolved && rootClipboard.snapshot == null
+        AssistTab.Phrases -> suggestFromClipboard
+    }
+    // The sheet does not own window focus. Read through the Activity after the keyboard closes.
+    val readClipboard = show && resumed && mode == AssistMode.List && useOrdinaryClipboard
+    LaunchedEffect(tab, readClipboard, readAttempt) {
+        if (!readClipboard) return@LaunchedEffect
         val generation = ++readGeneration
-        clipboardLoading = true
         clipboardRead = null
         revealed = false
         val ready = awaitClipboardWindow(context, view)
-        if (generation != readGeneration) return@LaunchedEffect
-        if (ready) {
-            val result = reader.read(true)
-            if (generation == readGeneration) {
-                clipboardRead = result
-                clipboardLoading = false
-            }
-        } else {
-            clipboardRead = ClipboardRead.Unavailable
-            clipboardLoading = false
+        if (generation == readGeneration && resumed) {
+            clipboardRead = if (ready) reader.read(true) else ClipboardRead.Unavailable
         }
     }
 
@@ -396,7 +444,6 @@ private fun AssistPanelContent(
         editorRejection = null
         editor = EditorDraft(id, original, text)
         mode = AssistMode.Editor
-        keyboard?.show()
     }
 
     fun unlessEditor(closePanel: Boolean) {
@@ -420,6 +467,15 @@ private fun AssistPanelContent(
         }
     }
 
+    val unsavedEditor = mode == AssistMode.Editor && editor?.let { it.text != it.original } == true
+    val blockSheetDismiss = mode == AssistMode.Viewer || mode == AssistMode.Editor && saving ||
+        drag != null || moduleModal || confirm != null
+    val leaveEditorAndClose by rememberUpdatedState { leaveEditor(closePanel = true) }
+    val requestDiscard = remember { { leaveEditorAndClose() } }
+    SideEffect {
+        onSheetDismissChange(blockSheetDismiss, requestDiscard.takeIf { unsavedEditor })
+    }
+
     fun validateEditor(draft: EditorDraft): Int? {
         if (draft.text.isBlank()) return R.string.assist_phrase_empty
         return when (PhraseRules.validate(draft.text)) {
@@ -438,7 +494,101 @@ private fun AssistPanelContent(
         }
     }
 
+    fun addRecentPhrase(text: String) {
+        if (saving) return
+        saving = true
+        scope.launch {
+            val result = withContext(NonCancellable) { phrases.add(text) }
+            saving = false
+            notice = when (result) {
+                PhraseWriteResult.SAVED -> R.string.assist_saved
+                PhraseWriteResult.DUPLICATE -> R.string.assist_phrase_duplicate
+                PhraseWriteResult.FULL -> R.string.assist_phrase_full
+                PhraseWriteResult.TOO_LONG -> R.string.assist_phrase_too_long
+                else -> R.string.assist_save_failed
+            }
+        }
+    }
+
+    val rootSnapshot = rootClipboard.snapshot
+    val ordinarySuggestion = (clipboardRead as? ClipboardRead.Text)?.takeUnless {
+        it.sensitive || PhraseRules.validate(it.text) != PhraseWriteResult.SAVED
+    }
+    val needsSuggestions = tab == AssistTab.Phrases && suggestFromClipboard ||
+        mode == AssistMode.Editor && editor?.text?.isBlank() == true
+    LaunchedEffect(show, needsSuggestions, tab, resumed) {
+        if (show && needsSuggestions && resumed && !rootClipboard.resolved && tab == AssistTab.Phrases) {
+            try {
+                rootClipboard.snapshot = rootClient.list()
+            } catch (failure: Exception) {
+                if (failure is kotlinx.coroutines.CancellationException) throw failure
+            }
+            rootClipboard.resolved = true
+        }
+    }
+    val recentEntries = rootSnapshot?.entries.orEmpty().filter { entry ->
+        working.none { PhraseRules.duplicateKey(it.text) == PhraseRules.duplicateKey(entry.preview) }
+    }.take(3)
+
+    fun useRecent(entry: RootClip, action: (String) -> Unit) {
+        val snapshot = rootClipboard.snapshot ?: return
+        scope.launch {
+            try {
+                val text = rootClient.get(snapshot, entry.id)
+                if (resumed && rootClipboard.snapshot == snapshot) action(text)
+            } catch (failure: Exception) {
+                if (failure is kotlinx.coroutines.CancellationException) throw failure
+                notice = R.string.root_clipboard_changed
+            }
+        }
+    }
+
+    fun fillBlankEditor(text: String) {
+        val current = editor ?: return
+        if (current.text.isBlank()) {
+            editorRejection = null
+            editor = current.copy(text = text)
+        }
+    }
+
+    fun removeCurrentClip(expected: ClipboardRead.Text) {
+        if (!resumed || !clipboardWindowFocused(context, view)) return
+        val manager = context.getSystemService(ClipboardManager::class.java) ?: return
+        try {
+            val clip = manager.primaryClip ?: return
+            if (reader.read(true) != expected || manager.primaryClipDescription?.timestamp != clip.description.timestamp) {
+                readAttempt++
+                notice = R.string.assist_changed
+                return
+            }
+            manager.clearPrimaryClip()
+            clipboardRead = ClipboardRead.Empty
+            revealed = false
+            clipboardUndo = clip
+        } catch (_: Exception) {
+            notice = R.string.assist_delete_failed
+        }
+    }
+
+    fun restoreCurrentClip() {
+        val clip = clipboardUndo ?: return
+        clipboardUndo = null
+        val manager = context.getSystemService(ClipboardManager::class.java) ?: return
+        try {
+            if (!resumed || !clipboardWindowFocused(context, view) || manager.hasPrimaryClip()) {
+                notice = R.string.assist_changed
+            } else {
+                manager.setPrimaryClip(clip)
+                notice = R.string.assist_clipboard_restored
+            }
+            readAttempt++
+        } catch (_: Exception) {
+            notice = R.string.assist_restore_failed
+        }
+    }
+
     fun saveEditor() {
+        if (saving) return
         val draft = editor ?: return
         val rejection = validateEditor(draft)
         if (rejection != null) {
@@ -564,19 +714,12 @@ private fun AssistPanelContent(
 
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val fontScale = LocalDensity.current.fontScale
-        // The overlay window already shrinks above the soft keyboard, so sizing is a fraction of the
-        // real available height: the list shows a compact sheet, while the editor and the full-text
-        // viewer take all of it so the field grows instead of collapsing to one line.
+        val editing = mode == AssistMode.Editor
         val bounded = constraints.hasBoundedHeight && maxHeight != Dp.Infinity
         val fallbackHeight = (LocalWindowInfo.current.containerDpSize.height * 0.58f).coerceAtLeast(280.dp)
         val minHeight = (280.dp * (1f + (fontScale - 1f) * 0.5f))
             .coerceAtMost(if (bounded) maxHeight else fallbackHeight)
-        val fraction = when (mode) {
-            AssistMode.List -> 0.58f
-            // Leave room for the drag handle and the rounded top edge below the status bar.
-            AssistMode.Editor -> 0.94f
-            AssistMode.Viewer -> 0.90f
-        }
+        val fraction = if (mode == AssistMode.Viewer) 0.90f else 0.58f
         val heightModifier = if (bounded) {
             Modifier.fillMaxHeight(fraction)
         } else {
@@ -584,23 +727,45 @@ private fun AssistPanelContent(
                 .coerceAtMost(LocalWindowInfo.current.containerDpSize.height * 0.94f))
         }
         Column(
-            Modifier.fillMaxWidth().then(heightModifier).heightIn(min = minHeight)
+            Modifier.fillMaxWidth().then(if (editing) Modifier else heightModifier.heightIn(min = minHeight))
                 .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
                 .testTag("assist-panel").semantics { paneTitle = panelTitle },
         ) {
             AssistHeader(
                 mode = mode,
                 tab = tab,
+                canAdd = libraryReady && !libraryIssue && working.isNotEmpty(),
+                canSave = editor?.let { !saving && validateEditor(it) == null } == true,
+                onSave = { saveEditor() },
+                clearTag = if (tab == AssistTab.Clipboard && rootSnapshot != null) "root-clipboard-clear" else "assist-clear",
+                canClear = when (tab) {
+                    AssistTab.Clipboard -> if (rootSnapshot != null) {
+                        rootSnapshot.entries.isNotEmpty() && !rootClipboard.busy
+                    } else rootClipboard.resolved && (clipboardRead is ClipboardRead.Text || clipboardRead == ClipboardRead.NoText)
+                    AssistTab.Phrases -> libraryReady && !libraryIssue && working.isNotEmpty()
+                },
+                onClear = {
+                    when {
+                        tab == AssistTab.Phrases -> confirm = PendingConfirm(
+                            ConfirmKind.ClearPhrases, revision = libraryState.revision, count = libraryState.phrases.size,
+                        )
+                        rootSnapshot != null -> rootClearRequest++
+                        else -> confirm = PendingConfirm(ConfirmKind.ClearClipboard, clip = clipboardRead)
+                    }
+                },
                 editorTitle = when {
                     editor == null -> R.string.assist_editor_add_title
                     editor?.id == null -> R.string.assist_editor_add_title
                     else -> R.string.assist_editor_edit_title
                 },
                 onTab = {
-                    tab = it
-                    onTab(it)
-                    undo = null
-                    notice = null
+                    if (tab != it) {
+                        if (it == AssistTab.Clipboard) rootClipboard.resolved = false
+                        tab = it
+                        onTab(it)
+                        undo = null
+                        notice = null
+                    }
                 },
                 onAdd = { openEditor(null, "", "") },
                 onBack = {
@@ -610,8 +775,8 @@ private fun AssistPanelContent(
                     if (mode == AssistMode.Editor) leaveEditor(closePanel = true) else close()
                 },
             )
-            HorizontalDivider()
-            Column(Modifier.weight(1f).fillMaxWidth()) {
+            if (!editing) HorizontalDivider()
+            Column(Modifier.fillMaxWidth().then(if (editing) Modifier else Modifier.weight(1f))) {
                 notice?.let { message ->
                     Text(
                         stringResource(message),
@@ -623,12 +788,14 @@ private fun AssistPanelContent(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Box(Modifier.weight(1f).fillMaxWidth()) {
+                Box(Modifier.fillMaxWidth().then(if (editing) Modifier else Modifier.weight(1f))) {
                     when (mode) {
-                        AssistMode.List -> when (tab) {
+                        AssistMode.List -> SegmentedPageContent(AssistTab.entries, tab, Modifier.fillMaxSize()) { page -> when (page) {
                             AssistTab.Clipboard -> RootClipboardTab(
                                 state = rootClipboard,
-                                onAvailable = { moduleHistory = it },
+                                active = show && tab == AssistTab.Clipboard,
+                                clearRequest = rootClearRequest,
+                                onClearRequestHandled = { rootClearRequest = 0 },
                                 onModal = { moduleModal = it },
                                 onInsert = { insert(it, closeOnSuccess = true) },
                                 onCopy = { copy(it) },
@@ -637,7 +804,6 @@ private fun AssistPanelContent(
                                 onView = { viewerText = it; mode = AssistMode.Viewer },
                             ) { ClipboardTab(
                                 read = clipboardRead,
-                                loading = clipboardLoading,
                                 revealed = revealed,
                                 onReveal = { revealed = true },
                                 onRetry = { readAttempt++ },
@@ -646,6 +812,7 @@ private fun AssistPanelContent(
                                 onPaste = { insert(it, closeOnSuccess = false) },
                                 onSaveAsPhrase = { openEditor(null, it, "") },
                                 onView = { viewerText = it; mode = AssistMode.Viewer },
+                                onDelete = ::removeCurrentClip,
                             ) }
                             AssistTab.Phrases -> key(dragEpoch) {
                                 PhraseTab(
@@ -653,6 +820,17 @@ private fun AssistPanelContent(
                                     ready = libraryReady,
                                     issue = libraryIssue,
                                     emptyAction = { openEditor(null, "", "") },
+                                    emptySuggestions = {
+                                        if (recentEntries.isNotEmpty()) {
+                                            recentEntries.forEach { entry ->
+                                                RecentPhraseRow(entry.preview) { useRecent(entry, ::addRecentPhrase) }
+                                            }
+                                        } else if (ordinarySuggestion != null &&
+                                            working.none { PhraseRules.duplicateKey(it.text) == PhraseRules.duplicateKey(ordinarySuggestion.text) }
+                                        ) {
+                                            RecentPhraseRow(ordinarySuggestion.text) { addRecentPhrase(ordinarySuggestion.text) }
+                                        }
+                                    },
                                     listState = phraseList,
                                     reorderEnabled = !orderSaving,
                                     onInsert = { insert(it, closeOnSuccess = true) },
@@ -686,20 +864,29 @@ private fun AssistPanelContent(
                                     onGripFocuser = { id, requester -> gripFocusers[id] = requester },
                                 )
                             }
-                        }
+                        } }
                         AssistMode.Editor -> {
                             val draft = editor
                             if (draft != null) EditorBody(
                                 draft = draft,
                                 error = validateEditor(draft),
                                 rejection = editorRejection,
-                                saving = saving,
                                 focus = editorFocus,
+                                recent = recentEntries.firstOrNull()?.preview ?: ordinarySuggestion?.text,
+                                onRecent = {
+                                    val entry = recentEntries.firstOrNull()
+                                    if (entry != null) useRecent(entry, ::fillBlankEditor)
+                                    else ordinarySuggestion?.text?.let(::fillBlankEditor)
+                                },
+                                onPaste = {
+                                    val read = reader.read(resumed && (view.hasWindowFocus() || context.hostActivity()?.hasWindowFocus() == true))
+                                    if (read is ClipboardRead.Text) fillBlankEditor(read.text)
+                                    else editorRejection = R.string.assist_clipboard_empty_title
+                                },
                                 onText = { text ->
                                     editorRejection = null
                                     editor = draft.copy(text = text)
                                 },
-                                onSave = { saveEditor() },
                             )
                         }
                         AssistMode.Viewer -> ViewerBody(viewerText)
@@ -707,39 +894,11 @@ private fun AssistPanelContent(
                 }
             }
 
-            if (mode == AssistMode.List && (tab != AssistTab.Clipboard || !moduleHistory)) {
-                AssistFooter(
-                    tab = tab,
-                    issue = libraryIssue,
-                    ready = libraryReady,
-                    clipboardRead = clipboardRead,
-                    phraseCount = libraryState.phrases.size,
-                    undo = undo,
-                    onUndo = { undoDelete() },
-                    onClear = {
-                        confirm = when (tab) {
-                            AssistTab.Clipboard -> PendingConfirm(ConfirmKind.ClearClipboard, clip = clipboardRead)
-                            AssistTab.Phrases -> PendingConfirm(
-                                ConfirmKind.ClearPhrases,
-                                revision = libraryState.revision,
-                                count = libraryState.phrases.size,
-                            )
-                        }
-                    },
-                )
+            if (mode == AssistMode.List && tab == AssistTab.Phrases && undo != null) {
+                AssistUndo(R.string.assist_deleted, "assist-undo-delete", ::undoDelete)
             }
-            if (mode == AssistMode.Editor) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    val draft = editor ?: return@Column
-                    Button(
-                        { saveEditor() },
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("assist-save"),
-                        enabled = !saving && validateEditor(draft) == null,
-                        cornerRadius = 24.dp,
-                        insideMargin = PaddingValues(0.dp),
-                        colors = ButtonDefaults.buttonColorsPrimary(),
-                    ) { Text(stringResource(R.string.assist_save)) }
-                }
+            if (mode == AssistMode.List && tab == AssistTab.Clipboard && rootSnapshot == null && clipboardUndo != null) {
+                AssistUndo(R.string.assist_clipboard_deleted, "assist-clipboard-undo", ::restoreCurrentClip)
             }
         }
     }
@@ -763,6 +922,7 @@ private fun AssistPanelContent(
             val manager = context.getSystemService(ClipboardManager::class.java)
                 ?: throw IllegalStateException("Clipboard manager unavailable")
             manager.clearPrimaryClip()
+            clipboardUndo = null
             clipboardRead = ClipboardRead.Empty
             revealed = false
             notice = R.string.assist_cleared_clipboard
@@ -805,36 +965,83 @@ private fun AssistPanelContent(
 private fun AssistHeader(
     mode: AssistMode,
     tab: AssistTab,
+    canAdd: Boolean,
+    canSave: Boolean,
+    onSave: () -> Unit,
+    clearTag: String,
+    canClear: Boolean,
+    onClear: () -> Unit,
     editorTitle: Int,
     onTab: (AssistTab) -> Unit,
     onAdd: () -> Unit,
     onBack: () -> Unit,
     onClose: () -> Unit,
 ) {
+    val actionSize = 48.dp
+    if (mode == AssistMode.Editor) {
+        Box(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp)) {
+            IconButton(onBack, Modifier.align(Alignment.CenterStart).size(actionSize).testTag("assist-back")) {
+                Icon(SayInIcon.ChevronRight.vector, stringResource(R.string.assist_back),
+                    Modifier.size(20.dp).graphicsLayer { scaleX = -1f })
+            }
+            Text(
+                stringResource(editorTitle),
+                Modifier.align(Alignment.Center).fillMaxWidth().padding(horizontal = 80.dp),
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            TextButton(
+                stringResource(R.string.assist_save), onSave,
+                Modifier.align(Alignment.CenterEnd).testTag("assist-save"),
+                enabled = canSave, cornerRadius = 18.dp, minWidth = 72.dp, minHeight = 36.dp,
+                insideMargin = PaddingValues(horizontal = 12.dp),
+                colors = ButtonDefaults.textButtonColorsPrimary(),
+            )
+        }
+        return
+    }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp),
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (mode == AssistMode.List) {
-            Row(Modifier.weight(1f).height(48.dp).selectableGroup()) {
-                AssistTabButton(R.string.assist_tab_clipboard, tab == AssistTab.Clipboard, "assist-tab-clipboard") {
-                    onTab(AssistTab.Clipboard)
+            SegmentSelector(
+                options = AssistTab.entries,
+                selected = tab,
+                onSelect = onTab,
+                label = { stringResource(if (it == AssistTab.Clipboard) R.string.assist_tab_clipboard else R.string.assist_tab_phrases) },
+                modifier = Modifier.weight(1f).height(48.dp),
+                optionModifier = {
+                    Modifier.testTag(if (it == AssistTab.Clipboard) "assist-tab-clipboard" else "assist-tab-phrases")
+                },
+                shape = CapsuleShapes.Standard,
+            )
+            Spacer(Modifier.width(24.dp))
+            if (tab == AssistTab.Phrases && canAdd) {
+                IconButton(onAdd, Modifier.size(actionSize).testTag("assist-add")) {
+                    Icon(SayInIcon.Plus.vector, stringResource(R.string.assist_add_phrase), Modifier.size(22.dp))
                 }
-                AssistTabButton(R.string.assist_tab_phrases, tab == AssistTab.Phrases, "assist-tab-phrases") {
-                    onTab(AssistTab.Phrases)
-                }
+            } else {
+                Spacer(Modifier.width(actionSize))
             }
-            if (tab == AssistTab.Phrases) {
-                IconButton(onAdd, Modifier.size(48.dp).testTag("assist-add")) {
-                    Icon(VoiceLinkIcon.Plus.vector, stringResource(R.string.assist_add_phrase), Modifier.size(22.dp))
+            if (tab == AssistTab.Clipboard || canAdd) {
+                IconButton(onClear, Modifier.size(actionSize).testTag(clearTag), enabled = canClear) {
+                    Icon(SayInIcon.Clear.vector, stringResource(R.string.assist_clear_all), Modifier.size(20.dp),
+                        tint = if (canClear) MiuixTheme.colorScheme.onSurfaceSecondary
+                               else MiuixTheme.colorScheme.onSurfaceSecondary.copy(alpha = 0.4f))
                 }
+            } else {
+                Spacer(Modifier.width(actionSize))
             }
         } else {
             IconButton(onBack, Modifier.size(48.dp).testTag("assist-back")) {
-                Icon(VoiceLinkIcon.ArrowLeft.vector, stringResource(R.string.assist_back), Modifier.size(22.dp))
+                Icon(SayInIcon.ArrowLeft.vector, stringResource(R.string.assist_back), Modifier.size(22.dp))
             }
             Text(
-                stringResource(if (mode == AssistMode.Editor) editorTitle else R.string.assist_preview_title),
+                stringResource(R.string.assist_preview_title),
                 Modifier.weight(1f).padding(horizontal = 8.dp),
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -842,49 +1049,13 @@ private fun AssistHeader(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        SheetCloseButton(
-            onClose,
-            stringResource(R.string.assist_close),
-            Modifier.testTag("assist-close"),
-        )
-    }
-}
-
-@Composable
-private fun AssistTabButton(label: Int, selected: Boolean, tag: String, onClick: () -> Unit) {
-    val color = MiuixTheme.colorScheme
-    val underline = 3.dp
-    val inset = 10.dp
-    Box(
-        Modifier.height(48.dp).widthIn(min = 64.dp).padding(horizontal = 2.dp)
-            .drawBehind {
-                if (selected) {
-                    val insetPx = inset.toPx()
-                    drawRect(
-                        color.primary,
-                        topLeft = Offset(insetPx, size.height - underline.toPx()),
-                        size = Size((size.width - insetPx * 2).coerceAtLeast(0f), underline.toPx()),
-                    )
-                }
-            }
-            .selectable(selected = selected, role = Role.Tab, onClick = onClick).testTag(tag),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            stringResource(label),
-            modifier = Modifier.padding(horizontal = inset),
-            fontSize = 16.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) color.primary else color.onSurfaceSecondary,
-            maxLines = 1,
-        )
+        SheetCloseButton(onClose, stringResource(R.string.assist_close), Modifier.testTag("assist-close"))
     }
 }
 
 @Composable
 private fun ClipboardTab(
     read: ClipboardRead?,
-    loading: Boolean,
     revealed: Boolean,
     onReveal: () -> Unit,
     onRetry: () -> Unit,
@@ -893,59 +1064,65 @@ private fun ClipboardTab(
     onPaste: (String) -> Unit,
     onSaveAsPhrase: (String) -> Unit,
     onView: (String) -> Unit,
+    onDelete: (ClipboardRead.Text) -> Unit,
 ) {
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(8.dp),
+    ClipboardLoadingTransition(
+        loading = read == null,
+        placeholderCount = 1,
+        modifier = Modifier.fillMaxSize(),
     ) {
-        when (val value = read) {
-            null -> {
-                if (loading) AssistLoading(R.string.assist_reading_clipboard)
-            }
-            ClipboardRead.Empty -> AssistEmpty(
-                R.string.assist_clipboard_empty_title, R.string.assist_clipboard_empty_help,
-                tag = "assist-clipboard-empty",
-            )
-            ClipboardRead.NoText -> AssistEmpty(
-                R.string.assist_clipboard_notext_title, R.string.assist_clipboard_notext_help,
-                tag = "assist-clipboard-notext",
-            )
-            ClipboardRead.TooLong -> AssistEmpty(
-                R.string.assist_clipboard_toolong_title, R.string.assist_clipboard_toolong_help,
-                tag = "assist-clipboard-toolong",
-            )
-            ClipboardRead.Unavailable -> AssistEmpty(
-                R.string.assist_clipboard_unavailable_title, R.string.assist_clipboard_unavailable_help,
-                action = R.string.assist_retry,
-                tag = "assist-clipboard-unavailable",
-                onAction = onRetry,
-            )
-            is ClipboardRead.Invalid -> AssistEmpty(
-                R.string.assist_clipboard_invalid_title,
-                when (value.reason) {
-                    ClipboardInvalidReason.TOO_MANY_CODE_POINTS, ClipboardInvalidReason.TOO_MANY_BYTES -> R.string.assist_invalid_too_long
-                    ClipboardInvalidReason.UNSUPPORTED_CHARACTERS -> R.string.assist_invalid_characters
-                    ClipboardInvalidReason.MALFORMED_UNICODE -> R.string.assist_invalid_unicode
-                },
-                tag = "assist-clipboard-invalid",
-            )
-            is ClipboardRead.Text -> {
-                if (value.sensitive && !revealed) {
-                    SensitiveClipboardRow(onReveal)
-                } else {
-                    AssistRow(
-                        text = value.text,
-                        multiple = value.multiple,
-                        onInsert = { onInsert(value.text) },
-                        menuItems = buildList {
-                            add(DropdownItem(stringResource(R.string.assist_copy), onClick = { onCopy(value.text) }))
-                            add(DropdownItem(stringResource(R.string.assist_paste), onClick = { onPaste(value.text) }))
-                            add(DropdownItem(stringResource(R.string.assist_view_full), onClick = { onView(value.text) }))
-                            if (!value.sensitive) {
-                                add(DropdownItem(stringResource(R.string.assist_save_as_phrase), onClick = { onSaveAsPhrase(value.text) }))
-                            }
-                        },
-                        tag = "assist-clipboard-row",
-                    )
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(8.dp)) {
+            when (val value = read) {
+                null -> Unit
+                ClipboardRead.Empty -> AssistEmpty(
+                    R.string.assist_clipboard_empty_title, R.string.assist_clipboard_empty_help,
+                    tag = "assist-clipboard-empty",
+                )
+                ClipboardRead.NoText -> AssistEmpty(
+                    R.string.assist_clipboard_notext_title, R.string.assist_clipboard_notext_help,
+                    tag = "assist-clipboard-notext",
+                )
+                ClipboardRead.TooLong -> AssistEmpty(
+                    R.string.assist_clipboard_toolong_title, R.string.assist_clipboard_toolong_help,
+                    tag = "assist-clipboard-toolong",
+                )
+                ClipboardRead.Unavailable -> AssistEmpty(
+                    R.string.assist_clipboard_unavailable_title, R.string.assist_clipboard_unavailable_help,
+                    action = R.string.assist_retry,
+                    tag = "assist-clipboard-unavailable",
+                    onAction = onRetry,
+                )
+                is ClipboardRead.Invalid -> AssistEmpty(
+                    R.string.assist_clipboard_invalid_title,
+                    when (value.reason) {
+                        ClipboardInvalidReason.TOO_MANY_CODE_POINTS, ClipboardInvalidReason.TOO_MANY_BYTES -> R.string.assist_invalid_too_long
+                        ClipboardInvalidReason.UNSUPPORTED_CHARACTERS -> R.string.assist_invalid_characters
+                        ClipboardInvalidReason.MALFORMED_UNICODE -> R.string.assist_invalid_unicode
+                    },
+                    tag = "assist-clipboard-invalid",
+                )
+                is ClipboardRead.Text -> {
+                    if (value.sensitive && !revealed) {
+                        SensitiveClipboardRow(onReveal)
+                    } else {
+                        AssistRow(
+                            text = value.text,
+                            multiple = value.multiple,
+                            onSave = if (value.sensitive) null else ({ onSaveAsPhrase(value.text) }),
+                            onDelete = { onDelete(value) },
+                            onInsert = { onInsert(value.text) },
+                            menuItems = buildList {
+                                add(DropdownItem(stringResource(R.string.assist_copy), onClick = { onCopy(value.text) }))
+                                add(DropdownItem(stringResource(R.string.assist_paste), onClick = { onPaste(value.text) }))
+                                add(DropdownItem(stringResource(R.string.assist_view_full), onClick = { onView(value.text) }))
+                                if (!value.sensitive) {
+                                    add(DropdownItem(stringResource(R.string.assist_save_as_phrase), onClick = { onSaveAsPhrase(value.text) }))
+                                }
+                                add(DropdownItem(stringResource(R.string.assist_delete), onClick = { onDelete(value) }))
+                            },
+                            tag = "assist-clipboard-row",
+                        )
+                    }
                 }
             }
         }
@@ -981,6 +1158,7 @@ private fun PhraseTab(
     ready: Boolean,
     issue: Boolean,
     emptyAction: () -> Unit,
+    emptySuggestions: @Composable () -> Unit,
     listState: LazyListState,
     reorderEnabled: Boolean,
     onInsert: (String) -> Unit,
@@ -1004,10 +1182,13 @@ private fun PhraseTab(
         return
     }
     if (phrases.isEmpty()) {
-        AssistEmpty(
-            R.string.assist_no_phrases, R.string.assist_no_phrases_help,
-            action = R.string.assist_add_phrase, tag = "assist-phrases-empty", onAction = emptyAction,
-        )
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+            AssistEmpty(
+                R.string.assist_no_phrases, null,
+                action = R.string.assist_add_phrase, tag = "assist-phrases-empty", onAction = emptyAction,
+            )
+            emptySuggestions()
+        }
         return
     }
     val reorderState = rememberReorderableLazyListState(listState, scrollThreshold = 48.dp) { from, to ->
@@ -1039,6 +1220,7 @@ private fun PhraseTab(
                     total = phrases.size,
                     dragging = dragging,
                     onInsert = { onInsert(phrase.text) },
+                    onEdit = { onEdit(phrase) },
                     menuItems = listOf(
                         DropdownItem(stringResource(R.string.assist_copy), onClick = { onCopy(phrase) }),
                         DropdownItem(stringResource(R.string.assist_paste), onClick = { onPaste(phrase) }),
@@ -1067,6 +1249,7 @@ private fun PhraseRow(
     total: Int,
     dragging: Boolean,
     onInsert: () -> Unit,
+    onEdit: () -> Unit,
     menuItems: List<DropdownItem>,
     gripModifier: Modifier,
     onGripKey: (Int) -> Unit,
@@ -1114,7 +1297,7 @@ private fun PhraseRow(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                VoiceLinkIcon.GripVertical.vector,
+                SayInIcon.GripVertical.vector,
                 reorderLabel,
                 Modifier.size(22.dp),
                 tint = MiuixTheme.colorScheme.onSurfaceSecondary,
@@ -1127,6 +1310,9 @@ private fun PhraseRow(
             modifier = Modifier.weight(1f).testTag("assist-phrase-row"),
             menuItems = menuItems,
             menuTag = "assist-phrase-menu",
+            action = onEdit,
+            actionIcon = SayInIcon.Pencil,
+            actionLabel = R.string.assist_edit,
         )
         LaunchedEffect(gripFocus) { onGripFocuser(gripFocus) }
     }
@@ -1139,19 +1325,126 @@ internal fun AssistRow(
     onInsert: () -> Unit,
     menuItems: List<DropdownItem>,
     tag: String,
+    timestamp: Long? = null,
+    onSave: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
 ) {
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        AssistRowBody(
-            text = text,
-            multiple = multiple,
-            onInsert = onInsert,
-            modifier = Modifier.weight(1f).testTag(tag),
-            menuItems = menuItems,
-            menuTag = "assist-clipboard-menu",
+    val shape = RoundedCornerShape(16.dp)
+    val deleteWidth = 56.dp
+    val density = LocalDensity.current
+    val revealDistance = with(density) { (deleteWidth + 8.dp).toPx() }
+    val maxOverdrag = with(density) { 28.dp.toPx() }
+    val overdragResistance = 0.35f
+    val rawOverdragLimit = maxOverdrag / overdragResistance
+    val maxDragDistance = revealDistance + rawOverdragLimit
+    val flingThreshold = with(density) { 125.dp.toPx() }
+    val canDelete = onDelete != null
+    var dragDistance by remember(tag, text, revealDistance, canDelete) { mutableFloatStateOf(0f) }
+    val haptics = LocalHapticFeedback.current
+    val dragState = rememberDraggableState { delta ->
+        val nextDistance = (dragDistance - delta).coerceIn(-rawOverdragLimit, maxDragDistance)
+        if (dragDistance < revealDistance && nextDistance >= revealDistance) {
+            haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
+        }
+        dragDistance = nextDistance
+    }
+    suspend fun settle(target: Float) {
+        dragState.drag {
+            animate(
+                initialValue = dragDistance,
+                targetValue = target,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMedium,
+                ),
+            ) { value, _ -> dragDistance = value }
+            dragDistance = target
+        }
+    }
+    val scope = rememberCoroutineScope()
+    val dragInteractions = remember { MutableInteractionSource() }
+    val isDragged by dragInteractions.collectIsDraggedAsState()
+    val gesture = if (canDelete) {
+        Modifier.draggable(
+            state = dragState,
+            orientation = Orientation.Horizontal,
+            reverseDirection = LocalLayoutDirection.current == LayoutDirection.Rtl,
+            interactionSource = dragInteractions,
+            onDragStopped = { velocity ->
+                val shouldReveal = when {
+                    dragDistance <= 0f -> false
+                    dragDistance >= revealDistance -> true
+                    velocity <= -flingThreshold -> true
+                    velocity >= flingThreshold -> false
+                    else -> dragDistance >= revealDistance / 2f
+                }
+                settle(if (shouldReveal) revealDistance else 0f)
+            },
         )
+    } else Modifier
+    Box(Modifier.fillMaxWidth().padding(vertical = 2.dp).clipToBounds().then(gesture)) {
+        if (onDelete != null) {
+            val canPressDelete by remember(tag, text, revealDistance, canDelete) {
+                derivedStateOf { !isDragged && dragDistance == revealDistance }
+            }
+            Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterEnd) {
+                val actionModifier = Modifier.size(deleteWidth)
+                IconButton(
+                    onClick = {
+                        scope.launch { settle(0f) }
+                        onDelete()
+                    },
+                    modifier = if (canPressDelete) actionModifier.testTag("assist-clipboard-delete")
+                               else actionModifier.semantics { hideFromAccessibility() },
+                    enabled = canPressDelete,
+                ) {
+                    Box(
+                        Modifier.size(48.dp)
+                            .graphicsLayer {
+                                val revealProgress = (dragDistance / revealDistance).coerceIn(0f, 1f)
+                                val overdragProgress = ((dragDistance - revealDistance) /
+                                    (maxDragDistance - revealDistance)).coerceIn(0f, 1f)
+                                val scale = 0.74f + 0.34f * revealProgress - 0.18f * overdragProgress
+                                scaleX = scale
+                                scaleY = scale
+                                alpha = revealProgress
+                            }
+                            .background(MiuixTheme.colorScheme.error, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            SayInIcon.Clear.vector,
+                            stringResource(R.string.assist_delete),
+                            Modifier.size(22.dp),
+                            tint = MiuixTheme.colorScheme.onError,
+                        )
+                    }
+                }
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = if (canDelete) deleteWidth else 48.dp)
+                .offset {
+                    val reveal = dragDistance.coerceIn(0f, revealDistance)
+                    val overdrag = (dragDistance - reveal) * overdragResistance
+                    IntOffset(-(reveal + overdrag).roundToInt(), 0)
+                }
+                .clip(shape).background(MiuixTheme.colorScheme.surface),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AssistRowBody(
+                text = text,
+                multiple = multiple,
+                onInsert = onInsert,
+                modifier = Modifier.weight(1f).testTag(tag),
+                menuItems = menuItems,
+                menuTag = "assist-clipboard-menu",
+                timestamp = timestamp,
+                action = onSave,
+                actionIcon = SayInIcon.BookmarkPlus,
+                actionLabel = R.string.assist_save_as_phrase,
+            )
+        }
     }
 }
 
@@ -1163,6 +1456,10 @@ private fun AssistRowBody(
     modifier: Modifier,
     menuItems: List<DropdownItem>,
     menuTag: String,
+    timestamp: Long? = null,
+    action: (() -> Unit)? = null,
+    actionIcon: SayInIcon = SayInIcon.Plus,
+    actionLabel: Int = R.string.assist_add_phrase,
 ) {
     val insertLabel = stringResource(R.string.assist_insert_action)
     val moreLabel = stringResource(R.string.assist_more_for, text)
@@ -1173,7 +1470,11 @@ private fun AssistRowBody(
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.Center,
     ) {
-        Text(text, fontSize = 16.sp, lineHeight = 24.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(text, fontSize = 16.sp, lineHeight = 22.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (timestamp != null) Text(
+            DateUtils.getRelativeTimeSpanString(timestamp, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString(),
+            fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
         if (multiple) Text(
             stringResource(R.string.assist_multiple_note),
             fontSize = 12.sp,
@@ -1181,13 +1482,18 @@ private fun AssistRowBody(
             maxLines = 1,
         )
     }
+    if (action != null) {
+        IconButton(action, Modifier.size(48.dp).testTag("$menuTag-primary")) {
+            Icon(actionIcon.vector, stringResource(actionLabel), Modifier.size(20.dp), tint = MiuixTheme.colorScheme.primary)
+        }
+    }
     // The same Miuix icon-dropdown the page's overflow button uses, so the menu motion matches.
     WindowIconDropdownMenu(
         DropdownEntry(menuItems),
         Modifier.size(48.dp).testTag(menuTag).semantics { contentDescription = moreLabel },
         minHeight = 48.dp, minWidth = 48.dp,
     ) {
-        Icon(VoiceLinkIcon.More.vector, null, Modifier.size(22.dp))
+        Icon(SayInIcon.More.vector, null, Modifier.size(22.dp))
     }
 }
 
@@ -1196,57 +1502,96 @@ private fun EditorBody(
     draft: EditorDraft,
     error: Int?,
     rejection: Int?,
-    saving: Boolean,
     focus: FocusRequester,
+    recent: String?,
+    onRecent: () -> Unit,
+    onPaste: () -> Unit,
     onText: (String) -> Unit,
-    onSave: () -> Unit,
 ) {
-    val shownError = rejection ?: error
+    val shownError = rejection ?: error?.takeUnless { it == R.string.assist_phrase_empty }
     val counter = with(draft.text) { codePointCount(0, length) }
     val keyboard = LocalSoftwareKeyboardController.current
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Text(stringResource(R.string.assist_phrase_label), fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
-        Spacer(Modifier.height(8.dp))
-        BasicTextField(
-            value = draft.text,
-            onValueChange = onText,
-            modifier = Modifier.fillMaxWidth().weight(1f).focusRequester(focus)
-                .clip(RoundedCornerShape(16.dp)).background(MiuixTheme.colorScheme.background)
-                .padding(12.dp).testTag("assist-editor-field"),
-            textStyle = MiuixTheme.textStyles.main.copy(fontSize = 16.sp, lineHeight = 24.sp, color = MiuixTheme.colorScheme.onSurface),
-            cursorBrush = SolidColor(MiuixTheme.colorScheme.primary),
-            decorationBox = { inner ->
-                Box(Modifier.fillMaxSize()) {
-                    if (draft.text.isEmpty()) Text(
-                        stringResource(R.string.assist_phrase_placeholder),
-                        fontSize = 16.sp,
-                        color = MiuixTheme.colorScheme.onSurfaceSecondary,
-                    )
-                    inner()
-                }
-            },
-        )
-        Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                shownError?.let { stringResource(it) }.orEmpty(),
-                Modifier.weight(1f).testTag("assist-editor-error").semantics { liveRegion = LiveRegionMode.Polite },
-                fontSize = 12.sp,
-                color = if (shownError != null) errorColor() else MiuixTheme.colorScheme.onSurfaceSecondary,
+    val colors = MiuixTheme.colorScheme
+    val fieldLabel = stringResource(R.string.assist_phrase_label)
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = 20.dp,
+            insideMargin = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            colors = CardDefaults.defaultColors(color = colors.surface),
+        ) {
+            BasicTextField(
+                value = draft.text,
+                onValueChange = onText,
+                modifier = Modifier.fillMaxWidth().focusRequester(focus).testTag("assist-editor-field")
+                    .semantics { contentDescription = fieldLabel },
+                minLines = 3,
                 maxLines = 3,
+                textStyle = MiuixTheme.textStyles.main.copy(fontSize = 16.sp, lineHeight = 24.sp, color = colors.onSurface),
+                cursorBrush = SolidColor(colors.primary),
+                decorationBox = { inner ->
+                    Box(Modifier.fillMaxWidth()) {
+                        if (draft.text.isEmpty()) Text(
+                            stringResource(R.string.assist_phrase_placeholder),
+                            fontSize = 16.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceSecondary,
+                        )
+                        inner()
+                    }
+                },
             )
-            Text(
-                stringResource(R.string.assist_counter, counter, PhraseRules.LIMIT_CODE_POINTS),
-                Modifier.testTag("assist-editor-counter"),
-                fontSize = 12.sp,
-                color = MiuixTheme.colorScheme.onSurfaceSecondary,
-            )
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    shownError?.let { stringResource(it) }.orEmpty(),
+                    Modifier.weight(1f).testTag("assist-editor-error").semantics { liveRegion = LiveRegionMode.Polite },
+                    fontSize = 12.sp,
+                    color = if (shownError != null) errorColor() else MiuixTheme.colorScheme.onSurfaceSecondary,
+                    maxLines = 3,
+                )
+                Text(
+                    stringResource(R.string.assist_counter, counter, PhraseRules.LIMIT_CODE_POINTS),
+                    Modifier.testTag("assist-editor-counter"),
+                    fontSize = 12.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceSecondary,
+                )
+            }
+        }
+        if (draft.text.isBlank()) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PhraseEditorAction(stringResource(R.string.assist_paste), SayInIcon.ClipboardPlain, onPaste,
+                    Modifier.testTag("assist-editor-paste"))
+                if (recent != null) PhraseEditorAction(recent, SayInIcon.BookmarkPlus, onRecent, Modifier.weight(1f, fill = false))
+            }
         }
         LaunchedEffect(focus) {
             withFrameNanos { }
-            runCatching { focus.requestFocus() }
-            keyboard?.show()
+            if (focus.requestFocus()) {
+                withFrameNanos { }
+                keyboard?.show()
+            }
         }
+    }
+}
+
+@Composable
+private fun PhraseEditorAction(text: String, icon: SayInIcon, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = MiuixTheme.colorScheme
+    Button(
+        onClick = onClick,
+        modifier = modifier,
+        cornerRadius = 18.dp,
+        minWidth = 0.dp,
+        minHeight = 36.dp,
+        insideMargin = PaddingValues(horizontal = 12.dp),
+        colors = ButtonDefaults.buttonColors(color = colors.surface, contentColor = colors.onSurface),
+    ) {
+        Icon(icon.vector, null, Modifier.size(16.dp), tint = colors.primary)
+        Spacer(Modifier.width(6.dp))
+        Text(text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -1262,21 +1607,14 @@ private fun ViewerBody(text: String) {
 }
 
 @Composable
-private fun AssistFooter(
-    tab: AssistTab,
-    issue: Boolean,
-    ready: Boolean,
-    clipboardRead: ClipboardRead?,
-    phraseCount: Int,
-    undo: PhraseUndo?,
+internal fun AssistUndo(
+    message: Int,
+    tag: String,
     onUndo: () -> Unit,
-    onClear: () -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth()) {
-        undo?.let {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    stringResource(R.string.assist_deleted),
+                    stringResource(message),
                     Modifier.weight(1f).testTag("assist-undo-notice"),
                     fontSize = 13.sp,
                     color = MiuixTheme.colorScheme.onSurfaceSecondary,
@@ -1284,17 +1622,30 @@ private fun AssistFooter(
                 TextButton(
                     stringResource(R.string.assist_undo),
                     onUndo,
-                    Modifier.heightIn(min = 48.dp).testTag("assist-undo-delete"),
+                    Modifier.heightIn(min = 48.dp).testTag(tag),
                     minHeight = 48.dp,
                     colors = buttonTextColors(),
                 )
-            }
+    }
+}
+
+@Composable
+private fun RecentPhraseRow(
+    text: String,
+    label: Int = R.string.assist_save_as_phrase,
+    icon: SayInIcon = SayInIcon.BookmarkPlus,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(16.dp))
+            .background(MiuixTheme.colorScheme.surface).clickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text, Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 8.dp),
+            fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        IconButton(onClick, Modifier.size(48.dp)) {
+            Icon(icon.vector, stringResource(label), Modifier.size(20.dp), tint = MiuixTheme.colorScheme.primary)
         }
-        val enabled = when (tab) {
-            AssistTab.Clipboard -> clipboardRead is ClipboardRead.Text || clipboardRead == ClipboardRead.NoText
-            AssistTab.Phrases -> ready && !issue && phraseCount > 0
-        }
-        AssistClearAction(enabled, "assist-clear", onClear)
     }
 }
 

@@ -5,6 +5,7 @@ use rustls::{
     ServerConfig,
     pki_types::{CertificateDer, PrivatePkcs8KeyDer},
 };
+use sayin_receiver::{ledger::Protector, windows_input::Dpapi};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -14,7 +15,6 @@ use std::{
 };
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
-use voicelink_receiver::{ledger::Protector, windows_input::Dpapi};
 use zeroize::{Zeroize, Zeroizing};
 
 #[derive(Serialize, Deserialize)]
@@ -47,7 +47,7 @@ impl HostIdentity {
     pub fn open(directory: &Path, paired_devices: u32) -> Result<Self> {
         let path = directory.join("host-identity.dpapi");
         let ledger_key = fs::read(directory.join("receiver-key.dpapi"))?;
-        let ledger_key_fingerprint = voicelink_pairing::fingerprint(&ledger_key);
+        let ledger_key_fingerprint = sayin_pairing::fingerprint(&ledger_key);
         let material = if path.exists() {
             let mut bytes = Vec::new();
             fs::File::open(&path)?.take(16385).read_to_end(&mut bytes)?;
@@ -76,9 +76,7 @@ impl HostIdentity {
             params.not_before = OffsetDateTime::now_utc() - Duration::days(1);
             params.not_after = OffsetDateTime::now_utc() + Duration::days(3650);
             params.distinguished_name = DistinguishedName::new();
-            params
-                .distinguished_name
-                .push(DnType::CommonName, "VoiceLink");
+            params.distinguished_name.push(DnType::CommonName, "SayIn");
             let certificate = params
                 .self_signed(&key)
                 .map_err(|_| Error::Protocol("CERTIFICATE_CREATE_FAILED"))?;

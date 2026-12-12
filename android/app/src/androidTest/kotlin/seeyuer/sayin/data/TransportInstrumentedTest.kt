@@ -31,7 +31,7 @@ class TransportInstrumentedTest {
                 target.getSharedPreferences(namespace + name, mode)
         }
         val sessions = java.util.concurrent.atomic.AtomicReference<String>()
-        fun repository() = VoiceLinkRepository(context, HostDiscovery { _, _ -> emptyList() },
+        fun repository() = SayInRepository(context, HostDiscovery { _, _ -> emptyList() },
             sessionObserved = { _, session -> sessions.set(session) })
         var client = repository()
         try {
@@ -51,7 +51,7 @@ class TransportInstrumentedTest {
             val store = ProtectedStore(context)
             val operation = JSONObject().put("kind", "text").put("src", "manual").put("text", body)
             client.close()
-            val database = androidx.room.Room.databaseBuilder(context, OutboxDatabase::class.java, "outbox.db").build()
+            val database = androidx.room.Room.databaseBuilder(context, OutboxDatabase::class.java, "sayin-outbox.db").build()
             try {
                 database.outbox().insert(OutboxItem(id, host, pair, scope.target,
                     store.encrypt(host, pair, operation.toString().toByteArray()), body.toByteArray().size,
@@ -91,8 +91,8 @@ class TransportInstrumentedTest {
             assertEquals(body, delivered.historyText[key])
         } finally {
             client.close()
-            target.deleteDatabase(namespace + "outbox.db")
-            target.deleteSharedPreferences(namespace + "paired_host")
+            target.deleteDatabase(namespace + "sayin-outbox.db")
+            target.deleteSharedPreferences(namespace + "sayin_paired_host")
         }
     }
 
@@ -104,14 +104,14 @@ class TransportInstrumentedTest {
         val keepUpgradeFixture = args.getString("keepUpgradeFixture") == "true"
         check(!keepUpgradeFixture || target.packageName == "seeyuer.sayin.imagetest")
         val namespace = if (keepUpgradeFixture) "v2-upgrade-" else "transport-test-${UUID.randomUUID()}-"
-        check(!keepUpgradeFixture || !target.getDatabasePath(namespace + "outbox.db").exists())
+        check(!keepUpgradeFixture || !target.getDatabasePath(namespace + "sayin-outbox.db").exists())
         // This test never reads or replaces the user's paired computer or Outbox.
         val context = object : ContextWrapper(target) {
             override fun getApplicationContext(): Context = this
             override fun getDatabasePath(name: String) = target.getDatabasePath(namespace + name)
             override fun getSharedPreferences(name: String, mode: Int) = target.getSharedPreferences(namespace + name, mode)
         }
-        var repository = VoiceLinkRepository(context, HostDiscovery { _, _ -> emptyList() })
+        var repository = SayInRepository(context, HostDiscovery { _, _ -> emptyList() })
         var verified = false
         try {
             suspend fun waitFor(predicate: (ClientState) -> Boolean): ClientState = withTimeout(15000) {
@@ -148,7 +148,7 @@ class TransportInstrumentedTest {
                     delay(20)
                 }
             }
-            SQLiteDatabase.openDatabase(context.getDatabasePath("outbox.db").path, null, SQLiteDatabase.OPEN_READONLY).use { database ->
+            SQLiteDatabase.openDatabase(context.getDatabasePath("sayin-outbox.db").path, null, SQLiteDatabase.OPEN_READONLY).use { database ->
                 database.rawQuery("SELECT ciphertext FROM speaking_draft WHERE id=1", null).use { row ->
                     assertTrue(row.moveToFirst())
                     assertFalse(row.getBlob(0).toString(Charsets.UTF_8).contains("{ENTER}"))
@@ -209,7 +209,7 @@ class TransportInstrumentedTest {
             val rejected = JSONObject(established.json.toString())
                 .put("pair_id", UUID.randomUUID().toString())
             pairingStore.saveCandidate(rejected)
-            repository = VoiceLinkRepository(context, HostDiscovery { _, _ -> emptyList() })
+            repository = SayInRepository(context, HostDiscovery { _, _ -> emptyList() })
             assertEquals(heldId, repository.loadSpeakingDraft()?.requestId)
             waitFor { it.connection == Connection.OFFLINE && it.pairingRecoveryPending }
             repository.foreground(true)
@@ -227,7 +227,7 @@ class TransportInstrumentedTest {
             // the phone never received paired. A normal pinned hello must
             // promote exactly this credential and reconnect to its old Outbox.
             pairingStore.saveCandidate(established.json)
-            repository = VoiceLinkRepository(context, HostDiscovery { _, _ -> emptyList() })
+            repository = SayInRepository(context, HostDiscovery { _, _ -> emptyList() })
             waitFor { it.connection == Connection.OFFLINE && it.pairingRecoveryPending }
             assertFalse(repository.state.value.paired)
             repository.foreground(true)
@@ -298,14 +298,14 @@ class TransportInstrumentedTest {
             // Namespaced fixture files only. Keystore keys are never deleted.
             delay(200)
             if (!keepUpgradeFixture || !verified) {
-                target.deleteDatabase(namespace + "outbox.db")
-                target.getSharedPreferences(namespace + "paired_host", Context.MODE_PRIVATE).edit().clear().commit()
+                target.deleteDatabase(namespace + "sayin-outbox.db")
+                target.getSharedPreferences(namespace + "sayin_paired_host", Context.MODE_PRIVATE).edit().clear().commit()
             }
         }
     }
 }
 
-internal fun VoiceLinkRepository.send(
+internal fun SayInRepository.send(
     text: String,
     id: String,
     scope: ReceptionScope? = state.value.receptionScope,

@@ -6,14 +6,14 @@ SayIn's own source code and documentation are licensed under the root [MIT licen
 
 - Upstream: <https://github.com/tabler/tabler-icons>, v3.51.0.
 - License: MIT, copyright Paweł Kuna.
-- Android SVGs and generated vectors: [license](android/design/tabler/LICENSE), [source hashes](android/design/tabler/provenance.json).
+- Android runtime icons are supplied by [IconKit Tabler Outline 0.1.0](https://central.sonatype.com/artifact/io.github.jinghu-moon/iconkit-tabler-outline/0.1.0), which bundles the Tabler v3.55.0 MIT notice. Earlier Android SVGs are archived with their [license](android/design/tabler/LICENSE) and [source hashes](android/design/tabler/provenance.json).
 - The Android `sayin-broom.svg` and `sayin-text-send.svg` are SayIn icons distributed under the root [MIT license](LICENSE).
-- HTML prototype icons: [license](docs/demos/Tabler-LICENSE), [source hashes](docs/demos/voicelink-desktop.assets.json).
+- HTML prototype icons: [license](docs/demos/Tabler-LICENSE), [source hashes](docs/demos/sayin-desktop.assets.json).
 - Desktop attribution: [license](desktop/assets/LICENSE.tabler). Runtime component icons are provided by Yue.
 
 ## Lobe Icons
 
-The Doubao, Qwen, Hunyuan, Tencent Cloud, Meta, Sub2API, New API, Mistral, Gemini, Kimi, Z.ai, and Bilibili Index brand marks in Android settings use artwork from <https://github.com/lobehub/lobe-icons>. [MIT license and copyright](android/app/src/main/assets/licenses/lobe-icons/LICENSE.txt).
+Android settings use [IconKit Lobe Icons 0.1.0](https://central.sonatype.com/artifact/io.github.jinghu-moon/iconkit-lobe-icons/0.1.0) for service provider logos, model source logos, and model watermarks. The artifact includes the [Lobe Icons](https://github.com/lobehub/lobe-icons) MIT license and trademark notice.
 
 ## Gradle Wrapper
 
@@ -22,6 +22,10 @@ The wrapper scripts and JAR in `android/` originate from Gradle and retain the A
 ## Local translation
 
 llama.cpp / ggml is pinned to `32bdc3a89e6528d3e419024c833c5dabf32c7541` under MIT. The Hy-MT3 and Index-Translate weights are licensed under Apache-2.0 at the revisions in `android/translation-artifacts.json`. Verification APKs bundle the pinned Hy-MT3 1.8B weights. Full license texts and runtime notices are in the generated Android assets. [Translation notices](docs/licenses/translation/THIRD-PARTY-NOTICES.txt)
+
+## Local punctuation
+
+The bundled `android/app/src/main/assets/punctuation/punc-l1.int8.onnx` and `vocab.txt` are derived from MiniRBT-H256 (<https://huggingface.co/hfl/minirbt-h256>), distilled from FireRedPunc (<https://huggingface.co/FireRedTeam/FireRedPunc>) on KdConv text, all under the Apache License 2.0, plus CC0-1.0 Common Voice sentence text; see the [license](android/app/src/main/assets/punctuation/LICENSE) and [model notes](android/app/src/main/assets/punctuation/README.md). The JNI binding compiles against the ONNX Runtime C API header (MIT, [license](android/app/src/main/cpp/onnxruntime/LICENSE)) and uses the `libonnxruntime.so` shipped in the sherpa-onnx AAR.
 
 ## Build dependencies
 

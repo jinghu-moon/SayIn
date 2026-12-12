@@ -1,6 +1,6 @@
 //! Background-only history image reads. Never runs from GPUI render or on the
 //! ledger coordinator. The caller bounds concurrency and visible cache entries.
-use voicelink_receiver::{Error, Result, windows_input::Dpapi, worker::Receiver};
+use sayin_receiver::{Error, Result, windows_input::Dpapi, worker::Receiver};
 use yue_component::{ImagePreviewImage, ImagePreviewLimits};
 
 pub(crate) async fn bytes(receiver: &Receiver, order: i64) -> Result<zeroize::Zeroizing<Vec<u8>>> {
@@ -48,11 +48,11 @@ async fn decode_preview(
 pub(crate) async fn copy(
     receiver: &Receiver,
     order: i64,
-    owner: &voicelink_receiver::windows_clipboard::ClipboardOwner,
+    owner: &sayin_receiver::windows_clipboard::ClipboardOwner,
 ) -> Result<()> {
     let bytes = bytes(receiver, order).await?;
-    let image = voicelink_receiver::images::payload::prepare(&bytes).map_err(Error::Protocol)?;
-    voicelink_receiver::windows_clipboard::publish(owner.window(), &image, || true).map_err(
+    let image = sayin_receiver::images::payload::prepare(&bytes).map_err(Error::Protocol)?;
+    sayin_receiver::windows_clipboard::publish(owner.window(), &image, || true).map_err(
         |failure| {
             Error::Protocol(if failure.clipboard_changed {
                 "CLIPBOARD_CHANGED_NOT_COPIED"

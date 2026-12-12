@@ -1,10 +1,10 @@
 //! Read-only native preflight probe. Never executes input or opens production data.
-use uuid::Uuid;
-use voicelink_receiver::{
+use sayin_receiver::{
     protocol::{Operation, Submit, TextSource},
     windows_input::{NativeInput, open_ledger},
     worker::InputAdapter,
 };
+use uuid::Uuid;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use windows::Win32::{
@@ -31,7 +31,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             elevation.TokenIsElevated != 0
         );
     }
-    let directory = std::env::temp_dir().join(format!("voicelink-preflight-{}", Uuid::new_v4()));
+    let directory = std::env::temp_dir().join(format!("sayin-preflight-{}", Uuid::new_v4()));
     std::fs::create_dir(&directory)?;
     let mut ledger = open_ledger(&directory)?;
     let device = Uuid::new_v4().to_string();

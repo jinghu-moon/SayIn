@@ -35,9 +35,11 @@ import seeyuer.sayin.R
 import seeyuer.sayin.data.CLEAR_TARGET_CHECK_TIMEOUT_MS
 import seeyuer.sayin.data.ClearTargetPhase
 import seeyuer.sayin.data.ClientState
-import seeyuer.sayin.data.VoiceLinkRepository
+import seeyuer.sayin.data.DesktopInputAction
+import seeyuer.sayin.data.SayInRepository
 import seeyuer.sayin.data.receptionScope
 import seeyuer.sayin.data.selectedTarget
+import seeyuer.sayin.data.supports
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Text
@@ -47,9 +49,10 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 @Composable
 internal fun ClearTargetSheet(
     id: String?,
+    action: DesktopInputAction,
     state: ClientState,
     available: Boolean,
-    repository: VoiceLinkRepository?,
+    repository: SayInRepository?,
     onIdChange: (String?) -> Unit,
 ) {
     val scope = state.receptionScope
@@ -58,6 +61,7 @@ internal fun ClearTargetSheet(
     val observedApplication = remember(id) { state.foregroundApplication?.name }
     val current = state.clearTarget?.takeIf { it.id == id }
     val phase = current?.phase
+    val submit = action == DesktopInputAction.Submit
     val context = LocalContext.current
     val feedbackMillis = LocalAccessibilityManager.current
         ?.calculateRecommendedTimeoutMillis(1_200, containsText = true, containsControls = true) ?: 1_200L
@@ -75,7 +79,7 @@ internal fun ClearTargetSheet(
         }
     }
     LaunchedEffect(id, phase) {
-        if (id != null && phase == ClearTargetPhase.Uncertain) {
+        if (!submit && id != null && phase == ClearTargetPhase.Uncertain) {
             Toast.makeText(context, R.string.clear_target_unknown, Toast.LENGTH_SHORT).show()
             onIdChange(null)
         }
@@ -106,16 +110,20 @@ internal fun ClearTargetSheet(
     val canClear = available && !invalidated && !checkTimedOut && !confirmed && phase == ClearTargetPhase.Ready
     val message = when {
         invalidated -> R.string.clear_target_changed
-        !state.clearTargetSupported && !confirmed -> if (state.ready) R.string.clear_target_update else R.string.clear_target_offline
+        !state.supports(action) && !confirmed -> if (state.ready) R.string.clear_target_update else R.string.clear_target_offline
         !confirmed && busyWithDifferentRequest -> R.string.clear_target_busy
         timedOut || phase == ClearTargetPhase.Ready && checkTimedOut -> R.string.clear_target_timeout
-        phase == ClearTargetPhase.Ready -> R.string.clear_target_confirm_help
+        phase == ClearTargetPhase.Ready -> if (submit) R.string.submit_target_confirm_help else R.string.clear_target_confirm_help
         phase == ClearTargetPhase.Executing -> R.string.clear_target_executing
         phase == ClearTargetPhase.Cleared -> R.string.clear_target_cleared
+        phase == ClearTargetPhase.ClearRequested -> R.string.clear_target_requested
+        phase == ClearTargetPhase.SubmitRequested -> R.string.submit_target_requested
         phase == ClearTargetPhase.Empty -> R.string.clear_target_empty
-        phase == ClearTargetPhase.Unknown || phase == ClearTargetPhase.Uncertain -> R.string.clear_target_unknown
+        phase == ClearTargetPhase.Unknown || phase == ClearTargetPhase.Uncertain ->
+            if (submit) R.string.submit_target_unknown else R.string.clear_target_unknown
         phase == ClearTargetPhase.Rejected -> when (current.reason) {
-            "CLEAR_CHANGED", "clear_target_changed", "clear_expired", "FOCUS_CHANGED" -> R.string.clear_target_changed
+            "CLEAR_CHANGED", "clear_target_changed", "clear_expired", "FOCUS_CHANGED", "submit_target_changed" -> R.string.clear_target_changed
+            "SUBMIT_UNSUPPORTED" -> R.string.submit_target_unsupported
             "CLEAR_BUSY" -> R.string.clear_target_busy
             "CLEAR_PAUSED" -> R.string.clear_target_offline
             "CLEAR_INACTIVE_DEVICE" -> R.string.clear_target_inactive_device
@@ -124,17 +132,19 @@ internal fun ClearTargetSheet(
                 R.string.clear_target_windows_terminal
             } else R.string.clear_target_unsupported_application
             "CLEAR_UNSUPPORTED_TERMINAL" -> R.string.clear_target_unsupported
-            "CLEAR_PASSWORD", "CLEAR_READ_ONLY" -> R.string.clear_target_protected
+            "CLEAR_PASSWORD", "CLEAR_READ_ONLY", "SUBMIT_PASSWORD", "SUBMIT_READ_ONLY" -> R.string.clear_target_protected
+            "CLEAR_IME_COMPOSING", "SUBMIT_IME_COMPOSING", "clear_ime_composing", "submit_ime_composing" ->
+                R.string.desktop_input_ime_composing
             "clear_failed" -> R.string.clear_target_failed
             "clear_selection_failed" -> R.string.clear_target_selection_failed
             "CLEAR_TIMEOUT" -> R.string.clear_target_timeout
-            "NO_FOREGROUND_TARGET" -> R.string.clear_target_focus
-            else -> R.string.clear_target_unavailable
+            "NO_FOREGROUND_TARGET", "CLEAR_NO_INPUT", "SUBMIT_NO_INPUT" -> R.string.clear_target_focus
+            else -> if (submit) R.string.submit_target_unavailable else R.string.clear_target_unavailable
         }
         confirmed -> R.string.clear_target_executing
         else -> R.string.clear_target_checking
     }
-    val canRecheck = state.clearTargetSupported && scope != null && !busyWithDifferentRequest &&
+    val canRecheck = state.supports(action) && scope != null && !busyWithDifferentRequest &&
         ((!confirmed && (invalidated || timedOut || phase == ClearTargetPhase.Ready && checkTimedOut)) ||
             phase == ClearTargetPhase.Rejected)
     OverlayBottomSheet(insideMargin = AppSheetInsideMargin, show = id != null && available, onDismissRequest = { onIdChange(null) }) {
@@ -142,7 +152,7 @@ internal fun ClearTargetSheet(
             Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text(stringResource(R.string.clear_target_title), fontSize = 20.sp, fontWeight = FontWeight.SemiBold,
+            Text(stringResource(if (submit) R.string.submit_target_title else R.string.clear_target_title), fontSize = 20.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.focusRequester(titleFocus).focusable().semantics { heading() })
             LaunchedEffect(id) { titleFocus.requestFocus() }
             computer?.let { Text(stringResource(R.string.clear_target_computer, it)) }
@@ -157,7 +167,7 @@ internal fun ClearTargetSheet(
                         onClick = {
                             val next = java.util.UUID.randomUUID().toString()
                             onIdChange(next)
-                            repository?.prepareClear(next, scope)
+                            repository?.prepareDesktopInput(next, scope, action)
                         },
                         modifier = Modifier.weight(1f), minHeight = 48.dp,
                     ) { Text(stringResource(R.string.clear_target_recheck)) }
@@ -170,13 +180,13 @@ internal fun ClearTargetSheet(
                             }
                         },
                         enabled = canClear,
-                        modifier = Modifier.weight(1f).testTag("clear-target-confirm"),
+                        modifier = Modifier.weight(1f).testTag(if (submit) "submit-target-confirm" else "clear-target-confirm"),
                         minHeight = 48.dp,
                         colors = ButtonDefaults.buttonColors(
                             color = MiuixTheme.colorScheme.error,
                             contentColor = MiuixTheme.colorScheme.onError,
                         ),
-                    ) { Text(stringResource(R.string.clear_target_confirm)) }
+                    ) { Text(stringResource(if (submit) R.string.submit_target_confirm else R.string.clear_target_confirm)) }
                 }
             }
         }

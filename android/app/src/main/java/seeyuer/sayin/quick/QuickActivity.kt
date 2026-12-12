@@ -27,9 +27,9 @@ import seeyuer.sayin.MainActivity
 import seeyuer.sayin.SayInApplication
 import seeyuer.sayin.designsystem.Appearance
 import seeyuer.sayin.designsystem.AppearanceMode
-import seeyuer.sayin.designsystem.VoiceLinkTheme
+import seeyuer.sayin.designsystem.SayInTheme
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import seeyuer.sayin.ui.VoiceLinkApp
+import seeyuer.sayin.ui.SayInApp
 
 internal val QuickWindowHorizontalMargin = 12.dp
 
@@ -68,10 +68,10 @@ class QuickActivity : AppCompatActivity() {
                 AppearanceMode.DARK -> true
                 AppearanceMode.SYSTEM -> isSystemInDarkTheme()
             }
-            VoiceLinkTheme(dark = dark) {
+            SayInTheme(dark = dark) {
                 Box(Modifier.fillMaxWidth().height(cardHeight)
                     .clip(RoundedCornerShape(28.dp)).background(MiuixTheme.colorScheme.background)) {
-                    VoiceLinkApp(quick = true, autoRecordVersion = autoRecordVersion, onExpand = { settings ->
+                    SayInApp(quick = true, autoRecordVersion = autoRecordVersion, onExpand = { settings ->
                         QuickEntryService.startIfEnabled(this@QuickActivity)
                         startActivity(Intent(this@QuickActivity, MainActivity::class.java)
                             .putExtra(MainActivity.OPEN_SETTINGS, settings?.name)

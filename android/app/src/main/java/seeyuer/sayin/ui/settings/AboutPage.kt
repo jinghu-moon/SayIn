@@ -32,8 +32,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import seeyuer.sayin.BuildConfig
 import seeyuer.sayin.R
-import seeyuer.sayin.designsystem.YuePalette
-import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
+import seeyuer.miuix.theme.YuePalette
+import seeyuer.sayin.designsystem.icon.SayInIcon
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
@@ -53,9 +53,9 @@ internal fun AboutPage(
     Column(modifier.fillMaxWidth().verticalScroll(scroll).padding(horizontal = 16.dp)) {
         AboutBrand(Modifier.fillMaxWidth().padding(top = 40.dp, bottom = 32.dp))
         Card(Modifier.fillMaxWidth(), cornerRadius = 24.dp, insideMargin = PaddingValues(0.dp)) {
-            AboutLink(R.string.settings_about_help, VoiceLinkIcon.HelpCircle, onClick = onOpenHelp)
+            AboutLink(R.string.settings_about_help, SayInIcon.HelpCircle, onClick = onOpenHelp)
             AboutLinkDivider()
-            AboutLink(R.string.settings_about_homepage, VoiceLinkIcon.World, external = true) {
+            AboutLink(R.string.settings_about_homepage, SayInIcon.World, external = true) {
                 try {
                     uriHandler.openUri("https://github.com/jinghu-moon/SayIn")
                 } catch (_: IllegalArgumentException) {
@@ -65,10 +65,10 @@ internal fun AboutPage(
         }
         Spacer(Modifier.height(12.dp))
         Card(Modifier.fillMaxWidth(), cornerRadius = 24.dp, insideMargin = PaddingValues(0.dp)) {
-            AboutLink(R.string.settings_about_licenses, VoiceLinkIcon.Scale,
+            AboutLink(R.string.settings_about_licenses, SayInIcon.Scale,
                 summary = R.string.settings_about_licenses_summary, onClick = onOpenLicenses)
             AboutLinkDivider()
-            AboutLink(R.string.settings_about_diagnostics, VoiceLinkIcon.Activity,
+            AboutLink(R.string.settings_about_diagnostics, SayInIcon.Activity,
                 summary = R.string.settings_about_diagnostics_summary, onClick = onOpenDiagnostics)
         }
         Spacer(Modifier.height(24.dp))
@@ -126,7 +126,7 @@ private fun AboutBadge(text: String, background: Color, foreground: Color) {
 @Composable
 private fun AboutLink(
     @StringRes title: Int,
-    icon: VoiceLinkIcon,
+    icon: SayInIcon,
     @StringRes summary: Int? = null,
     external: Boolean = false,
     onClick: () -> Unit,
@@ -147,7 +147,7 @@ private fun AboutLink(
             Text(stringResource(title), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
             if (summary != null) Text(stringResource(summary), fontSize = 12.sp, color = colors.onSurfaceSecondary)
         }
-        val arrow = if (external) VoiceLinkIcon.ArrowUpRight else VoiceLinkIcon.ChevronRight
+        val arrow = if (external) SayInIcon.ArrowUpRight else SayInIcon.ChevronRight
         val rotation = if (!external && LocalLayoutDirection.current == LayoutDirection.Rtl) 180f else 0f
         Icon(arrow.vector, null, Modifier.size(16.dp).rotate(rotation), tint = colors.onSurfaceSecondary)
     }

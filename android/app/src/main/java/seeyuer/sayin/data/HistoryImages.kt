@@ -54,7 +54,7 @@ class HistoryImageProvider : ContentProvider() {
     private val deadlines = Executors.newSingleThreadScheduledExecutor()
     private val app get() = requireNotNull(context).applicationContext
     private val database by lazy {
-        Room.databaseBuilder(app, OutboxDatabase::class.java, "outbox.db")
+        Room.databaseBuilder(app, OutboxDatabase::class.java, "sayin-outbox.db")
             .addMigrations(OutboxDatabase.KEEP_LEDGER, OutboxDatabase.ADD_IMAGES, OutboxDatabase.ADD_HISTORY_DISPLAY, OutboxDatabase.ADD_V3_RECEIPT_FIELDS,
                 OutboxDatabase.SCOPE_REQUEST_KEYS).build()
     }

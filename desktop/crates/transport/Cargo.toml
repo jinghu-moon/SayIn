@@ -1,5 +1,5 @@
 [package]
-name = "voicelink-transport"
+name = "sayin-transport"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
@@ -10,8 +10,8 @@ receipt-replay-fixture = []
 
 [dependencies]
 base64 = "0.23.1"
-voicelink-receiver = { path = "../receiver" }
-voicelink-pairing = { path = "../pairing" }
+sayin-receiver = { path = "../receiver" }
+sayin-pairing = { path = "../pairing" }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros"] }
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake", "connect"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
@@ -33,3 +33,6 @@ time = "0.3.47"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62.2", features = ["Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_Memory", "Win32_System_Com", "Win32_System_Performance", "Win32_Networking_NetworkListManager", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_NetworkManagement_Dns", "Win32_System_SystemInformation"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.62.2", features = ["Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_LibraryLoader", "Win32_Graphics_Gdi"] }

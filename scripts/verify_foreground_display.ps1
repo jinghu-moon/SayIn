@@ -6,7 +6,7 @@ function Checked54([scriptblock]$Action) { & $Action; if ($LASTEXITCODE -ne 0) {
 if (!$SkipBuild) {
     Checked54 { & "$PSScriptRoot/gradle.ps1" '-Psayin.instrumentationBuildType=imageTest' :app:assembleImageTest :app:assembleImageTestAndroidTest }
     Push-Location "$project54/desktop"
-    try { Checked54 { cargo build -p voicelink-transport --example android_fixture --locked } } finally { Pop-Location }
+    try { Checked54 { cargo build -p sayin-transport --example android_fixture --locked } } finally { Pop-Location }
 }
 $run54 = Join-Path $project54 "desktop/target/foreground-display-$([guid]::NewGuid())"
 New-Item -ItemType Directory -Path $run54 | Out-Null

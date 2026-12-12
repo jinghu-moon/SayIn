@@ -1,16 +1,16 @@
 //! Native rendering with isolated storage. Default: seeded offline phone.
 //! --first: unpaired real listener for onboarding screenshots, never approved.
 //! Neither mode executes native input; seeded history uses fixture outcomes.
-use std::{path::PathBuf, time::Duration};
-use voicelink_desktop::{
+use sayin_desktop::{
     localization::LanguagePreference,
     preferences::{AppearancePreference, Preferences, PreferencesFile, PreferencesState},
     reception::ReceptionState,
     shell::Shell,
     theme,
 };
-use voicelink_receiver::windows_input::open_ledger;
-use voicelink_transport::{HostIdentity, storage::secure_directory};
+use sayin_receiver::windows_input::open_ledger;
+use sayin_transport::{HostIdentity, storage::secure_directory};
+use std::{path::PathBuf, time::Duration};
 use yue_component::{
     ThemeMode,
     gpui_kit::{self, AppContext as _, Bounds, WindowBounds, WindowOptions, px, size},
@@ -23,7 +23,7 @@ fn main() {
     assert!(output.is_absolute());
     std::fs::create_dir_all(&output).unwrap();
     // Render with a real notification icon; the receiver remains offline.
-    let tray = voicelink_desktop::tray::start(voicelink_desktop::tray::TrayLabels {
+    let tray = sayin_desktop::tray::start(sayin_desktop::tray::TrayLabels {
         open: "Open render fixture".into(),
         toggle: "Paused fixture".into(),
         quit: "Quit render fixture".into(),
@@ -54,7 +54,7 @@ fn main() {
                         "Redmi K40".into(),
                     )
                     .unwrap();
-                use voicelink_receiver::{
+                use sayin_receiver::{
                     history::TargetApplication,
                     ledger::InputOutcome,
                     protocol::{Operation, Submit, TextSource},

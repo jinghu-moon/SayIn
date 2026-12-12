@@ -53,10 +53,10 @@ import kotlinx.coroutines.withContext
 import seeyuer.sayin.R
 import seeyuer.sayin.data.OutboxKey
 import seeyuer.sayin.data.*
-import seeyuer.sayin.designsystem.SegmentSelector
-import seeyuer.sayin.designsystem.SegmentedPageContent
-import seeyuer.sayin.designsystem.YuePalette
-import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
+import seeyuer.miuix.component.SegmentSelector
+import seeyuer.miuix.component.SegmentedPageContent
+import seeyuer.miuix.theme.YuePalette
+import seeyuer.sayin.designsystem.icon.SayInIcon
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.menu.WindowIconDropdownMenu
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
@@ -270,7 +270,7 @@ internal fun MobileHistoryPage(
                     if (pageRows.isEmpty()) item("empty") {
                         Column(Modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Icon(VoiceLinkIcon.History.vector, null, Modifier.size(40.dp))
+                            Icon(SayInIcon.History.vector, null, Modifier.size(40.dp))
                             Text(stringResource(if (visibleHistory.isEmpty()) R.string.mobile_history_empty else R.string.history_no_results))
                         }
                     }
@@ -345,7 +345,7 @@ internal fun MobileHistoryPage(
                             if (app != null) {
                                 val icon = state.historyApplications.values.firstOrNull { it.name == app }?.icon
                                 if (icon != null) Image(icon.asImageBitmap(), null, Modifier.size(20.dp), contentScale = ContentScale.Fit)
-                                else Icon(VoiceLinkIcon.Computer.vector, null, Modifier.size(18.dp),
+                                else Icon(SayInIcon.Computer.vector, null, Modifier.size(18.dp),
                                     tint = MiuixTheme.colorScheme.onSurfaceSecondary)
                                 Spacer(Modifier.width(9.dp))
                             } else {
@@ -502,7 +502,7 @@ private fun HistorySearchField(
         ),
         leadingIcon = {
             Icon(
-                VoiceLinkIcon.Search.vector, null,
+                SayInIcon.Search.vector, null,
                 Modifier.padding(start = 12.dp, end = 8.dp).size(19.dp),
                 tint = colors.onSurfaceSecondary,
             )
@@ -511,13 +511,13 @@ private fun HistorySearchField(
         trailingIcon = {
             Row(Modifier.padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (value.text.isNotEmpty()) IconButton({ onValueChange(TextFieldValue()) }, Modifier.size(40.dp).testTag("history-clear-search")) {
-                    Icon(VoiceLinkIcon.Close.vector, stringResource(R.string.history_clear_search), Modifier.size(17.dp))
+                    Icon(SayInIcon.Close.vector, stringResource(R.string.history_clear_search), Modifier.size(17.dp))
                 }
                 if (!management) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                     IconButton({ onFilter() }, Modifier.fillMaxSize().testTag("history-filter-open")) {
                         Box(Modifier.size(36.dp).background(MiuixTheme.colorScheme.surfaceContainerHigh, CircleShape),
                             contentAlignment = Alignment.Center) {
-                            Icon(VoiceLinkIcon.Filter.vector, stringResource(R.string.history_filter), Modifier.size(18.dp),
+                            Icon(SayInIcon.Filter.vector, stringResource(R.string.history_filter), Modifier.size(18.dp),
                                 tint = if (filterCount > 0) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface)
                         }
                     }
@@ -599,7 +599,7 @@ private fun ActiveFilterChip(label: String, tag: String, onRemove: () -> Unit) {
         .clickable(onClick = onRemove).padding(start = 12.dp, end = 8.dp)
         .testTag(tag), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
-        Icon(VoiceLinkIcon.Close.vector, stringResource(R.string.history_filter_remove, label), Modifier.size(13.dp),
+        Icon(SayInIcon.Close.vector, stringResource(R.string.history_filter_remove, label), Modifier.size(13.dp),
             tint = MiuixTheme.colorScheme.onSurfaceSecondary)
     }
 }
@@ -623,14 +623,14 @@ private fun HistoryTopMenu(
             text = stringResource(R.string.history_manage),
             enabled = enabled,
             onClick = onManage,
-            icon = { modifier -> Icon(VoiceLinkIcon.Check.vector, null, modifier,
+            icon = { modifier -> Icon(SayInIcon.Check.vector, null, modifier,
                 tint = MiuixTheme.colorScheme.onSurfaceSecondary) },
         ),
         DropdownItem(
             text = stringResource(R.string.history_export),
             enabled = enabled,
             onClick = onExport,
-            icon = { modifier -> Icon(VoiceLinkIcon.Download.vector, null, modifier,
+            icon = { modifier -> Icon(SayInIcon.Download.vector, null, modifier,
                 tint = MiuixTheme.colorScheme.onSurfaceSecondary) },
         ),
         onCleanup?.let { cleanup -> DropdownItem(
@@ -638,7 +638,7 @@ private fun HistoryTopMenu(
             enabled = cleanupEnabled,
             selected = cleanupEnabled,
             onClick = cleanup,
-            icon = { modifier -> Icon(VoiceLinkIcon.Clear.vector, null, modifier,
+            icon = { modifier -> Icon(SayInIcon.Clear.vector, null, modifier,
                 tint = if (cleanupEnabled) MiuixTheme.colorScheme.error else MiuixTheme.colorScheme.onSurfaceSecondary) },
         ) },
     ))
@@ -651,7 +651,7 @@ private fun HistoryTopMenu(
         backgroundColor = Color.Transparent,
         cornerRadius = 12.dp,
     ) {
-        Icon(VoiceLinkIcon.More.vector, stringResource(R.string.history_more), Modifier.size(22.dp))
+        Icon(SayInIcon.More.vector, stringResource(R.string.history_more), Modifier.size(22.dp))
     }
 }
 
@@ -731,7 +731,7 @@ private fun writeExport(context: android.content.Context, scope: kotlinx.corouti
 
 private fun historyStatus(item: OutboxItem): Int = when {
     item.state == "uploading" -> R.string.image_uploading
-    item.kind == "image" && (item.state == "injected" && item.method == IMAGE_PATH_COPY_METHOD ||
+    item.kind == "image" && (item.state == "injected" && item.method in setOf(IMAGE_PATH_COPY_METHOD, IMAGE_FILE_METHOD) ||
         item.state == "failed" && item.executionStage == "file_saved") -> R.string.history_image_saved
     item.kind == "image" && item.state == "injected" -> R.string.history_image_submitted
     else -> receiptPresentation(item).titleRes
@@ -743,21 +743,21 @@ private fun HistoryStatus(item: OutboxItem, pill: Boolean, modifier: Modifier = 
     val dark = colors.background.luminance() < .5f
     val (icon, tone, container) = when {
         item.state == "injected" || historyStatus(item) == R.string.history_image_saved -> Triple(
-            VoiceLinkIcon.Check,
+            SayInIcon.Check,
             if (dark) YuePalette.SuccessDark else YuePalette.SuccessLight,
             if (dark) YuePalette.SuccessContainerDark else YuePalette.SuccessContainerLight,
         )
         item.state in setOf("uncertain", "failed") -> Triple(
-            VoiceLinkIcon.Alert,
+            SayInIcon.Alert,
             if (dark) YuePalette.ErrorDark else YuePalette.ErrorLight,
             if (dark) YuePalette.ErrorContainerDark else YuePalette.ErrorContainerLight,
         )
         HistoryFilter.Review.matches(item) -> Triple(
-            VoiceLinkIcon.LongPress,
+            SayInIcon.LongPress,
             if (dark) YuePalette.WarningDark else YuePalette.WarningLight,
             if (dark) YuePalette.WarningContainerDark else YuePalette.WarningContainerLight,
         )
-        else -> Triple(VoiceLinkIcon.History, colors.onSurfaceSecondary, colors.surfaceContainerHigh)
+        else -> Triple(SayInIcon.History, colors.onSurfaceSecondary, colors.surfaceContainerHigh)
     }
     Row(
         modifier.then(if (pill) Modifier.background(container, CircleShape).padding(horizontal = 10.dp, vertical = 6.dp) else Modifier),
@@ -774,18 +774,18 @@ private fun HistoryStatus(item: OutboxItem, pill: Boolean, modifier: Modifier = 
     }
 }
 
-private data class HistoryCommand(val label: Int, val icon: VoiceLinkIcon, val command: String, val enabled: Boolean)
+private data class HistoryCommand(val label: Int, val icon: SayInIcon, val command: String, val enabled: Boolean)
 
 private fun historyCommand(item: OutboxItem, state: ClientState): HistoryCommand? {
     val online = if (item.hostId == state.secondaryHostId) state.secondaryConnection == Connection.ONLINE
         else state.connection == Connection.ONLINE && (state.selectedHostId == null || state.selectedHostId == item.hostId)
     return when {
         item.state == "held" && item.kind == "text" -> HistoryCommand(
-            R.string.history_continue_input, VoiceLinkIcon.Send, "release",
+            R.string.history_continue_input, SayInIcon.Send, "release",
             state.ready && online && item.hostId != state.secondaryHostId && item.payload != null,
         )
         item.state in setOf("saved", "accepted", "executing", "review") ->
-            HistoryCommand(R.string.speak_query, VoiceLinkIcon.Retry, "query", online)
+            HistoryCommand(R.string.speak_query, SayInIcon.Retry, "query", online)
         else -> null
     }
 }
@@ -831,7 +831,7 @@ private fun HistoryCard(
                 modifier = Modifier.size(48.dp).offset(x = 8.dp).testTag("history-more-${item.id}"),
                 minHeight = 48.dp, minWidth = 48.dp, backgroundColor = Color.Transparent,
             ) {
-                Icon(VoiceLinkIcon.More.vector, stringResource(R.string.history_more), Modifier.size(19.dp),
+                Icon(SayInIcon.More.vector, stringResource(R.string.history_more), Modifier.size(19.dp),
                     tint = colors.onSurfaceSecondary)
             }
         }
@@ -867,7 +867,7 @@ private fun HistoryCard(
                     modifier = Modifier.testTag("history-action-${item.id}"), enabled = command.enabled, accent = true) {
                     action(item.key, command.command)
                 }
-                item.state == "uncertain" -> HistoryActionButton(R.string.history_review_details, VoiceLinkIcon.Alert,
+                item.state == "uncertain" -> HistoryActionButton(R.string.history_review_details, SayInIcon.Alert,
                     modifier = Modifier.testTag("history-action-${item.id}"), accent = true, onClick = onDetails)
                 image || text != null -> HistoryCopyButton(
                     item.key.takeIf { image }, text, R.string.history_copy,
@@ -882,7 +882,7 @@ private fun HistoryCard(
 private fun HistoryApplicationRow(application: ForegroundApplication?, modifier: Modifier = Modifier) {
     val tone = MiuixTheme.colorScheme.onSurfaceSecondary
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Icon(VoiceLinkIcon.Computer.vector, null, Modifier.size(16.dp), tint = tone)
+        Icon(SayInIcon.Computer.vector, null, Modifier.size(16.dp), tint = tone)
         application?.icon?.let { Image(it.asImageBitmap(), null, Modifier.size(18.dp), contentScale = ContentScale.Fit) }
         Text(application?.name ?: stringResource(R.string.history_target_unknown),
             fontSize = 12.sp, color = tone, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -902,7 +902,7 @@ private fun HistoryThumbnail(key: OutboxKey, load: suspend (OutboxKey, Int) -> B
         contentAlignment = Alignment.Center,
     ) {
         bitmap?.let { Image(it.asImageBitmap(), stringResource(R.string.image_preview), Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
-            ?: Icon(VoiceLinkIcon.Photo.vector, stringResource(R.string.history_image_unavailable), Modifier.size(24.dp))
+            ?: Icon(SayInIcon.Photo.vector, stringResource(R.string.history_image_unavailable), Modifier.size(24.dp))
     }
 }
 
@@ -943,7 +943,7 @@ private fun HistoryDetails(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.history_details), Modifier.weight(1f),
                         fontSize = 21.sp, fontWeight = FontWeight.Bold)
-                    HistoryRoundButton(VoiceLinkIcon.Close, R.string.history_close_details, onClick = onDismiss)
+                    HistoryRoundButton(SayInIcon.Close, R.string.history_close_details, onClick = onDismiss)
                 }
                 Column(
                     Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -970,6 +970,7 @@ private fun HistoryDetails(
                     }
                     val notice = when {
                         item.state == "injected" && item.method == IMAGE_PATH_COPY_METHOD -> R.string.image_path_paste_help
+                        item.state == "injected" && item.method == IMAGE_FILE_METHOD -> R.string.history_image_saved
                         item.state == "injected" && image -> R.string.history_image_submitted_help
                         item.state == "injected" -> R.string.history_submitted_help
                         else -> null
@@ -977,7 +978,7 @@ private fun HistoryDetails(
                     notice?.let {
                         Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.Top) {
-                            Icon(VoiceLinkIcon.InfoCircle.vector, null, Modifier.size(16.dp), tint = colors.onSurfaceSecondary)
+                            Icon(SayInIcon.InfoCircle.vector, null, Modifier.size(16.dp), tint = colors.onSurfaceSecondary)
                             Caption(stringResource(it))
                         }
                     }
@@ -995,7 +996,7 @@ private fun HistoryDetails(
                             modifier = Modifier.testTag("history-technical-details"),
                             insideMargin = PaddingValues(vertical = 12.dp),
                             endActions = {
-                                Icon(VoiceLinkIcon.ChevronDown.vector, null, Modifier.size(16.dp)
+                                Icon(SayInIcon.ChevronDown.vector, null, Modifier.size(16.dp)
                                     .rotate(if (technical) 180f else 0f), tint = colors.onSurfaceSecondary)
                             },
                             onClick = { technical = !technical },
@@ -1055,10 +1056,10 @@ private fun HistoryImagePreview(key: OutboxKey, load: suspend (OutboxKey, Int) -
         if (image != null) {
             Image(image.asImageBitmap(), stringResource(R.string.image_preview),
                 Modifier.fillMaxSize().padding(10.dp), contentScale = ContentScale.Fit)
-            HistoryRoundButton(VoiceLinkIcon.ArrowsDiagonal, R.string.history_expand_image,
+            HistoryRoundButton(SayInIcon.ArrowsDiagonal, R.string.history_expand_image,
                 Modifier.align(Alignment.TopEnd).padding(4.dp).testTag("history-expand-image")) { expanded = true }
         } else {
-            Icon(VoiceLinkIcon.Photo.vector, stringResource(R.string.history_image_unavailable), Modifier.size(28.dp))
+            Icon(SayInIcon.Photo.vector, stringResource(R.string.history_image_unavailable), Modifier.size(28.dp))
         }
     }
     if (expanded && image != null) {
@@ -1067,7 +1068,7 @@ private fun HistoryImagePreview(key: OutboxKey, load: suspend (OutboxKey, Int) -
 }
 
 @Composable
-private fun HistoryRoundButton(icon: VoiceLinkIcon, label: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun HistoryRoundButton(icon: SayInIcon, label: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val colors = MiuixTheme.colorScheme
     IconButton(onClick, modifier.size(48.dp)) {
         Box(Modifier.size(40.dp).background(colors.surfaceContainerHigh, CircleShape), contentAlignment = Alignment.Center) {
@@ -1078,7 +1079,7 @@ private fun HistoryRoundButton(icon: VoiceLinkIcon, label: Int, modifier: Modifi
 
 @Composable
 private fun HistoryActionButton(
-    label: Int, icon: VoiceLinkIcon, modifier: Modifier = Modifier, enabled: Boolean = true,
+    label: Int, icon: SayInIcon, modifier: Modifier = Modifier, enabled: Boolean = true,
     primary: Boolean = false, accent: Boolean = false, onClick: () -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
@@ -1143,7 +1144,7 @@ private fun HistoryCopyButton(
         }
     }
     val currentLabel = if (copied) R.string.history_copied else label
-    val icon = if (copied) VoiceLinkIcon.Check else VoiceLinkIcon.Copy
+    val icon = if (copied) SayInIcon.Check else SayInIcon.Copy
     if (iconOnly) HistoryRoundButton(icon, currentLabel, modifier, onClick = copy)
     else HistoryActionButton(currentLabel, icon, modifier, primary = primary, onClick = copy)
 }
@@ -1162,10 +1163,10 @@ private fun HistoryRecovery(item: OutboxItem, state: ClientState, action: (Outbo
     }
     presentation.scopeRes?.let { Caption(stringResource(it)) }
     if (item.state == "review") {
-        Notice(stringResource(R.string.review_warning), VoiceLinkIcon.Alert)
+        Notice(stringResource(R.string.review_warning), SayInIcon.Alert)
         Action(R.string.discard_request) { action(item.key, "discard") }
     }
     if (item.state == "held" && item.kind == "image") Caption(stringResource(R.string.image_held))
     if (item.state in setOf("held", "accepted")) Action(R.string.cancel_request, state.connection == Connection.ONLINE) { action(item.key, "cancel") }
-    if (item.state == "uncertain") Notice(stringResource(R.string.uncertain_warning), VoiceLinkIcon.Alert)
+    if (item.state == "uncertain") Notice(stringResource(R.string.uncertain_warning), SayInIcon.Alert)
 }

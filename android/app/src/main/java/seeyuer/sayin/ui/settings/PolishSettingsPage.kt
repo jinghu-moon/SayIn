@@ -28,8 +28,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import seeyuer.sayin.R
-import seeyuer.sayin.designsystem.YuePalette
-import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
+import seeyuer.miuix.theme.YuePalette
+import seeyuer.sayin.designsystem.icon.SayInIcon
 import seeyuer.sayin.polish.*
 import seeyuer.sayin.ui.AppSheetInsideMargin
 import seeyuer.sayin.ui.SpeakSession
@@ -175,7 +175,7 @@ internal fun PolishSettingsPage(session: SpeakSession, modifier: Modifier, scrol
                                 enabled = !manager.saving && currentTest != PolishTestState.Testing,
                                 colors = ButtonDefaults.buttonColors(color = Color.White, contentColor = PolishServiceBlue)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Icon(VoiceLinkIcon.Automatic.vector, null, Modifier.size(16.dp), tint = PolishServiceBlue)
+                                    Icon(SayInIcon.Automatic.vector, null, Modifier.size(16.dp), tint = PolishServiceBlue)
                                     Text(stringResource(if (currentTest == PolishTestState.Testing) R.string.polish_testing else R.string.polish_test),
                                         color = PolishServiceBlue, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                                 }
@@ -188,7 +188,7 @@ internal fun PolishSettingsPage(session: SpeakSession, modifier: Modifier, scrol
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(stringResource(if (configs.isEmpty()) R.string.polish_add_config else R.string.polish_services),
                                     color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                Icon(VoiceLinkIcon.ChevronRight.vector, null, Modifier.size(14.dp), tint = Color.White)
+                                Icon(SayInIcon.ChevronRight.vector, null, Modifier.size(14.dp), tint = Color.White)
                             }
                         }
                     }
@@ -356,7 +356,7 @@ private fun PolishDivider() {
 
 @Composable
 private fun PolishChevron() {
-    Icon(VoiceLinkIcon.ChevronRight.vector, null, Modifier.size(16.dp),
+    Icon(SayInIcon.ChevronRight.vector, null, Modifier.size(16.dp),
         tint = MiuixTheme.colorScheme.onSurfaceSecondary)
 }
 
@@ -651,7 +651,7 @@ internal fun PolishServicesPage(session: SpeakSession, modifier: Modifier, scrol
                     visualTransformation = if (editor.reveal) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
                         IconButton({ editor.reveal = !editor.reveal }, Modifier.size(48.dp)) {
-                            Icon((if (editor.reveal) VoiceLinkIcon.EyeOff else VoiceLinkIcon.Eye).vector,
+                            Icon((if (editor.reveal) SayInIcon.EyeOff else SayInIcon.Eye).vector,
                                 stringResource(if (editor.reveal) R.string.polish_hide_key else R.string.polish_show_key),
                                 Modifier.size(20.dp), tint = MiuixTheme.colorScheme.onSurfaceSecondary)
                         }
@@ -771,7 +771,7 @@ internal fun PolishServicesPage(session: SpeakSession, modifier: Modifier, scrol
                                 formatPrice(output, model.currency, draft.preferredCurrency, manager.exchangeRate)),
                                 fontSize = 10.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
                         }
-                        if (editor.model == model.id) Icon(VoiceLinkIcon.Check.vector, null, Modifier.size(20.dp))
+                        if (editor.model == model.id) Icon(SayInIcon.Check.vector, null, Modifier.size(20.dp))
                     })
                 }
                 TextButton(stringResource(R.string.polish_cancel_action), { showModels = false },

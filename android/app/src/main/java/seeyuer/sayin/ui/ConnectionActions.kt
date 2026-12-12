@@ -9,9 +9,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
@@ -24,8 +26,8 @@ import seeyuer.sayin.data.ClientState
 import seeyuer.sayin.data.Connection
 import seeyuer.sayin.data.ClientIssue
 import seeyuer.sayin.data.PairedTarget
-import seeyuer.sayin.designsystem.YuePalette
-import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
+import seeyuer.miuix.theme.YuePalette
+import seeyuer.sayin.designsystem.icon.SayInIcon
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -42,34 +44,43 @@ internal fun ConnectionActions(
     onSelectHost: (String) -> Unit = {},
     onReplace: () -> Unit = {},
     addingOnly: Boolean = false,
+    pairedHelp: @Composable () -> Unit = {},
 ) {
     var form by remember { mutableStateOf(false) }
-    var updating by remember { mutableStateOf(false) }
+    var addressExpanded by remember(state.selectedHostId) { mutableStateOf(false) }
     var confirmUnpair by remember { mutableStateOf(false) }
     var endpoint by remember { mutableStateOf(TextFieldValue()) }
     var code by remember { mutableStateOf(TextFieldValue()) }
-    LaunchedEffect(state.selectedHostId) {
-        updating = false
-        confirmUnpair = false
-    }
+    LaunchedEffect(state.selectedHostId) { confirmUnpair = false }
     val pairing = state.connection == Connection.PAIRING || state.connection == Connection.APPROVAL
     LaunchedEffect(state.paired, state.connection) {
-        if (!state.paired) { updating = false; confirmUnpair = false; form = false; code = TextFieldValue() }
+        if (!state.paired) { addressExpanded = false; confirmUnpair = false; form = false; code = TextFieldValue() }
         if (!state.paired && state.busy) { form = false; code = TextFieldValue() }
         if (pairing || !addingOnly && state.connection == Connection.ONLINE) {
             form = false
-            updating = false
             endpoint = TextFieldValue()
             code = TextFieldValue()
         }
     }
-    if (!state.storageHealthy || state.connection == Connection.LOADING || state.issue == ClientIssue.LOCAL_NETWORK_PERMISSION) return
+    if (!state.storageHealthy || state.connection == Connection.LOADING || state.issue == ClientIssue.LOCAL_NETWORK_PERMISSION) {
+        pairedHelp()
+        return
+    }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (state.replacingPair && !pairing) Caption(stringResource(R.string.connection_replace_help))
-        if ((!state.busy || addingOnly && state.connection == Connection.CONNECTING) && !state.pairingRecoveryPending) {
+        if (state.replacingPair && !pairing) Caption(stringResource(
+            if (state.pairingRejected) R.string.connection_first_help else R.string.connection_replace_help))
+        val canPair = addingOnly || !state.paired || state.replacingPair
+        if (canPair && (!state.busy || addingOnly && state.connection == Connection.CONNECTING) && !state.pairingRecoveryPending) {
             if (!form) {
-                Action(R.string.scan_qr, primary = !state.paired, onClick = onScan)
-                ConnectionTextAction(R.string.use_pair_code) { form = true }
+                if (addingOnly) {
+                    Action(R.string.scan_qr, primary = !state.paired, onClick = onScan)
+                    ConnectionTextAction(R.string.use_pair_code) { form = true }
+                } else {
+                    ConnectionButton(R.string.scan_qr, onScan, Modifier.fillMaxWidth(),
+                        icon = SayInIcon.Scan, colors = ButtonDefaults.buttonColorsPrimary())
+                    ConnectionButton(R.string.use_pair_code, { form = true }, Modifier.fillMaxWidth(),
+                        icon = SayInIcon.Input)
+                }
             } else {
                 EndpointField(endpoint) { endpoint = it }
                 TextField(code, { code = it }, Modifier.fillMaxWidth().testTag("pairing-code"),
@@ -86,31 +97,62 @@ internal fun ConnectionActions(
             }
         }
         if (pairing || state.replacingPair || !state.paired && state.busy) ConnectionTextAction(R.string.cancel_pairing, onClick = onCancel)
-        if (!addingOnly && state.paired && !pairing && !form && !state.replacingPair) {
+        val showPairedActions = !addingOnly && state.paired && !pairing && !form && !state.replacingPair
+        if (showPairedActions) {
             if (state.pairedTargets.map { it.hostId }.distinct().size > 1) {
                 PairedHostSelector(state.pairedTargets, state.selectedHostId, onSelectHost)
             }
-            // Connection details stay visible; no overflow menu hides the address or the maintenance actions.
-            Caption(stringResource(R.string.connection_network_help))
-            Text(stringResource(R.string.connection_endpoint, state.address, state.port))
-            if (state.connection != Connection.ONLINE) {
-                if (!updating) Action(R.string.connection_update_address) {
-                    endpoint = TextFieldValue("${state.address}:${state.port}")
-                    updating = true
-                } else {
-                    EndpointField(endpoint) { endpoint = it }
-                    Action(R.string.connection_save_address, primary = true, enabled = parseComputerAddress(endpoint.text) != null) {
-                        val address = checkNotNull(parseComputerAddress(endpoint.text))
-                        onUpdateAddress(address.first, address.second.toString())
-                        updating = false
+            val colors = MiuixTheme.colorScheme
+            Card(
+                Modifier.fillMaxWidth(),
+                cornerRadius = 24.dp,
+                colors = CardDefaults.defaultColors(color = colors.surface, contentColor = colors.onSurface),
+            ) {
+                BasicComponent(
+                    title = stringResource(R.string.connection_endpoint, state.address, state.port),
+                    modifier = Modifier.testTag("connection-address-row"),
+                    startAction = { Icon(SayInIcon.Wifi.vector, null, Modifier.padding(end = 12.dp).size(20.dp),
+                        tint = colors.onSurfaceSecondary) },
+                    endActions = { Icon(SayInIcon.ChevronDown.vector, null,
+                        Modifier.size(18.dp).rotate(if (addressExpanded) 180f else 0f), tint = colors.onSurfaceSecondary) },
+                    onClick = {
+                        if (!addressExpanded) endpoint = TextFieldValue("${state.address}:${state.port}")
+                        addressExpanded = !addressExpanded
+                    },
+                )
+                if (addressExpanded && state.connection != Connection.ONLINE) {
+                    Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        EndpointField(endpoint) { endpoint = it }
+                        Action(R.string.connection_save_address, primary = true, enabled = parseComputerAddress(endpoint.text) != null) {
+                            val address = checkNotNull(parseComputerAddress(endpoint.text))
+                            onUpdateAddress(address.first, address.second.toString())
+                            addressExpanded = false
+                        }
                     }
-                    ConnectionTextAction(R.string.connection_back) { updating = false }
+                } else if (addressExpanded) {
+                    Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+                        Caption(stringResource(R.string.connection_network_help))
+                    }
                 }
             }
-            if (!state.busy && !state.pairingRecoveryPending && !state.discovering) {
-                Action(R.string.connection_replace_pairing, onClick = onReplace)
+        }
+        pairedHelp()
+        if (showPairedActions) {
+            val colors = MiuixTheme.colorScheme
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (!state.busy && !state.pairingRecoveryPending && !state.discovering) {
+                    ConnectionButton(
+                        if (state.pairingRejected) R.string.connection_repair else R.string.connection_replace_pairing,
+                        onReplace, Modifier.weight(1f),
+                        icon = SayInIcon.ArrowsLeftRight)
+                }
+                ConnectionButton(
+                    R.string.unpair_computer, { confirmUnpair = true }, Modifier.weight(1f).testTag("unpair-computer"),
+                    icon = SayInIcon.DeviceDesktopX,
+                    colors = ButtonDefaults.buttonColors(color = colors.errorContainer, contentColor = colors.onErrorContainer),
+                )
             }
-            UnpairButton { confirmUnpair = true }
         }
     }
     if (confirmUnpair) {
@@ -133,22 +175,29 @@ private fun PairedHostSelector(
         title = stringResource(R.string.connection_computer),
         items = hosts.map { stringResource(R.string.connection_endpoint, it.address, it.port) },
         selectedIndex = selectedIndex,
-        startAction = { Icon(VoiceLinkIcon.Computer.vector, null, Modifier.size(22.dp)) },
+        startAction = { Icon(SayInIcon.Computer.vector, null, Modifier.size(22.dp)) },
         modifier = Modifier.fillMaxWidth().testTag("paired-computer-selector"),
         onSelectedIndexChange = { index -> hosts.getOrNull(index)?.let { onSelectHost(it.hostId) } },
     )
 }
 
 @Composable
-private fun UnpairButton(onClick: () -> Unit) {
-    val dark = MiuixTheme.colorScheme.background == YuePalette.Neutral100
-    Button(onClick, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("unpair-computer"),
-        minHeight = 48.dp,
-        colors = ButtonDefaults.buttonColors(
-            color = if (dark) YuePalette.ErrorContainerLight else YuePalette.ErrorContainerDark,
-            contentColor = if (dark) YuePalette.ErrorLight else YuePalette.ErrorDark,
-        )) {
-        Text(stringResource(R.string.unpair_computer), fontWeight = FontWeight.SemiBold)
+internal fun ConnectionButton(
+    label: Int,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    icon: SayInIcon,
+    colors: ButtonColors = ButtonDefaults.buttonColors(
+        color = MiuixTheme.colorScheme.outline.copy(alpha = 0.55f),
+        contentColor = MiuixTheme.colorScheme.onSurface,
+    ),
+) {
+    Button(onClick, modifier, minHeight = 52.dp, cornerRadius = 50.dp,
+        insideMargin = PaddingValues(horizontal = 10.dp, vertical = 10.dp), colors = colors) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(icon.vector, null, Modifier.size(18.dp))
+            Text(stringResource(label), fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        }
     }
 }
 

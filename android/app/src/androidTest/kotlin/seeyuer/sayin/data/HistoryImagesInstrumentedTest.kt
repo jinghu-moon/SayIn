@@ -9,7 +9,6 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.ByteArrayOutputStream
-import java.io.File
 import java.util.UUID
 
 class HistoryImagesInstrumentedTest {
@@ -17,10 +16,10 @@ class HistoryImagesInstrumentedTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         check(context.packageName == "seeyuer.sayin.imagetest")
-        val database = Room.databaseBuilder(context, OutboxDatabase::class.java, "outbox.db")
+        val database = Room.databaseBuilder(context, OutboxDatabase::class.java, "sayin-outbox.db")
             .addMigrations(OutboxDatabase.KEEP_LEDGER, OutboxDatabase.ADD_IMAGES, OutboxDatabase.ADD_HISTORY_DISPLAY, OutboxDatabase.ADD_V3_RECEIPT_FIELDS, OutboxDatabase.SCOPE_REQUEST_KEYS).build()
         val store = ProtectedStore(context)
-        val files = ImageFiles(File(context.noBackupFilesDir, "images/outbox"), store)
+        val files = ImageFiles(imageStorageDirectory(context), store)
         val bitmap = Bitmap.createBitmap(800, 1200, Bitmap.Config.ARGB_8888).apply { eraseColor(0x882277aa.toInt()) }
         val bytes = ByteArrayOutputStream().use { output -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, output); output.toByteArray() }
         bitmap.recycle()

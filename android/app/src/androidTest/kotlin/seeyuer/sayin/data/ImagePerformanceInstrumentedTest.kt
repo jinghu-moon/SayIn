@@ -48,7 +48,7 @@ class ImagePerformanceInstrumentedTest {
         val registration = AtomicReference<Pair<String, Long>>()
         val receipts = ConcurrentHashMap<OutboxKey, ConcurrentHashMap<String, Long>>()
         val terminalTimings = ConcurrentHashMap<OutboxKey, TerminalTiming>()
-        val repository=VoiceLinkRepository(context,HostDiscovery{_,_->emptyList()},
+        val repository=SayInRepository(context,HostDiscovery{_,_->emptyList()},
             imageTiming = { stage, nanos -> measurements[stage] = nanos },
             imageRegistration = { image, nanos -> check(registration.compareAndSet(null, image.resourceId to nanos)) },
             receiptTiming = { key, state, nanos ->
@@ -141,7 +141,7 @@ class ImagePerformanceInstrumentedTest {
             File(target.getExternalFilesDir(null),"image-performance-result.json").writeText(output.toString(2))
         } finally {
             memory.cancelAndJoin();repository.close();delay(250)
-            target.deleteDatabase(namespace+"outbox.db");target.deleteSharedPreferences(namespace+"paired_host")
+            target.deleteDatabase(namespace+"sayin-outbox.db");target.deleteSharedPreferences(namespace+"sayin_paired_host")
             File(target.noBackupFilesDir,"images/${namespace}outbox").deleteRecursively()
         }
     }

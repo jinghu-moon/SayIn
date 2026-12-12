@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.graphics.ColorSpace
+import android.graphics.Matrix
 import android.os.SystemClock
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
@@ -49,7 +50,9 @@ internal inline fun <T> measureImageStage(noinline observer: ((String, Long) -> 
 internal fun prepareMobileImage(
     source: ByteArray,
     onStage: ((String, Long) -> Unit)? = null,
+    quarterTurns: Int = 0,
 ): PreparedMobileImage {
+    require(quarterTurns in 0..3)
     val mime = measureImageStage(onStage, "container_validation") { inspectImageContainer(source) }
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     measureImageStage(onStage, "bounds_decode") { BitmapFactory.decodeByteArray(source, 0, source.size, bounds) }
@@ -58,12 +61,16 @@ internal fun prepareMobileImage(
     }
     validDimensions(bounds.outWidth, bounds.outHeight)
     require(bounds.outMimeType == mime.wire)
-    val decoded = measureImageStage(onStage, "pixel_decode") { ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(source))) { decoder, info, _ ->
+    val original = measureImageStage(onStage, "pixel_decode") { ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(source))) { decoder, info, _ ->
         validDimensions(info.size.width, info.size.height)
         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
         decoder.setOnPartialImageListener { false }
     } }
+    val decoded = if (quarterTurns == 0) original else try {
+        Bitmap.createBitmap(original, 0, 0, original.width, original.height,
+            Matrix().apply { setRotate(90f * quarterTurns) }, false)
+    } finally { original.recycle() }
     try {
         // ImageDecoder applies EXIF exactly once on every supported OS.
         validDimensions(decoded.width, decoded.height)

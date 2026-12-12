@@ -21,9 +21,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import seeyuer.sayin.designsystem.Appearance
 import seeyuer.sayin.designsystem.AppearanceMode
-import seeyuer.sayin.designsystem.VoiceLinkTheme
+import seeyuer.sayin.designsystem.SayInTheme
 import seeyuer.sayin.data.sharedText
-import seeyuer.sayin.ui.VoiceLinkApp
+import seeyuer.sayin.ui.SayInApp
 import seeyuer.sayin.ui.settings.SettingsRoute
 
 class MainActivity : AppCompatActivity() {
@@ -65,14 +65,14 @@ class MainActivity : AppCompatActivity() {
                 AppearanceMode.DARK -> true
                 AppearanceMode.SYSTEM -> isSystemInDarkTheme()
             }
-            VoiceLinkTheme(dark = dark) {
+            SayInTheme(dark = dark) {
                 SideEffect {
                     WindowCompat.getInsetsController(window, window.decorView).apply {
                         isAppearanceLightStatusBars = !dark
                         isAppearanceLightNavigationBars = !dark
                     }
                 }
-                VoiceLinkApp(openSettings = settingsRequested, entryVersion = entryVersion,
+                SayInApp(openSettings = settingsRequested, entryVersion = entryVersion,
                     sharedImage = sharedImage, sharedText = sharedText, shareVersion = shareVersion)
             }
         }

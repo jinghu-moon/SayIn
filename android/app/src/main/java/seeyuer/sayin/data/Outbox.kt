@@ -92,7 +92,8 @@ internal interface OutboxDao {
     @Query("SELECT COALESCE(SUM(imageByteCount),0) FROM outbox WHERE hostId=:hostId AND kind='image' AND payload IS NOT NULL") suspend fun pendingImageBytesForHost(hostId: String): Int
     @Transaction suspend fun enqueue(item: OutboxItem): List<String> {
         check(canEnqueue(item.hostId, item.deviceId, item.byteCount))
-        check(item.kind in setOf("text", "image"))
+        check(item.kind in setOf("text", "image", IMAGE_BATCH_FINISH))
+        if (item.kind == IMAGE_BATCH_FINISH) check(item.historyHidden && item.byteCount == 0)
         if (item.kind == "image") {
             check(item.byteCount == 0 && item.imageResource != null && item.imageReference != null && item.imageByteCount in 1..MAX_IMAGE_BYTES)
             check(pendingImagesFor(item.hostId, item.deviceId) < 1)
@@ -146,6 +147,8 @@ internal interface OutboxDao {
 }
 
 internal const val IMAGE_PATH_COPY_METHOD = "clipboard_image_path"
+internal const val IMAGE_FILE_METHOD = "image_file"
+internal const val IMAGE_BATCH_FINISH = "image_batch_finish"
 
 @Database(entities = [OutboxItem::class, ImageDraftEntity::class, SpeakingDraftEntity::class], version = 9, exportSchema = true,
     autoMigrations = [AutoMigration(from = 4, to = 5), AutoMigration(from = 8, to = 9)])

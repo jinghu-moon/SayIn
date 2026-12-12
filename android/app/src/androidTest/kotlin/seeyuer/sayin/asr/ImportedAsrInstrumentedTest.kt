@@ -208,8 +208,8 @@ class ImportedAsrInstrumentedTest {
     ) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val polish = FinalTextPolish.load(context.assets)
-        PunctuationRestorer(context).use { ct ->
-            ct.prepare()
+        PunctuationRestorer(context).use { punctuation ->
+            punctuation.prepare()
             for (id in fixtures) {
                 require(id.matches(Regex("[A-Z][0-9]?-[A-E][0-9]{2}")))
                 val pcm = File(context.filesDir, "voice-corpus/$id.pcm").readBytes()
@@ -233,7 +233,7 @@ class ImportedAsrInstrumentedTest {
                     }
                     val firstTextMs = updates.firstOrNull()?.first ?: -1L
                     val itn = polish.apply(raw)
-                    val final = if (source.noSpeech) "" else ct.restore(itn)
+                    val final = if (source.noSpeech) "" else punctuation.restore(itn)
                     instrumentation.sendStatus(2, Bundle().apply {
                         putString("fixture", "$id v3")
                         putLong("model_load_ms", loadMs)

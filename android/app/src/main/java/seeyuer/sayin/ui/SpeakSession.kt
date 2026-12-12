@@ -41,7 +41,7 @@ internal class SpeakSession(
     context: Context,
     initialDraft: TextFieldValue = TextFieldValue(),
     private val onDraftChanged: (TextFieldValue) -> Unit = {},
-    val recognition: RecognitionEngine = SpeechRecognition(context),
+    val recognition: RecognitionEngine = SpeechRecognition(context, onLocalDraft = PunctuationInputCapture.forBuild(context)),
     private val translator: Translator = SerialTranslator(),
     private val catalog: TranslationCatalog = TranslationCatalog.read(context),
     translationModel: TranslationModel = catalog.models.firstOrNull {

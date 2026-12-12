@@ -59,8 +59,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import seeyuer.sayin.R
-import seeyuer.sayin.designsystem.SettingsSegmentedControl
-import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
+import seeyuer.miuix.component.SegmentedControl
+import seeyuer.sayin.designsystem.icon.SayInIcon
 import seeyuer.sayin.quick.QuickWindowHorizontalMargin
 import seeyuer.sayin.ui.DRAFT_TOOL_SIDE_CHOICE_MAX
 import seeyuer.sayin.ui.DraftCardCornerRadius
@@ -88,7 +88,7 @@ import seeyuer.sayin.ui.moveHeaderEntry
 import seeyuer.sayin.ui.rememberDraftTextFormatting
 import seeyuer.sayin.ui.toggleDraftTool
 import seeyuer.sayin.ui.toggleHeaderItem
-import seeyuer.sayin.designsystem.slideBetweenPages
+import seeyuer.miuix.component.slideBetweenPages
 import sh.calvin.reorderable.DragGestureDetector
 import sh.calvin.reorderable.ReorderableGridItem
 import sh.calvin.reorderable.rememberReorderableLazyGridState
@@ -111,7 +111,7 @@ internal fun DraftSettingsPage(modifier: Modifier, preview: DraftSettingsPreview
     var tab by rememberSaveable { mutableStateOf(DraftSettingsTab.Layout) }
     val homeList = rememberLazyGridState()
     val quickList = rememberLazyGridState()
-    SettingsSegmentedControl(
+    SegmentedControl(
         first = DraftToolSurface.Page,
         second = DraftToolSurface.Quick,
         selected = surface,
@@ -287,7 +287,6 @@ private fun DraftSettingsContent(
                         title = stringResource(R.string.settings_draft_mixed_script_spacing),
                         checked = settings.mixedScriptSpacing,
                         onCheckedChange = { DraftTextAppearance.setMixedScriptSpacing(context, surface, it) },
-                        switchColors = settingsSwitchColors(),
                         modifier = Modifier.testTag("settings-draft-mixed-script-spacing"),
                     )
                 }
@@ -302,9 +301,9 @@ private fun DraftSettingsContent(
  * tray and the transient feedback line. Text styling stays below; this card is shared by both
  * surfaces so it always shows the current one.
  */
-private enum class DraftSettingsTab(val labelRes: Int, val icon: VoiceLinkIcon) {
-    Layout(R.string.settings_draft_tab_layout, VoiceLinkIcon.LetterCase),
-    Toolbar(R.string.settings_draft_tab_toolbar, VoiceLinkIcon.LayoutGrid),
+private enum class DraftSettingsTab(val labelRes: Int, val icon: SayInIcon) {
+    Layout(R.string.settings_draft_tab_layout, SayInIcon.LetterCase),
+    Toolbar(R.string.settings_draft_tab_toolbar, SayInIcon.LayoutGrid),
 }
 
 /** Second-level tabs; the preview below only renders the part this tab configures. */
@@ -484,7 +483,7 @@ private fun DraftSettingsPreview(
                             DraftHeaderItem.AppIcon -> {
                                 if (preview == null) {
                                     Icon(
-                                        VoiceLinkIcon.AppIcon.vector, null,
+                                        SayInIcon.AppIcon.vector, null,
                                         Modifier.size(18.dp).testTag("draft-preview-app-icon"), tint = ink,
                                     )
                                     Spacer(Modifier.width(6.dp))
@@ -509,13 +508,13 @@ private fun DraftSettingsPreview(
                             }
                             DraftHeaderItem.Undo -> Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                                 Icon(
-                                    VoiceLinkIcon.Undo.vector, stringResource(R.string.speak_undo),
+                                    SayInIcon.Undo.vector, stringResource(R.string.speak_undo),
                                     Modifier.size(21.dp).testTag("draft-preview-undo"), tint = ink,
                                 )
                             }
                             DraftHeaderItem.Redo -> Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                                 Icon(
-                                    VoiceLinkIcon.Redo.vector, stringResource(R.string.speak_redo),
+                                    SayInIcon.Redo.vector, stringResource(R.string.speak_redo),
                                     Modifier.size(21.dp).testTag("draft-preview-redo"), tint = ink,
                                 )
                             }
@@ -600,7 +599,7 @@ private fun DraftSettingsPreview(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
-                                        entry.tool.icon.vector,
+                                        entry.tool.icon(surface).vector,
                                         stringResource(entry.tool.labelRes),
                                         Modifier.size(21.dp),
                                         tint = ink,
@@ -668,12 +667,12 @@ private val DraftHeaderItem.labelRes: Int
         DraftHeaderItem.Redo -> R.string.settings_draft_redo_button
     }
 
-private val DraftHeaderItem.icon: VoiceLinkIcon
+private val DraftHeaderItem.icon: SayInIcon
     get() = when (this) {
-        DraftHeaderItem.AppIcon -> VoiceLinkIcon.AppIcon
-        DraftHeaderItem.AppName -> VoiceLinkIcon.Tag
-        DraftHeaderItem.Undo -> VoiceLinkIcon.Undo
-        DraftHeaderItem.Redo -> VoiceLinkIcon.Redo
+        DraftHeaderItem.AppIcon -> SayInIcon.AppIcon
+        DraftHeaderItem.AppName -> SayInIcon.Tag
+        DraftHeaderItem.Undo -> SayInIcon.Undo
+        DraftHeaderItem.Redo -> SayInIcon.Redo
     }
 
 @Composable
@@ -710,7 +709,7 @@ private fun DraftSectionReset(tag: String, enabled: Boolean, onClick: () -> Unit
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            VoiceLinkIcon.Retry.vector,
+            SayInIcon.Retry.vector,
             stringResource(R.string.settings_draft_reset_layout),
             Modifier.size(19.dp).rotate(rotation),
             tint = ink,
@@ -1054,7 +1053,7 @@ private fun DraftToolbarSettings(
                         verticalArrangement = Arrangement.Center,
                     ) {
                         Icon(
-                            entry.tool.icon.vector, stringResource(entry.tool.labelRes),
+                            entry.tool.icon(surface).vector, stringResource(entry.tool.labelRes),
                             Modifier.size(22.dp),
                             tint = when {
                                 dragging -> colors.primary

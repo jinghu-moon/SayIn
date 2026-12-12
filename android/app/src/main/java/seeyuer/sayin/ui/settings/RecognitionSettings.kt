@@ -1,7 +1,6 @@
 package seeyuer.sayin.ui.settings
 
 import android.text.format.Formatter
-import androidx.annotation.DrawableRes
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,21 +14,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.iconkit.core.KitIcons
+import com.iconkit.lobe.Bilibiliindex
+import com.iconkit.lobe.Hunyuan
+import com.iconkit.lobe.Lobe
 import seeyuer.sayin.R
 import seeyuer.sayin.asr.CloudIssue
 import seeyuer.sayin.asr.CloudProvider
 import seeyuer.sayin.asr.CloudSettingsState
 import seeyuer.sayin.asr.CloudSettingsStatus
 import seeyuer.sayin.asr.LocalSilence
-import seeyuer.sayin.designsystem.SettingsSegmentedControl
-import seeyuer.sayin.designsystem.YuePalette
-import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
+import seeyuer.miuix.component.SegmentedControl
+import seeyuer.miuix.theme.YuePalette
+import seeyuer.sayin.designsystem.icon.SayInIcon
 import seeyuer.sayin.models.LocalModel
 import seeyuer.sayin.models.ModelCategory
 import seeyuer.sayin.ui.SpeakInputSource
@@ -55,7 +59,7 @@ internal fun RecognitionPage(
     val selected = if (session.lastVoiceSource == SpeakInputSource.Cloud) SpeakInputSource.Cloud else SpeakInputSource.Local
     val canChangeEngine = !session.busy && !session.requestLocked && !session.translation.running &&
         !session.translationStopping && !session.translationPreparing
-    SettingsSegmentedControl(
+    SegmentedControl(
         first = SpeakInputSource.Local,
         second = SpeakInputSource.Cloud,
         selected = selected,
@@ -63,7 +67,7 @@ internal fun RecognitionPage(
         label = { source ->
             stringResource(if (source == SpeakInputSource.Cloud) R.string.settings_engine_cloud else R.string.settings_engine_local)
         },
-        icon = { source -> if (source == SpeakInputSource.Cloud) VoiceLinkIcon.Cloud else VoiceLinkIcon.Phone },
+        icon = { source -> (if (source == SpeakInputSource.Cloud) SayInIcon.Cloud else SayInIcon.Phone).vector },
         enabled = canChangeEngine,
         modifier = modifier,
         selectorModifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp)
@@ -85,7 +89,7 @@ internal fun RecognitionPage(
                 .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            RecognitionNote(if (cloud) VoiceLinkIcon.Upload else VoiceLinkIcon.Shield, stringResource(note),
+            RecognitionNote(if (cloud) SayInIcon.Upload else SayInIcon.Shield, stringResource(note),
                 if (cloudWarning) warningColor() else MiuixTheme.colorScheme.onSurfaceSecondary)
             if (cloud) {
                 CloudServiceList(cloudState, canChangeEngine, onOpenCloud, onSelectCloud)
@@ -93,7 +97,7 @@ internal fun RecognitionPage(
                 OfflineModelList(session, ModelCategory.Recognition, onOpenModels)
             }
             RecognitionBehavior(session, cloudState, onOpenHotwords)
-            RecognitionNote(VoiceLinkIcon.InfoCircle, stringResource(R.string.settings_recognition_short_note))
+            RecognitionNote(SayInIcon.InfoCircle, stringResource(R.string.settings_recognition_short_note))
         }
     }
 }
@@ -144,7 +148,7 @@ internal fun OfflineModelList(session: SpeakSession, category: ModelCategory, op
                 modifier = Modifier.testTag(
                     if (category == ModelCategory.Recognition) "recognition-manage-models" else "translation-manage-models",
                 ),
-                startAction = { RecognitionListIcon(VoiceLinkIcon.Folder, accent = true) },
+                startAction = { RecognitionListIcon(SayInIcon.Folder, accent = true) },
                 endActions = {
                     if (installed.isNotEmpty()) {
                         Text(Formatter.formatFileSize(LocalContext.current, installed.sumOf { it.bytes }),
@@ -181,7 +185,7 @@ internal fun CloudServiceList(
         logo = { ProviderLogo(it, Modifier.size(36.dp)) },
         busy = state.busy,
         canSelect = canSelect,
-        activeIcon = VoiceLinkIcon.Waveform,
+        activeIcon = SayInIcon.Waveform,
         activeTag = "recognition-current-cloud",
         tagPrefix = "cloud",
         onOpen = onOpen,
@@ -198,12 +202,12 @@ internal fun <T : Enum<T>> CloudServiceCards(
     logo: @Composable (T) -> Unit,
     busy: Boolean,
     canSelect: Boolean,
-    activeIcon: VoiceLinkIcon?,
+    activeIcon: SayInIcon?,
     activeTag: String,
     tagPrefix: String,
     onOpen: (T) -> Unit,
     onSelect: (T) -> Unit,
-    watermark: (T) -> Int? = { null },
+    watermark: (T) -> ImageVector? = { null },
     canConfigure: (T) -> Boolean = { true },
     isAvailable: (T) -> Boolean = { status(it) == R.string.settings_engine_cloud_configured_short },
     canOpenDetails: (T) -> Boolean = canConfigure,
@@ -238,7 +242,7 @@ internal fun <T : Enum<T>> CloudServiceCards(
                                 stringResource(if (canConfigure(current)) R.string.speak_edit else R.string.settings_cloud_service_details),
                                 fontSize = 14.sp, color = Color.White, fontWeight = FontWeight.Bold,
                             )
-                            Icon(VoiceLinkIcon.ChevronRight.vector, null, Modifier.size(16.dp), tint = Color.White)
+                            Icon(SayInIcon.ChevronRight.vector, null, Modifier.size(16.dp), tint = Color.White)
                         }
                     }
                 }
@@ -286,7 +290,7 @@ private fun RecognitionBehavior(session: SpeakSession, state: CloudSettingsState
     RecognitionGroup {
         BasicComponent(
             title = stringResource(R.string.settings_hotwords),
-            startAction = startIcon(VoiceLinkIcon.Input),
+            startAction = startIcon(SayInIcon.Input),
             endActions = {
                 Text(stringResource(R.string.settings_hotwords_count_only, state.profiles.hotwords.size),
                     fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
@@ -301,7 +305,6 @@ private fun RecognitionBehavior(session: SpeakSession, state: CloudSettingsState
             summary = stringResource(R.string.settings_local_continuous_dictation_summary),
             checked = session.continuousDictation,
             enabled = !session.busy,
-            switchColors = settingsSwitchColors(),
             modifier = Modifier.testTag("settings-continuous-dictation"),
             onCheckedChange = session::changeContinuousDictation,
         )
@@ -323,10 +326,10 @@ private fun RecognitionBehavior(session: SpeakSession, state: CloudSettingsState
 
 @Composable
 private fun ActiveLocalModelCard(model: LocalModel, recommended: Boolean) {
-    val icon = VoiceLinkIcon.Waveform.takeIf { model.category == ModelCategory.Recognition }
+    val icon = SayInIcon.Waveform.takeIf { model.category == ModelCategory.Recognition }
     val watermark = when (model.id) {
-        "hy-mt3-1.8b-q4" -> R.drawable.ic_watermark_hunyuan
-        "index-translate-2b-q4" -> R.drawable.ic_watermark_bilibili_index
+        "hy-mt3-1.8b-q4" -> KitIcons.Lobe.Hunyuan
+        "index-translate-2b-q4" -> KitIcons.Lobe.Bilibiliindex
         else -> null
     }
     ActiveEngineCard(model.name, icon, Modifier.testTag("local-model-card-${model.id}"), watermark) {
@@ -342,15 +345,15 @@ private fun ActiveLocalModelCard(model: LocalModel, recommended: Boolean) {
 @Composable
 private fun ActiveEngineCard(
     title: String,
-    icon: VoiceLinkIcon?,
+    icon: SayInIcon?,
     modifier: Modifier,
-    @DrawableRes watermark: Int? = null,
+    watermark: ImageVector? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Card(
         modifier.fillMaxWidth(),
         cornerRadius = 24.dp,
-        colors = CardDefaults.defaultColors(color = YuePalette.Brand, contentColor = Color.White),
+        colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.primary, contentColor = Color.White),
         insideMargin = PaddingValues(0.dp),
     ) {
         Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))) {
@@ -386,7 +389,7 @@ private fun ActiveEngineBadge(label: String, emphasized: Boolean = false) {
         label, Modifier.background(if (emphasized) Color.White else Color.White.copy(alpha = .18f), CircleShape)
             .padding(horizontal = 10.dp, vertical = 4.dp),
         fontSize = 12.sp, fontWeight = FontWeight.Medium,
-        color = if (emphasized) lerp(YuePalette.Brand, Color.Black, .22f) else Color.White,
+        color = if (emphasized) lerp(MiuixTheme.colorScheme.primary, Color.Black, .22f) else Color.White,
     )
 }
 
@@ -409,7 +412,7 @@ internal fun RecognitionSectionLabel(label: Int) {
 }
 
 @Composable
-internal fun RecognitionNote(icon: VoiceLinkIcon, text: String, color: Color = MiuixTheme.colorScheme.onSurfaceSecondary) {
+internal fun RecognitionNote(icon: SayInIcon, text: String, color: Color = MiuixTheme.colorScheme.onSurfaceSecondary) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.Top) {
         Icon(icon.vector, null, Modifier.size(15.dp), tint = color)
@@ -418,7 +421,7 @@ internal fun RecognitionNote(icon: VoiceLinkIcon, text: String, color: Color = M
 }
 
 @Composable
-private fun RecognitionListIcon(icon: VoiceLinkIcon, accent: Boolean = false) {
+private fun RecognitionListIcon(icon: SayInIcon, accent: Boolean = false) {
     val colors = MiuixTheme.colorScheme
     Box(Modifier.size(36.dp).background(if (accent) colors.primary.copy(alpha = .12f)
         else colors.surfaceContainerHigh, CircleShape), contentAlignment = Alignment.Center) {
@@ -429,7 +432,7 @@ private fun RecognitionListIcon(icon: VoiceLinkIcon, accent: Boolean = false) {
 @Composable
 private fun RecognitionChevron() {
     Spacer(Modifier.width(6.dp))
-    Icon(VoiceLinkIcon.ChevronRight.vector, null, Modifier.size(16.dp), tint = MiuixTheme.colorScheme.onSurfaceSecondary)
+    Icon(SayInIcon.ChevronRight.vector, null, Modifier.size(16.dp), tint = MiuixTheme.colorScheme.onSurfaceSecondary)
 }
 
 @Composable

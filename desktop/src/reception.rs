@@ -1,21 +1,21 @@
 //! Application-owned receiver lifecycle and local commands, independent of UI locale.
 use futures_util::StreamExt as _;
-use std::{
-    path::PathBuf,
-    sync::{Arc, RwLock},
-};
-use voicelink_receiver::{
+use sayin_receiver::{
     history::{HistoryPage, HistoryQuery},
     ledger::{ReceiverSnapshot, ReviewTicket},
     windows_delivery::{DeliverySettings, SharedDeliverySettings},
     windows_input::{NativeInput, open_ledger},
     worker::Receiver,
 };
-use voicelink_transport::{
+use sayin_transport::{
     HostIdentity,
     interfaces::{NetworkInterface, available_interfaces},
     server::{NetworkService, NetworkSnapshot},
     storage::secure_directory,
+};
+use std::{
+    path::PathBuf,
+    sync::{Arc, RwLock},
 };
 use yue_component::gpui_kit::{AppContext as _, Context, Image, ImageFormat, Task};
 
@@ -77,7 +77,7 @@ impl NetworkSelection {
 enum HistoryChange {
     Delete(i64),
     Restore(i64),
-    Policy(voicelink_receiver::history::HistoryPolicy),
+    Policy(sayin_receiver::history::HistoryPolicy),
 }
 
 pub struct ReceptionState {
@@ -104,14 +104,14 @@ pub struct ReceptionState {
     revoking: Option<String>,
     history: HistoryPage,
     latest: HistoryPage,
-    review_entry: Option<voicelink_receiver::history::HistoryEntry>,
+    review_entry: Option<sayin_receiver::history::HistoryEntry>,
     review_revision: Option<String>,
     history_query: HistoryQuery,
     history_task: Option<Task<()>>,
     history_generation: u64,
     history_dirty: bool,
     history_failed: bool,
-    history_policy: Option<voicelink_receiver::history::HistoryPolicy>,
+    history_policy: Option<sayin_receiver::history::HistoryPolicy>,
     history_command: Option<Task<()>>,
     history_command_failed: bool,
     history_undo: Option<i64>,
@@ -200,12 +200,12 @@ impl ReceptionState {
             let identity = HostIdentity::open(&directory, ledger.snapshot()?.paired_devices)?;
             let image_storage = directory.join("images");
             secure_directory(&image_storage)?;
-            let images = voicelink_receiver::images::storage::ImageStore::open(
+            let images = sayin_receiver::images::storage::ImageStore::open(
                 &image_storage,
                 identity.host_id(),
             )?;
             ledger.attach_images(images.clone())?;
-            Ok::<_, voicelink_transport::Error>((
+            Ok::<_, sayin_transport::Error>((
                 Receiver::start(ledger, NativeInput::with_images(images, delivery))?,
                 identity,
                 std::fs::read_to_string(directory.join("network-interface.txt"))
@@ -652,7 +652,7 @@ impl ReceptionState {
         let operation = cx.background_spawn(async move {
             let mut selection = NetworkSelection::default();
             selection.replace(available_interfaces()?, preferred.as_deref());
-            Ok::<_, voicelink_transport::Error>(selection)
+            Ok::<_, sayin_transport::Error>(selection)
         });
         self.network_task = Some(cx.spawn(async move |owner, cx| {
             let result = operation.await;
@@ -684,7 +684,7 @@ impl ReceptionState {
         let interfaces = self.selection.interfaces.clone();
         let path = self.directory.join("network-interface.txt");
         let operation = cx.background_spawn(async move {
-            let mut last = voicelink_transport::Error::Protocol("NETWORK_UNAVAILABLE");
+            let mut last = sayin_transport::Error::Protocol("NETWORK_UNAVAILABLE");
             for interface in interfaces {
                 let bind = |port| {
                     NetworkService::start_on_network(
@@ -695,7 +695,7 @@ impl ReceptionState {
                     )
                 };
                 let result = match bind(7788) {
-                    Err(voicelink_transport::Error::Io(e))
+                    Err(sayin_transport::Error::Io(e))
                         if e.kind() == std::io::ErrorKind::AddrInUse =>
                     {
                         bind(0)
@@ -877,7 +877,7 @@ impl ReceptionState {
     pub fn latest(&self) -> &HistoryPage {
         &self.latest
     }
-    pub fn review_entry(&self) -> Option<&voicelink_receiver::history::HistoryEntry> {
+    pub fn review_entry(&self) -> Option<&sayin_receiver::history::HistoryEntry> {
         self.review_entry.as_ref()
     }
     pub fn history_query(&self) -> &HistoryQuery {
@@ -889,7 +889,7 @@ impl ReceptionState {
     pub fn history_failed(&self) -> bool {
         self.history_failed
     }
-    pub fn history_policy(&self) -> Option<voicelink_receiver::history::HistoryPolicy> {
+    pub fn history_policy(&self) -> Option<sayin_receiver::history::HistoryPolicy> {
         self.history_policy
     }
     pub fn history_busy(&self) -> bool {
@@ -912,7 +912,7 @@ impl ReceptionState {
     }
     pub fn set_history_policy(
         &mut self,
-        policy: voicelink_receiver::history::HistoryPolicy,
+        policy: sayin_receiver::history::HistoryPolicy,
         cx: &mut Context<Self>,
     ) {
         self.change_history(HistoryChange::Policy(policy), cx);
@@ -952,7 +952,7 @@ impl ReceptionState {
                                 this.history_undo_timer = Some(cx.spawn(async move |owner, cx| {
                                     cx.background_executor()
                                         .timer(std::time::Duration::from_millis(
-                                            voicelink_receiver::history::UNDO_MILLIS as u64,
+                                            sayin_receiver::history::UNDO_MILLIS as u64,
                                         ))
                                         .await;
                                     let _ = owner.update(cx, |this, cx| {
@@ -992,7 +992,7 @@ impl ReceptionState {
     }
     pub fn filter_history(
         &mut self,
-        state: Option<voicelink_receiver::protocol::State>,
+        state: Option<sayin_receiver::protocol::State>,
         cx: &mut Context<Self>,
     ) {
         self.history_query.state = state;
@@ -1047,7 +1047,7 @@ impl ReceptionState {
                         })
                         .unwrap_or(false)
                     {
-                        return Ok::<_, voicelink_receiver::Error>(None);
+                        return Ok::<_, sayin_receiver::Error>(None);
                     }
                     query.limit = 30 - page.entries.len();
                     let batch = receiver.history(query.clone()).await?;

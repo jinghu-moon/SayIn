@@ -1,6 +1,5 @@
 package seeyuer.sayin.ui.settings
 
-import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -16,12 +15,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import seeyuer.sayin.R
+import com.iconkit.core.KitIcons
+import com.iconkit.lobe.ClaudeColor
+import com.iconkit.lobe.DeepseekColor
+import com.iconkit.lobe.DoubaoColor
+import com.iconkit.lobe.GeminiColor
+import com.iconkit.lobe.HunyuanColor
+import com.iconkit.lobe.KimiColor
+import com.iconkit.lobe.Lobe
+import com.iconkit.lobe.MetaColor
+import com.iconkit.lobe.MistralColor
+import com.iconkit.lobe.NewapiColor
+import com.iconkit.lobe.Openai
+import com.iconkit.lobe.QwenColor
+import com.iconkit.lobe.Sub2apiColor
+import com.iconkit.lobe.TencentcloudColor
+import com.iconkit.lobe.Zai
 import seeyuer.sayin.asr.CloudProvider
-import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
+import seeyuer.sayin.designsystem.icon.SayInIcon
 import seeyuer.sayin.polish.PolishProvider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -34,36 +48,36 @@ internal fun ProviderLogo(
     cornerRadius: Dp = 7.dp,
     inset: Dp = 3.dp,
 ) {
-    ProviderLogo(provider.logoAsset, modifier, cornerRadius, inset)
+    ProviderLogo(provider.logo, modifier, cornerRadius, inset)
 }
 
-private val PolishProvider.logoAsset: Int?
+private val PolishProvider.logo: ImageVector?
     get() = when (this) {
-        PolishProvider.DeepSeek -> R.drawable.ic_provider_deepseek
-        PolishProvider.Qwen -> R.drawable.ic_provider_qwen
-        PolishProvider.Anthropic -> R.drawable.ic_provider_claude
-        PolishProvider.OpenAi -> R.drawable.ic_provider_openai
-        PolishProvider.Meta -> R.drawable.ic_provider_meta
-        PolishProvider.Sub2Api -> R.drawable.ic_provider_sub2api
-        PolishProvider.NewApi -> R.drawable.ic_provider_newapi
-        PolishProvider.Mistral -> R.drawable.ic_provider_mistral
-        PolishProvider.Gemini -> R.drawable.ic_provider_gemini
-        PolishProvider.Kimi -> R.drawable.ic_provider_kimi
-        PolishProvider.Hunyuan -> R.drawable.ic_provider_hunyuan
-        PolishProvider.Doubao -> R.drawable.ic_provider_doubao
-        PolishProvider.Zai -> R.drawable.ic_provider_zai
+        PolishProvider.DeepSeek -> KitIcons.Lobe.DeepseekColor
+        PolishProvider.Qwen -> KitIcons.Lobe.QwenColor
+        PolishProvider.Anthropic -> KitIcons.Lobe.ClaudeColor
+        PolishProvider.OpenAi -> KitIcons.Lobe.Openai
+        PolishProvider.Meta -> KitIcons.Lobe.MetaColor
+        PolishProvider.Sub2Api -> KitIcons.Lobe.Sub2apiColor
+        PolishProvider.NewApi -> KitIcons.Lobe.NewapiColor
+        PolishProvider.Mistral -> KitIcons.Lobe.MistralColor
+        PolishProvider.Gemini -> KitIcons.Lobe.GeminiColor
+        PolishProvider.Kimi -> KitIcons.Lobe.KimiColor
+        PolishProvider.Hunyuan -> KitIcons.Lobe.HunyuanColor
+        PolishProvider.Doubao -> KitIcons.Lobe.DoubaoColor
+        PolishProvider.Zai -> KitIcons.Lobe.Zai
         PolishProvider.Custom -> null
     }
 @Composable
 internal fun BoxScope.ProviderWatermark(provider: PolishProvider) {
-    provider.logoAsset?.let { ProviderWatermark(it) }
+    provider.logo?.let { ProviderWatermark(it) }
 }
 
 @Composable
-internal fun BoxScope.ProviderWatermark(@DrawableRes asset: Int) {
+internal fun BoxScope.ProviderWatermark(logo: ImageVector) {
     Box(Modifier.matchParentSize()) {
         Image(
-            painterResource(asset),
+            imageVector = logo,
             contentDescription = null,
             modifier = Modifier.align(Alignment.BottomEnd).offset(x = 15.dp, y = 23.dp).requiredSize(188.dp),
             alpha = .08f,
@@ -74,18 +88,18 @@ internal fun BoxScope.ProviderWatermark(@DrawableRes asset: Int) {
 
 @Composable
 internal fun ProviderLogo(provider: CloudProvider, modifier: Modifier = Modifier) {
-    val asset = when (provider) {
-        CloudProvider.Doubao -> R.drawable.ic_provider_doubao
-        CloudProvider.Qwen -> R.drawable.ic_provider_qwen
-        CloudProvider.Tencent -> R.drawable.ic_provider_hunyuan
-        CloudProvider.TencentGeneral -> R.drawable.ic_provider_tencentcloud
+    val logo = when (provider) {
+        CloudProvider.Doubao -> KitIcons.Lobe.DoubaoColor
+        CloudProvider.Qwen -> KitIcons.Lobe.QwenColor
+        CloudProvider.Tencent -> KitIcons.Lobe.HunyuanColor
+        CloudProvider.TencentGeneral -> KitIcons.Lobe.TencentcloudColor
     }
-    ProviderLogo(asset, modifier)
+    ProviderLogo(logo, modifier)
 }
 
 @Composable
 internal fun ProviderLogo(
-    @DrawableRes asset: Int?,
+    logo: ImageVector?,
     modifier: Modifier,
     cornerRadius: Dp = 7.dp,
     inset: Dp = 3.dp,
@@ -95,12 +109,12 @@ internal fun ProviderLogo(
         modifier = modifier.clip(RoundedCornerShape(cornerRadius)).background(Color.White),
         contentAlignment = Alignment.Center,
     ) {
-        if (asset != null) {
-            Image(painterResource(asset), contentDescription = null,
+        if (logo != null) {
+            Image(imageVector = logo, contentDescription = null,
                 modifier = Modifier.fillMaxSize().padding(inset),
                 colorFilter = tint?.let { ColorFilter.tint(it) })
         } else {
-            Icon(VoiceLinkIcon.Ai.vector, null, Modifier.fillMaxSize().padding(4.dp),
+            Icon(SayInIcon.Ai.vector, null, Modifier.fillMaxSize().padding(4.dp),
                 tint = MiuixTheme.colorScheme.onSurfaceSecondary)
         }
     }

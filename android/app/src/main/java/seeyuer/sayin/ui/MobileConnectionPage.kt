@@ -33,8 +33,8 @@ import seeyuer.sayin.data.ClientState
 import seeyuer.sayin.data.Connection
 import seeyuer.sayin.data.ComputerKind
 import seeyuer.sayin.data.PairedTarget
-import seeyuer.sayin.designsystem.YuePalette
-import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
+import seeyuer.miuix.theme.YuePalette
+import seeyuer.sayin.designsystem.icon.SayInIcon
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.menu.WindowIconDropdownMenu
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
@@ -113,15 +113,15 @@ internal fun MobileConnectionPage(
                         colors = ButtonDefaults.buttonColors(color = Color.Transparent, contentColor = colors.primary),
                     ) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(VoiceLinkIcon.Plus.vector, null, Modifier.size(20.dp), tint = colors.primary)
+                            Icon(SayInIcon.Plus.vector, null, Modifier.size(20.dp), tint = colors.primary)
                             Text(stringResource(R.string.connection_pair_new_computer), color = colors.primary, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
-                if (!state.storageHealthy) Notice(stringResource(R.string.error_storage), VoiceLinkIcon.Alert)
+                if (!state.storageHealthy) Notice(stringResource(R.string.error_storage), SayInIcon.Alert)
                 if (state.connection == Connection.LOADING) Caption(stringResource(R.string.loading_storage))
                 if (!pairInProgress && selected != null && state.connection == Connection.ONLINE && !state.ready) {
-                    Notice(stringResource(connectionHelpText(state.connectionPresentation)), VoiceLinkIcon.Alert)
+                    Notice(stringResource(connectionHelpText(state.connectionPresentation)), SayInIcon.Alert)
                 }
                 if (!showPairing) maintenance()
             }
@@ -147,7 +147,7 @@ internal fun MobileConnectionPage(
                 adding = false
                 onCancel()
             }, { _, _ -> }, {}, addingOnly = true)
-            if (state.issue == ClientIssue.CONNECTION) Notice(stringResource(R.string.error_connection), VoiceLinkIcon.Alert)
+            if (state.issue == ClientIssue.CONNECTION) Notice(stringResource(R.string.error_connection), SayInIcon.Alert)
             maintenance()
         }
     }
@@ -193,7 +193,10 @@ internal fun MobileConnectionPage(
                         } else {
                             Action(R.string.connection_update_address) { editingAddress = true }
                             if (openHost.hostId == selected?.hostId && !state.busy && !state.discovering) {
-                                Action(R.string.connection_replace_pairing) { close(); onReplace(openHost.hostId) }
+                                Action(if (state.pairingRejected) R.string.connection_repair else R.string.connection_replace_pairing) {
+                                    close()
+                                    onReplace(openHost.hostId)
+                                }
                             }
                         }
                     }
@@ -261,6 +264,7 @@ private fun ComputerGroup(
                         manageEnabled = state.storageHealthy && !state.pairingRecoveryPending &&
                             !state.replacingPair && state.connection !in setOf(Connection.PAIRING, Connection.APPROVAL),
                         connectPermitted = state.issue != ClientIssue.LOCAL_NETWORK_PERMISSION,
+                        pairingRejected = selected && state.pairingRejected,
                         warning, warningFill,
                         onSelect = { onSelect(computer.hostId) },
                         onConnect = { onConnect(computer.hostId) },
@@ -280,6 +284,7 @@ private fun ComputerRow(
     canConnect: Boolean,
     manageEnabled: Boolean,
     connectPermitted: Boolean,
+    pairingRejected: Boolean,
     warning: Color,
     warningFill: Color,
     onSelect: () -> Unit,
@@ -291,7 +296,7 @@ private fun ComputerRow(
     val connected = connection == Connection.ONLINE
     val offline = connection == Connection.OFFLINE
     val status = when (connection) {
-        Connection.OFFLINE -> R.string.connection_status_offline
+        Connection.OFFLINE -> if (pairingRejected) R.string.connection_pairing_rejected else R.string.connection_status_offline
         null -> R.string.connection_waiting_to_connect
         else -> connectionText(connection)
     }
@@ -323,9 +328,9 @@ private fun ComputerRow(
                 else -> primaryFill
             }
             val icon = when (computer.kind) {
-                ComputerKind.Laptop -> VoiceLinkIcon.Laptop
-                ComputerKind.Tablet -> VoiceLinkIcon.Tablet
-                else -> VoiceLinkIcon.Computer
+                ComputerKind.Laptop -> SayInIcon.Laptop
+                ComputerKind.Tablet -> SayInIcon.Tablet
+                else -> SayInIcon.Computer
             }
             Box(Modifier.size(36.dp).background(iconFill, if (selected) RoundedCornerShape(12.dp) else CircleShape),
                 contentAlignment = Alignment.Center) {
@@ -347,7 +352,7 @@ private fun ComputerRow(
         }
         val actionLabel = when {
             connected && !selected -> R.string.connection_use_computer
-            offline && connectPermitted -> R.string.reconnect
+            offline && !pairingRejected && connectPermitted -> R.string.reconnect
             connection == null && !selected && connectPermitted -> R.string.connection_connect_computer
             else -> null
         }
@@ -387,7 +392,7 @@ private fun ComputerRow(
             )),
             Modifier.size(48.dp).testTag("computer-more-${computer.hostId}"), minHeight = 48.dp, minWidth = 48.dp,
         ) {
-            Icon(VoiceLinkIcon.More.vector, stringResource(R.string.connection_device_more, computer.displayName), Modifier.size(20.dp))
+            Icon(SayInIcon.More.vector, stringResource(R.string.connection_device_more, computer.displayName), Modifier.size(20.dp))
         }
     }
 }

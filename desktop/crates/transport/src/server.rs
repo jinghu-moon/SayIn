@@ -6,6 +6,15 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures_channel::{mpsc as notifications, oneshot};
 use futures_util::{SinkExt, StreamExt};
 use qrcode::{QrCode, render::svg};
+use sayin_pairing::{BootstrapInfo, Exchange, Invitation, MAGIC, decode, encode, random};
+use sayin_receiver::{
+    ledger::{ControlState, Session},
+    protocol::{Receipt, Submit, strict_json, validate_uuid},
+    protocol_v3::{
+        Application, Execution, ExecutionMethod, ExecutionStage, Status, StatusFrame, StatusState,
+    },
+    worker::Receiver,
+};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -31,15 +40,6 @@ use tokio_tungstenite::{
     },
 };
 use uuid::Uuid;
-use voicelink_pairing::{BootstrapInfo, Exchange, Invitation, MAGIC, decode, encode, random};
-use voicelink_receiver::{
-    ledger::{ControlState, Session},
-    protocol::{Receipt, Submit, strict_json, validate_uuid},
-    protocol_v3::{
-        Application, Execution, ExecutionMethod, ExecutionStage, Status, StatusFrame, StatusState,
-    },
-    worker::Receiver,
-};
 use zeroize::Zeroizing;
 
 #[cfg(windows)]
@@ -305,7 +305,7 @@ impl NetworkService {
         let binding_is_lan = binding.is_some();
         let state = shared.clone();
         let policy_stop = stop.clone();
-        thread::Builder::new().name("voicelink-network".into()).spawn(move || {
+        thread::Builder::new().name("sayin-network".into()).spawn(move || {
             runtime.block_on(async move {
                 let listener=match TcpListener::from_std(listener) {
                     Ok(listener)=>listener,
@@ -432,7 +432,7 @@ impl NetworkService {
         let shared = &self.handle.shared;
         let mut pairing = shared.pairing.lock().await;
         let info = BootstrapInfo::new(shared.identity.host_id.clone(), Uuid::new_v4().to_string());
-        let code = voicelink_pairing::pairing_code()?;
+        let code = sayin_pairing::pairing_code()?;
         let secret = Zeroizing::new(random::<16>()?);
         let invitation = Invitation::new(
             &info.host_id,
@@ -606,7 +606,7 @@ async fn bootstrap(shared: Arc<Shared>, stream: &mut TcpStream) -> Result<()> {
     // Curve work stays off the two asynchronous IO workers.
     let info_for_crypto = info.clone();
     let negotiation = tokio::task::spawn_blocking(move || {
-        voicelink_pairing::respond(&info_for_crypto, &code, message)
+        sayin_pairing::respond(&info_for_crypto, &code, message)
     })
     .await
     .map_err(|_| Error::Protocol("PAIRING_FAILED"))??;
@@ -656,7 +656,7 @@ async fn connection(
     timeout(Duration::from_secs(5), stream.peek(&mut first))
         .await
         .map_err(|_| Error::Protocol("HANDSHAKE_TIMEOUT"))??;
-    if first[0] == b'V' {
+    if first[0] == MAGIC[0] {
         shared.attempt(peer.ip())?;
         let mut magic = [0; 6];
         bounded(async {
@@ -809,7 +809,7 @@ async fn send_handshake_error(socket: &mut Socket, code: &str) -> Result<()> {
 
 fn pairing_error_code(error: &Error) -> &'static str {
     match error {
-        Error::Protocol(code) | Error::Receiver(voicelink_receiver::Error::Protocol(code)) => {
+        Error::Protocol(code) | Error::Receiver(sayin_receiver::Error::Protocol(code)) => {
             match *code {
                 "PAIRING_BUSY"
                 | "PAIR_REPLACE_BLOCKED"
@@ -1040,13 +1040,15 @@ async fn authenticated(
     let image_binding = image_channel::ControlBinding::new(shared, &session)?;
     #[cfg(windows)]
     let clear_connection = clear_target::Connection::default();
-    let mut capabilities = vec!["text", "auto_text", "key_enter", "control", "query"];
+    let mut capabilities = vec!["text", "auto_text", "control", "query"];
     if shared.receiver.image_store().is_some() {
         capabilities.push("image");
+        capabilities.push("image_path_batch");
     }
     #[cfg(windows)]
     if shared.receiver.supports_clear_target() {
         capabilities.push("input.clear.v1");
+        capabilities.push("input.submit.v1");
     }
     send(socket,&json!({"v":3,"t":"welcome","session_id":session.id(),"host_id":shared.identity.host_id,
         "host_name":shared.computer_name,"host_kind":shared.computer_kind,"pair_id":session.device(),"state_rev":control.state_rev,
@@ -1137,15 +1139,15 @@ async fn send_receipt(socket: &mut Socket, session: &Session, receipt: &Receipt)
     let session_id = Uuid::parse_str(session.id()).map_err(|_| Error::Protocol("INVALID_ID"))?;
     let id = Uuid::parse_str(&receipt.id).map_err(|_| Error::Protocol("INVALID_ID"))?;
     let state = match receipt.st {
-        voicelink_receiver::protocol::State::Accepted => StatusState::Accepted,
-        voicelink_receiver::protocol::State::Held => StatusState::Held,
-        voicelink_receiver::protocol::State::Executing => StatusState::Executing,
-        voicelink_receiver::protocol::State::Injected => StatusState::Injected,
-        voicelink_receiver::protocol::State::Failed => StatusState::Failed,
-        voicelink_receiver::protocol::State::Cancelled => StatusState::Cancelled,
-        voicelink_receiver::protocol::State::Expired => StatusState::Expired,
-        voicelink_receiver::protocol::State::Uncertain => StatusState::Uncertain,
-        voicelink_receiver::protocol::State::UncertainAcknowledged => {
+        sayin_receiver::protocol::State::Accepted => StatusState::Accepted,
+        sayin_receiver::protocol::State::Held => StatusState::Held,
+        sayin_receiver::protocol::State::Executing => StatusState::Executing,
+        sayin_receiver::protocol::State::Injected => StatusState::Injected,
+        sayin_receiver::protocol::State::Failed => StatusState::Failed,
+        sayin_receiver::protocol::State::Cancelled => StatusState::Cancelled,
+        sayin_receiver::protocol::State::Expired => StatusState::Expired,
+        sayin_receiver::protocol::State::Uncertain => StatusState::Uncertain,
+        sayin_receiver::protocol::State::UncertainAcknowledged => {
             StatusState::UncertainAcknowledged
         }
     };
@@ -1164,6 +1166,7 @@ async fn send_receipt(socket: &mut Socket, session: &Session, receipt: &Receipt)
             Some("clipboard_text") => ExecutionMethod::ClipboardText,
             Some("clipboard_image") => ExecutionMethod::ClipboardImage,
             Some("clipboard_image_path") => ExecutionMethod::ClipboardImagePath,
+            Some("image_file") => ExecutionMethod::ImageFile,
             Some("none") | None => ExecutionMethod::None,
             // Test and third-party adapters may use an internal method label.
             // Preserve the v3 contract by exposing the closest text-input
@@ -1229,7 +1232,7 @@ async fn send_error(
     error: &Error,
 ) -> Result<()> {
     let code = match error {
-        Error::Protocol(code) | Error::Receiver(voicelink_receiver::Error::Protocol(code)) => {
+        Error::Protocol(code) | Error::Receiver(sayin_receiver::Error::Protocol(code)) => {
             match *code {
                 "BAD_MESSAGE" | "INVALID_JSON" | "INVALID_SUBMIT" | "INVALID_ID" | "TEXT_LIMIT"
                 | "MESSAGE_LIMIT" => "INVALID_REQUEST",
@@ -1286,7 +1289,7 @@ async fn dispatch(
             .replay_old_receipt
             .load(std::sync::atomic::Ordering::Relaxed)
             && value["op"]["kind"] == "text"
-            && receipt.st == voicelink_receiver::protocol::State::Accepted
+            && receipt.st == sayin_receiver::protocol::State::Accepted
             && state.old_receipt.is_none()
         {
             *state.old_receipt = Some(receipt.clone());
@@ -1303,7 +1306,12 @@ async fn dispatch(
     #[cfg(windows)]
     if matches!(
         kind,
-        "input.clear.prepare" | "input.clear" | "input.clear.query"
+        "input.clear.prepare"
+            | "input.clear"
+            | "input.clear.query"
+            | "input.submit.prepare"
+            | "input.submit"
+            | "input.submit.query"
     ) {
         return clear_target::dispatch(
             shared,

@@ -167,9 +167,12 @@ void serve_app(int server, Store& store, History& history, bool ready, int captu
         if(!active() || !history_access_allowed()) throw Failure("locked_or_non_owner_user");
         const auto before=history;
         const auto reply=app_reply(request,history,ready,[&] {
-            history.last_timestamp=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+            const bool cleared = request.starts_with("CLEAR");
+            if (cleared) history.last_timestamp=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
             try { store.save(history); } catch (...) { history=before; throw; }
-            const char barrier='B';(void)send(capture_channel,&barrier,1,MSG_NOSIGNAL|MSG_DONTWAIT);
+            if (cleared) {
+                const char barrier='B';(void)send(capture_channel,&barrier,1,MSG_NOSIGNAL|MSG_DONTWAIT);
+            }
         });
         // Revalidate just before exporting content; an old connection grants no standing authority.
         if(!active() || !trusted_app(peer.uid) || !history_access_allowed()) throw Failure("client_not_authorized");

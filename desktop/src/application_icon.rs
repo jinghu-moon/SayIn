@@ -34,11 +34,11 @@ pub(crate) fn load(path: &str, previous: Option<ApplicationIcon>) -> Application
 }
 
 fn extract(path: &Path) -> Option<Arc<Image>> {
-    let bytes = voicelink_receiver::application_icon::webp(path)?;
+    let bytes = sayin_receiver::application_icon::webp(path)?;
     Some(Arc::new(Image::from_bytes(ImageFormat::Webp, bytes)))
 }
 
-use voicelink_receiver::application_name::display_name;
+use sayin_receiver::application_name::display_name;
 
 pub(crate) fn process_label(path: &str) -> String {
     let name = path.rsplit(['\\', '/']).next().unwrap_or(path);

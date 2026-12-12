@@ -1,7 +1,6 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
-use std::path::PathBuf;
-use voicelink_desktop::{
+use sayin_desktop::{
     localization::Message as M,
     preferences::{PreferencesFile, PreferencesState},
     reception::ReceptionState,
@@ -9,6 +8,7 @@ use voicelink_desktop::{
     theme,
     tray::{self, TrayEvent, TrayHandle, TrayLabels},
 };
+use std::path::PathBuf;
 use yue_component::{
     ThemeMode,
     gpui_kit::{self, AppContext as _, Bounds, Global, WindowBounds, WindowOptions, px, size},
@@ -89,7 +89,7 @@ fn show_main_window(window: &gpui_kit::Window) {
         && let RawWindowHandle::Win32(raw) = handle.as_raw()
     {
         let hwnd = HWND(raw.hwnd.get() as _);
-        voicelink_desktop::branding::set_window_icon(hwnd);
+        sayin_desktop::branding::set_window_icon(hwnd);
         // Only the explicitly opened main window is shown. Activation alone
         // does not reveal a hidden, non-minimized HWND on the Windows backend.
         unsafe {
@@ -130,7 +130,7 @@ fn open_main(cx: &mut gpui_kit::App) {
                 cx,
             ))),
             window_min_size: Some(size(px(720.), px(540.))),
-            app_id: Some("seeyuer.voice.link".into()),
+            app_id: Some("seeyuer.sayin".into()),
             ..Default::default()
         },
         cx,
@@ -200,9 +200,7 @@ fn data_directory() -> Result<PathBuf, String> {
         }
         path
     } else {
-        // This installed storage identity predates SayIn branding. Keep it so
-        // a product-name update retains existing pairing keys and history.
-        directories::ProjectDirs::from("", "seeyuer", "VoiceLink")
+        directories::ProjectDirs::from("", "seeyuer", "SayIn")
             .ok_or("Windows application data directory is unavailable")?
             .config_dir()
             .to_owned()
@@ -292,7 +290,7 @@ mod tests {
             UI::WindowsAndMessaging::*,
         };
         let directory =
-            std::env::temp_dir().join(format!("voicelink-native-open-{}", std::process::id()));
+            std::env::temp_dir().join(format!("sayin-native-open-{}", std::process::id()));
         std::fs::create_dir(&directory).unwrap();
         let cleanup = directory.clone();
         let observed = Arc::new(Mutex::new(Vec::new()));
@@ -371,7 +369,7 @@ mod tests {
         let _lifecycle = NATIVE_LIFECYCLE.lock().unwrap();
         cx.executor().allow_parking();
         let directory = std::env::temp_dir().join(format!(
-            "voicelink-lifecycle-{}-{}",
+            "sayin-lifecycle-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -398,7 +396,7 @@ mod tests {
         assert!(cx.update(|cx| !cx.global::<AppServices>().quitting
             && cx.global::<AppServices>().reception.read(cx).is_ready()));
         assert!(
-            voicelink_receiver::windows_input::open_ledger(&directory.join("receiver")).is_err(),
+            sayin_receiver::windows_input::open_ledger(&directory.join("receiver")).is_err(),
             "the background owner must retain the ledger namespace lock"
         );
         cx.update(|cx| dispatch_tray_event(TrayEvent::Open, cx));

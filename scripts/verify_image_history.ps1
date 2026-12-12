@@ -5,7 +5,7 @@ $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path 
 if (!$SkipBuild) {
     Push-Location (Join-Path $projectRoot 'desktop')
     try {
-        cargo build -p voicelink-desktop --example verify_history_images --locked
+        cargo build -p sayin-desktop --example verify_history_images --locked
         if ($LASTEXITCODE -ne 0) { throw 'History fixture build failed' }
     } finally { Pop-Location }
 }

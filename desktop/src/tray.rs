@@ -239,7 +239,7 @@ pub fn start(
     let (events, receiver) = mpsc::sync_channel(8);
     let (ready, waiting) = mpsc::sync_channel(1);
     let thread = std::thread::Builder::new()
-        .name("voicelink-tray".into())
+        .name("sayin-tray".into())
         .spawn(move || {
             let outcome = (|| -> windows::core::Result<()> {
                 unsafe {

@@ -133,6 +133,14 @@ int main(int argc, char** argv) {
         require(app_reply("CLEAR 1:2",ipc,true,[&]{++saved;}).find("true")!=std::string::npos);
         require(saved==1 && ipc.entries().empty() && ipc.generation==2);
         rejects([&]{app_reply("CLEAR 1:2",ipc,true,[]{});});
+        require(ipc.add({2,"second",false}) && ipc.add({3,"third",false}));
+        require(app_reply("DELETE 2:4 2",ipc,true,[&]{++saved;}).find("second")==std::string::npos);
+        require(saved==2 && ipc.entries().size()==1 && ipc.entries().front().id==3);
+        require(History::decode(ipc.encode()).entries().size()==1);
+        rejects([&]{app_reply("UNDO 2:4 2",ipc,true,[]{});});
+        require(app_reply("UNDO 3:4 2",ipc,true,[&]{++saved;}).find("second")!=std::string::npos);
+        require(saved==3 && ipc.entries()[0].id==3 && ipc.entries()[1].id==2);
+        rejects([&]{app_reply("UNDO 4:4 2",ipc,true,[]{});});
         auto lp=[](std::vector<uint8_t> data) { std::vector<uint8_t> out;append_u32(out,static_cast<uint32_t>(data.size()));out.insert(out.end(),data.begin(),data.end());return out; };
         auto concat=[](std::vector<uint8_t> a,const std::vector<uint8_t>& b){a.insert(a.end(),b.begin(),b.end());return a;};
         auto signed_data=concat(concat(lp({}),lp(lp({1,2,3}))),lp({}));

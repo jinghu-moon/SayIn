@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstdint>
+#include <chrono>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -39,12 +41,16 @@ public:
     int64_t last_timestamp = 0;
     bool add(const Clip& clip);
     void clear();
+    void remove(uint64_t id);
+    void undo(uint64_t id);
     const std::vector<Entry>& entries() const { return entries_; }
     std::vector<uint8_t> encode() const;
     static History decode(std::span<const uint8_t> bytes);
     std::string json() const;
 private:
     std::vector<Entry> entries_;
+    std::optional<Entry> removed_;
+    std::chrono::steady_clock::time_point undo_until_;
 };
 void append_u32(std::vector<uint8_t>& out, uint32_t value);
 void append_u64(std::vector<uint8_t>& out, uint64_t value);

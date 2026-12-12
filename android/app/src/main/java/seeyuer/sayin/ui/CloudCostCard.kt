@@ -49,8 +49,8 @@ import seeyuer.sayin.asr.CloudCostStore
 import seeyuer.sayin.asr.CloudPrice
 import seeyuer.sayin.asr.CloudProvider
 import seeyuer.sayin.asr.CloudRate
-import seeyuer.sayin.designsystem.YuePalette
-import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
+import seeyuer.miuix.theme.YuePalette
+import seeyuer.sayin.designsystem.icon.SayInIcon
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -123,7 +123,7 @@ internal fun CloudCostCard(provider: CloudProvider, store: CloudCostStore) {
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(VoiceLinkIcon.InfoCircle.vector, null, Modifier.size(16.dp),
+                Icon(SayInIcon.InfoCircle.vector, null, Modifier.size(16.dp),
                     tint = MiuixTheme.colorScheme.onSurfaceSecondary)
                 Text(stringResource(R.string.cloud_cost_note), fontSize = 12.sp,
                     lineHeight = 18.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
@@ -152,7 +152,7 @@ private fun CloudPriceHeader() {
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(VoiceLinkIcon.Check.vector, null, Modifier.size(13.dp), tint = badgeInk)
+            Icon(SayInIcon.Check.vector, null, Modifier.size(13.dp), tint = badgeInk)
             Text(stringResource(R.string.cloud_cost_checked, CloudPrice.CHECKED_ON), fontSize = 11.sp, color = badgeInk)
         }
     }
@@ -224,7 +224,7 @@ private fun CloudPriceSummary(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.cloud_cost_official), fontSize = 13.sp,
                     color = linkInk, fontWeight = FontWeight.Bold)
-                Icon(VoiceLinkIcon.ArrowUpRight.vector, null, Modifier.size(15.dp), tint = linkInk)
+                Icon(SayInIcon.ArrowUpRight.vector, null, Modifier.size(15.dp), tint = linkInk)
             }
         }
     }
@@ -240,26 +240,26 @@ private fun CloudUsageSummary(amount: String, calls: String, callsUnit: String, 
         val uploadedUnit = stringResource(R.string.cloud_cost_seconds_unit)
         if (maxWidth < 248.dp || LocalDensity.current.fontScale > 1.3f) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                UsageMetric(VoiceLinkIcon.Wallet, R.string.cloud_cost_total_label, amount, currency, Modifier.fillMaxWidth())
+                UsageMetric(SayInIcon.Wallet, R.string.cloud_cost_total_label, amount, currency, Modifier.fillMaxWidth())
                 Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(1.dp).background(colors.dividerLine))
-                UsageMetric(VoiceLinkIcon.Waveform, R.string.cloud_cost_calls_label, calls, callsUnit, Modifier.fillMaxWidth())
+                UsageMetric(SayInIcon.Waveform, R.string.cloud_cost_calls_label, calls, callsUnit, Modifier.fillMaxWidth())
                 Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(1.dp).background(colors.dividerLine))
-                UsageMetric(VoiceLinkIcon.Upload, R.string.cloud_cost_upload_label, duration, uploadedUnit, Modifier.fillMaxWidth())
+                UsageMetric(SayInIcon.Upload, R.string.cloud_cost_upload_label, duration, uploadedUnit, Modifier.fillMaxWidth())
             }
         } else {
             Row(Modifier.height(IntrinsicSize.Min)) {
-                UsageMetric(VoiceLinkIcon.Wallet, R.string.cloud_cost_total_label, amount, currency, Modifier.weight(1f))
+                UsageMetric(SayInIcon.Wallet, R.string.cloud_cost_total_label, amount, currency, Modifier.weight(1f))
                 Box(Modifier.fillMaxHeight().width(1.dp).background(colors.dividerLine))
-                UsageMetric(VoiceLinkIcon.Waveform, R.string.cloud_cost_calls_label, calls, callsUnit, Modifier.weight(1f))
+                UsageMetric(SayInIcon.Waveform, R.string.cloud_cost_calls_label, calls, callsUnit, Modifier.weight(1f))
                 Box(Modifier.fillMaxHeight().width(1.dp).background(colors.dividerLine))
-                UsageMetric(VoiceLinkIcon.Upload, R.string.cloud_cost_upload_label, duration, uploadedUnit, Modifier.weight(1f))
+                UsageMetric(SayInIcon.Upload, R.string.cloud_cost_upload_label, duration, uploadedUnit, Modifier.weight(1f))
             }
         }
     }
 }
 
 @Composable
-private fun UsageMetric(icon: VoiceLinkIcon, label: Int, value: String, unit: String, modifier: Modifier) {
+private fun UsageMetric(icon: SayInIcon, label: Int, value: String, unit: String, modifier: Modifier) {
     val secondary = MiuixTheme.colorScheme.onSurfaceSecondary
     Column(modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {

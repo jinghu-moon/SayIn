@@ -345,15 +345,18 @@ impl Catalogs {
     pub fn receipt_summary(
         &self,
         locale: Locale,
-        receipt: &voicelink_receiver::protocol::Receipt,
+        receipt: &sayin_receiver::protocol::Receipt,
     ) -> String {
-        use voicelink_receiver::protocol::State;
+        use sayin_receiver::protocol::State;
         let message = match receipt.st {
             State::Accepted => Message::ReceiptAccepted,
             State::Held => Message::ReceiptHeld,
             State::Executing => Message::ReceiptExecuting,
             State::Injected if receipt.method.as_deref() == Some("clipboard_image_path") => {
                 Message::ImagePathCopied
+            }
+            State::Injected if receipt.method.as_deref() == Some("image_file") => {
+                Message::ImageSaved
             }
             State::Injected => Message::ReceiptInjected,
             State::Cancelled => Message::ReceiptCancelled,
@@ -371,13 +374,14 @@ impl Catalogs {
     pub fn receipt_help(
         &self,
         locale: Locale,
-        receipt: &voicelink_receiver::protocol::Receipt,
+        receipt: &sayin_receiver::protocol::Receipt,
     ) -> String {
-        use voicelink_receiver::protocol::State;
+        use sayin_receiver::protocol::State;
         if receipt.st == State::Injected {
             match receipt.method.as_deref() {
                 Some("clipboard_image_path") => return self.text(locale, Message::ImagePathCopied),
                 Some("clipboard_image") => return self.text(locale, Message::ImagePasteSubmitted),
+                Some("image_file") => return self.text(locale, Message::ImageSaved),
                 _ => {}
             }
         }

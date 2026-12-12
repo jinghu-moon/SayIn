@@ -10,12 +10,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
+import seeyuer.sayin.designsystem.icon.SayInIcon
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-/** One close affordance for every bottom sheet: 48dp target, 22dp icon, no background. */
+/** Shared 48dp target and 22dp icon for bottom sheets. */
 @Composable
 internal fun SheetCloseButton(
     onClick: () -> Unit,
@@ -24,7 +24,7 @@ internal fun SheetCloseButton(
 ) {
     IconButton(onClick, modifier.size(48.dp)) {
         Icon(
-            VoiceLinkIcon.Close.vector,
+            SayInIcon.Close.vector,
             contentDescription,
             Modifier.size(22.dp),
             tint = MiuixTheme.colorScheme.onSurfaceSecondary,

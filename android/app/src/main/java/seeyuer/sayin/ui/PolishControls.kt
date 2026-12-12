@@ -16,7 +16,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import seeyuer.sayin.R
-import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
+import seeyuer.sayin.designsystem.icon.SayInIcon
 import seeyuer.sayin.polish.PolishFailure
 import seeyuer.sayin.polish.PolishMode
 import seeyuer.sayin.polish.PolishPrompts
@@ -201,7 +201,7 @@ private fun PolishModeRow(mode: PolishMode, selectedMode: PolishMode, enabled: B
             Text(stringResource(modeSummary(mode)), fontSize = 11.5.sp,
                 color = MiuixTheme.colorScheme.onSurfaceSecondary)
         }
-        if (selected) Icon(VoiceLinkIcon.Check.vector, null, Modifier.size(20.dp),
+        if (selected) Icon(SayInIcon.Check.vector, null, Modifier.size(20.dp),
             tint = MiuixTheme.colorScheme.primary)
     }
 }

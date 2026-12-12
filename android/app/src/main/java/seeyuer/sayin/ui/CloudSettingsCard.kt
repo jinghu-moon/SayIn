@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import seeyuer.sayin.R
 import seeyuer.sayin.asr.*
-import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
+import seeyuer.sayin.designsystem.icon.SayInIcon
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
@@ -112,13 +112,13 @@ internal fun CloudSettingsCard(
         Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.Top) {
-                    Icon(VoiceLinkIcon.Cloud.vector, null, Modifier.size(14.dp), tint = MiuixTheme.colorScheme.primary)
+                    Icon(SayInIcon.Cloud.vector, null, Modifier.size(14.dp), tint = MiuixTheme.colorScheme.primary)
                     Spacer(Modifier.width(7.dp))
                     Text(stringResource(R.string.settings_cloud_upload_note), fontSize = 11.5.sp,
                         color = MiuixTheme.colorScheme.onSurfaceSecondary, lineHeight = 17.sp)
                 }
                 Row(verticalAlignment = Alignment.Top) {
-                    Icon(VoiceLinkIcon.Shield.vector, null, Modifier.size(14.dp), tint = MiuixTheme.colorScheme.onSurfaceSecondary)
+                    Icon(SayInIcon.Shield.vector, null, Modifier.size(14.dp), tint = MiuixTheme.colorScheme.onSurfaceSecondary)
                     Spacer(Modifier.width(7.dp))
                     Text(stringResource(R.string.settings_cloud_credentials_note), fontSize = 11.5.sp,
                         color = MiuixTheme.colorScheme.onSurfaceSecondary, lineHeight = 17.sp)
@@ -230,14 +230,14 @@ internal fun CloudSettingsCard(
             Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
                 BasicComponent(
                     title = stringResource(R.string.settings_hotwords),
-                    startAction = { Icon(VoiceLinkIcon.Input.vector, null, Modifier.size(24.dp), tint = MiuixTheme.colorScheme.onSurfaceSecondary) },
+                    startAction = { Icon(SayInIcon.Input.vector, null, Modifier.size(24.dp), tint = MiuixTheme.colorScheme.onSurfaceSecondary) },
                     endActions = {
                         Text(
                             stringResource(R.string.settings_hotwords_count_only, hotwordCount),
                             fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary,
                         )
                         Spacer(Modifier.width(4.dp))
-                        Icon(VoiceLinkIcon.ChevronRight.vector, null, Modifier.size(17.dp),
+                        Icon(SayInIcon.ChevronRight.vector, null, Modifier.size(17.dp),
                             tint = MiuixTheme.colorScheme.onSurfaceSecondary)
                     },
                     onClick = onOpenHotwords,
@@ -249,7 +249,7 @@ internal fun CloudSettingsCard(
             Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
                 BasicComponent(
                     title = stringResource(R.string.cloud_clear),
-                    startAction = { Icon(VoiceLinkIcon.Clear.vector, null, Modifier.size(22.dp), tint = MiuixTheme.colorScheme.error) },
+                    startAction = { Icon(SayInIcon.Clear.vector, null, Modifier.size(22.dp), tint = MiuixTheme.colorScheme.error) },
                     titleColor = BasicComponentColors(color = MiuixTheme.colorScheme.error, disabledColor = MiuixTheme.colorScheme.error),
                     enabled = !state.busy,
                     onClick = { confirmClear = true },
@@ -290,7 +290,7 @@ private fun SecretField(value: String, update: (String) -> Unit, editor: CloudEd
             IconButton(onClick = { editor.reveal = !editor.reveal }, enabled = enabled,
                 modifier = Modifier.size(48.dp).testTag("cloud-reveal")) {
                 Icon(
-                    (if (editor.reveal) VoiceLinkIcon.EyeOff else VoiceLinkIcon.Eye).vector,
+                    (if (editor.reveal) SayInIcon.EyeOff else SayInIcon.Eye).vector,
                     stringResource(if (editor.reveal) R.string.cloud_hide_secret else R.string.cloud_show_secret),
                     Modifier.size(20.dp), tint = MiuixTheme.colorScheme.onSurfaceSecondary,
                 )

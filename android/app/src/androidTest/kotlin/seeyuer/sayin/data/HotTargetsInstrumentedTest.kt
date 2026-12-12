@@ -27,7 +27,7 @@ class HotTargetsInstrumentedTest {
             override fun getSharedPreferences(name: String, mode: Int) =
                 target.getSharedPreferences(namespace + name, mode)
         }
-        val repository = VoiceLinkRepository(context, HostDiscovery { _, _ -> emptyList() })
+        val repository = SayInRepository(context, HostDiscovery { _, _ -> emptyList() })
         try {
             suspend fun await(predicate: (ClientState) -> Boolean): ClientState = withTimeout(15000) {
                 repository.state.first {
@@ -112,8 +112,8 @@ class HotTargetsInstrumentedTest {
         } finally {
             repository.close()
             delay(200)
-            target.deleteDatabase(namespace + "outbox.db")
-            target.deleteSharedPreferences(namespace + "paired_host")
+            target.deleteDatabase(namespace + "sayin-outbox.db")
+            target.deleteSharedPreferences(namespace + "sayin_paired_host")
         }
     }
 }

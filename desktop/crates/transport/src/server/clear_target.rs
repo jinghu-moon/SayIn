@@ -1,4 +1,5 @@
 use super::{Error, Result, Session, Shared, Socket, Value, field, json, send, validate_uuid};
+use sayin_receiver::protocol::TargetAction;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -23,10 +24,23 @@ pub(super) async fn dispatch(
 ) -> Result<()> {
     let reference = field(value, "ref")?;
     validate_uuid(reference)?;
-    let mut frame =
-        json!({"v":3,"t":"input.clear.result","session_id":session.id(),"ref":reference});
+    let action = if kind.starts_with("input.clear") {
+        TargetAction::Clear
+    } else {
+        TargetAction::Submit
+    };
+    let response_type = match action {
+        TargetAction::Clear => "input.clear.result",
+        TargetAction::Submit => "input.submit.result",
+    };
+    let mut frame = json!({"v":3,"t":response_type,"session_id":session.id(),"ref":reference});
+    let preparing = kind.ends_with(".prepare");
     let result = match kind {
-        "input.clear.prepare" => match shared.receiver.prepare_clear(session.clone()).await {
+        "input.clear.prepare" | "input.submit.prepare" => match shared
+            .receiver
+            .prepare_target_action(action, session.clone(), reference.into())
+            .await
+        {
             Ok((ticket, application)) => {
                 frame["status"] = json!("ready");
                 frame["ticket"] = json!(ticket);
@@ -36,9 +50,10 @@ pub(super) async fn dispatch(
             }
             Err(error) => Err(error),
         },
-        "input.clear" => shared
+        "input.clear" | "input.submit" => shared
             .receiver
-            .commit_clear(
+            .commit_target_action(
+                action,
                 session.clone(),
                 reference.into(),
                 field(value, "ticket")?.into(),
@@ -46,10 +61,10 @@ pub(super) async fn dispatch(
             )
             .await
             .map(Some),
-        "input.clear.query" => {
+        "input.clear.query" | "input.submit.query" => {
             shared
                 .receiver
-                .query_clear(session.clone(), reference.into())
+                .query_target_action(action, session.clone(), reference.into())
                 .await
         }
         _ => return Err(Error::Protocol("UNKNOWN_OPERATION")),
@@ -57,7 +72,16 @@ pub(super) async fn dispatch(
     match result {
         Ok(Some(receipt)) => {
             frame["status"] = json!(match receipt.st.key() {
-                "injected" => "cleared",
+                "injected" => match action {
+                    TargetAction::Clear
+                        if receipt.method.as_deref()
+                            == Some(sayin_receiver::protocol::CLEAR_UNVERIFIED_METHOD) =>
+                    {
+                        "clear_requested_unverified"
+                    }
+                    TargetAction::Clear => "cleared",
+                    TargetAction::Submit => "submit_requested_unverified",
+                },
                 "executing" => "executing",
                 "failed" => "rejected",
                 "uncertain" | "uncertain_acknowledged" => "uncertain",
@@ -67,14 +91,16 @@ pub(super) async fn dispatch(
                 frame["reason"] = json!(reason);
             }
         }
-        Ok(None) if kind != "input.clear.prepare" => frame["status"] = json!("not_found"),
+        Ok(None) if !preparing => frame["status"] = json!("not_found"),
         Ok(None) => {}
-        Err(voicelink_receiver::Error::Protocol(reason)) => {
-            frame["status"] = json!(if reason == "CLEAR_ALREADY_EMPTY" {
-                "already_empty"
-            } else {
-                "rejected"
-            });
+        Err(sayin_receiver::Error::Protocol(reason)) => {
+            frame["status"] = json!(
+                if matches!(reason, "CLEAR_ALREADY_EMPTY" | "SUBMIT_EMPTY") {
+                    "already_empty"
+                } else {
+                    "rejected"
+                }
+            );
             frame["reason"] = json!(reason);
         }
         Err(error) => return Err(error.into()),

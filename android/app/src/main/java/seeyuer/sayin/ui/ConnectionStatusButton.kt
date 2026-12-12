@@ -29,11 +29,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import seeyuer.miuix.foundation.shape.CapsuleShapes
 import seeyuer.sayin.R
 import seeyuer.sayin.data.ClientState
 import seeyuer.sayin.data.Connection
-import seeyuer.sayin.designsystem.YuePalette
-import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
+import seeyuer.miuix.theme.YuePalette
+import seeyuer.sayin.designsystem.icon.SayInIcon
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.ProgressIndicatorDefaults
@@ -43,7 +44,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 private enum class StatusTone { Success, Warning, Error, Primary, Neutral }
 
 private data class StatusVisual(
-    val icon: VoiceLinkIcon,
+    val icon: SayInIcon,
     val label: Int,
     val tone: StatusTone,
     val busy: Boolean = false,
@@ -71,7 +72,7 @@ internal fun ConnectionStatusButton(state: ClientState, onClick: () -> Unit, mod
         contentAlignment = Alignment.Center,
     ) {
         Row(
-            Modifier.height(36.dp).widthIn(min = 96.dp, max = 148.dp).clip(RoundedCornerShape(18.dp))
+            Modifier.height(36.dp).widthIn(min = 96.dp, max = 148.dp).clip(CapsuleShapes.Compact)
                 .background(tone.copy(alpha = .12f)).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -85,7 +86,7 @@ internal fun ConnectionStatusButton(state: ClientState, onClick: () -> Unit, mod
             }
             Text(label, color = tone, fontSize = 12.sp, fontWeight = FontWeight.Medium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-            Icon(VoiceLinkIcon.ChevronDown.vector, null, Modifier.size(14.dp), tint = tone.copy(alpha = .75f))
+            Icon(SayInIcon.ChevronDown.vector, null, Modifier.size(14.dp), tint = tone.copy(alpha = .75f))
         }
     }
 }
@@ -123,36 +124,38 @@ internal fun connectionStatusLabel(state: ClientState): Int = connectionStatusVi
 
 private fun connectionStatusVisual(state: ClientState): StatusVisual = when {
     state.connectionPresentation == ConnectionPresentation.Storage ->
-        StatusVisual(VoiceLinkIcon.DeviceDesktopExclamation, R.string.connection_status_storage, StatusTone.Error)
+        StatusVisual(SayInIcon.DeviceDesktopExclamation, R.string.connection_status_storage, StatusTone.Error)
     state.connectionPresentation == ConnectionPresentation.Permission ->
-        StatusVisual(VoiceLinkIcon.DeviceDesktopX, R.string.connection_status_permission, StatusTone.Warning)
+        StatusVisual(SayInIcon.DeviceDesktopX, R.string.connection_status_permission, StatusTone.Warning)
     state.connectionPresentation == ConnectionPresentation.Loading ->
-        StatusVisual(VoiceLinkIcon.Loader2, R.string.connection_status_loading, StatusTone.Neutral, busy = true)
+        StatusVisual(SayInIcon.Loader2, R.string.connection_status_loading, StatusTone.Neutral, busy = true)
     state.connectionPresentation == ConnectionPresentation.First ->
-        StatusVisual(VoiceLinkIcon.DeviceDesktopPlus, R.string.connection_status_first, StatusTone.Neutral)
+        StatusVisual(SayInIcon.DeviceDesktopPlus, R.string.connection_status_first, StatusTone.Neutral)
     state.discovering ->
-        StatusVisual(VoiceLinkIcon.Radar, R.string.connection_status_discovering, StatusTone.Primary)
+        StatusVisual(SayInIcon.Radar, R.string.connection_status_discovering, StatusTone.Primary)
     state.connectionPresentation == ConnectionPresentation.Pairing ->
-        StatusVisual(VoiceLinkIcon.Loader2, R.string.connection_status_pairing, StatusTone.Primary, busy = true)
+        StatusVisual(SayInIcon.Loader2, R.string.connection_status_pairing, StatusTone.Primary, busy = true)
     state.connectionPresentation == ConnectionPresentation.Approval ->
-        StatusVisual(VoiceLinkIcon.Hourglass, R.string.connection_status_approval, StatusTone.Primary)
+        StatusVisual(SayInIcon.Hourglass, R.string.connection_status_approval, StatusTone.Primary)
     state.connectionPresentation == ConnectionPresentation.Connecting ->
-        StatusVisual(VoiceLinkIcon.Loader2, R.string.connection_status_connecting, StatusTone.Primary, busy = true)
+        StatusVisual(SayInIcon.Loader2, R.string.connection_status_connecting, StatusTone.Primary, busy = true)
     state.connectionPresentation == ConnectionPresentation.Recovering ->
-        StatusVisual(VoiceLinkIcon.ArrowsLeftRight, R.string.connection_status_syncing, StatusTone.Primary)
+        StatusVisual(SayInIcon.ArrowsLeftRight, R.string.connection_status_syncing, StatusTone.Primary)
     state.connectionPresentation == ConnectionPresentation.Paused ->
-        StatusVisual(VoiceLinkIcon.DeviceDesktopPause, R.string.connection_status_paused, StatusTone.Warning)
+        StatusVisual(SayInIcon.DeviceDesktopPause, R.string.connection_status_paused, StatusTone.Warning)
     state.connectionPresentation == ConnectionPresentation.Review ->
-        StatusVisual(VoiceLinkIcon.DeviceDesktopExclamation, R.string.connection_status_review, StatusTone.Warning)
+        StatusVisual(SayInIcon.DeviceDesktopExclamation, R.string.connection_status_review, StatusTone.Warning)
     state.connectionPresentation == ConnectionPresentation.Inactive ->
-        StatusVisual(VoiceLinkIcon.Dots, R.string.connection_status_inactive, StatusTone.Warning)
+        StatusVisual(SayInIcon.Dots, R.string.connection_status_inactive, StatusTone.Warning)
     state.connectionPresentation == ConnectionPresentation.Unavailable ->
-        StatusVisual(VoiceLinkIcon.DeviceDesktopMinus, R.string.connection_status_unavailable, StatusTone.Warning)
+        StatusVisual(SayInIcon.DeviceDesktopMinus, R.string.connection_status_unavailable, StatusTone.Warning)
     state.connectionPresentation == ConnectionPresentation.Offline ->
-        StatusVisual(VoiceLinkIcon.Retry, R.string.connection_status_offline, StatusTone.Neutral)
+        StatusVisual(SayInIcon.Retry, R.string.connection_status_offline, StatusTone.Neutral)
+    state.connectionPresentation == ConnectionPresentation.PairingRejected ->
+        StatusVisual(SayInIcon.DeviceDesktopX, R.string.connection_pairing_rejected, StatusTone.Warning)
     state.connection == Connection.ONLINE ->
-        StatusVisual(VoiceLinkIcon.DeviceDesktopCheck, R.string.connection_status_connected, StatusTone.Success)
-    else -> StatusVisual(VoiceLinkIcon.DeviceDesktopMinus, R.string.connection_status_offline, StatusTone.Neutral)
+        StatusVisual(SayInIcon.DeviceDesktopCheck, R.string.connection_status_connected, StatusTone.Success)
+    else -> StatusVisual(SayInIcon.DeviceDesktopMinus, R.string.connection_status_offline, StatusTone.Neutral)
 }
 
 @Composable

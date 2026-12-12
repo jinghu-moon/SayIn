@@ -29,7 +29,7 @@ import seeyuer.sayin.asr.CloudProvider
 import seeyuer.sayin.data.ClientState
 import seeyuer.sayin.data.imageStorageDirectory
 import seeyuer.sayin.data.imageStorageFile
-import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
+import seeyuer.sayin.designsystem.icon.SayInIcon
 import seeyuer.sayin.ui.CloudCostCard
 import seeyuer.sayin.ui.titleRes
 import top.yukonga.miuix.kmp.basic.Card
@@ -71,15 +71,15 @@ internal fun StorageDataPage(
         else -> calculating
     }
     val cards = listOf(
-        StorageDataEntry(SettingsRoute.StorageImages, R.string.settings_storage_image_history, VoiceLinkIcon.Photo,
+        StorageDataEntry(SettingsRoute.StorageImages, R.string.settings_storage_image_history, SayInIcon.Photo,
             imageBytes?.let { Formatter.formatShortFileSize(context, it) } ?: calculating,
             pluralStringResource(R.plurals.settings_storage_image_count, images.size, images.size)),
-        StorageDataEntry(SettingsRoute.StorageText, R.string.settings_storage_text_history, VoiceLinkIcon.File,
+        StorageDataEntry(SettingsRoute.StorageText, R.string.settings_storage_text_history, SayInIcon.File,
             pluralStringResource(R.plurals.settings_storage_text_count, textCount, textCount),
             stringResource(R.string.settings_storage_text_summary)),
-        StorageDataEntry(SettingsRoute.StorageDrafts, R.string.settings_storage_drafts, VoiceLinkIcon.Clipboard,
+        StorageDataEntry(SettingsRoute.StorageDrafts, R.string.settings_storage_drafts, SayInIcon.Clipboard,
             null, stringResource(R.string.settings_storage_drafts_summary)),
-        StorageDataEntry(SettingsRoute.StorageServiceUsage, R.string.settings_storage_services, VoiceLinkIcon.Wallet,
+        StorageDataEntry(SettingsRoute.StorageServiceUsage, R.string.settings_storage_services, SayInIcon.Wallet,
             null, stringResource(R.string.settings_storage_services_summary)),
     )
     Column(
@@ -110,7 +110,7 @@ internal fun StorageDataPage(
             ArrowPreference(
                 title = stringResource(R.string.settings_storage_settings),
                 summary = stringResource(R.string.settings_storage_settings_summary),
-                startAction = startIcon(VoiceLinkIcon.Settings),
+                startAction = startIcon(SayInIcon.Settings),
                 modifier = Modifier.testTag("storage-data-StorageSettings"),
                 onClick = { onOpen(SettingsRoute.StorageSettings) },
             )
@@ -121,7 +121,7 @@ internal fun StorageDataPage(
 private data class StorageDataEntry(
     val route: SettingsRoute,
     val title: Int,
-    val icon: VoiceLinkIcon,
+    val icon: SayInIcon,
     val metric: String?,
     val summary: String,
 )
@@ -140,7 +140,7 @@ private fun StorageDataCard(entry: StorageDataEntry, modifier: Modifier, onClick
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Icon(entry.icon.vector, null, Modifier.size(21.dp), tint = colors.primary)
                 Spacer(Modifier.weight(1f))
-                Icon(VoiceLinkIcon.ChevronRight.vector, null, Modifier.size(15.dp), tint = colors.onSurfaceSecondary)
+                Icon(SayInIcon.ChevronRight.vector, null, Modifier.size(15.dp), tint = colors.onSurfaceSecondary)
             }
             Text(stringResource(entry.title), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             entry.metric?.let { Text(it, fontSize = 22.sp, fontWeight = FontWeight.SemiBold) }

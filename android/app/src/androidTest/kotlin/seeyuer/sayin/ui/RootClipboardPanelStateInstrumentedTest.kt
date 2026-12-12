@@ -8,22 +8,25 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.lifecycle.Lifecycle
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import seeyuer.sayin.R
 import seeyuer.sayin.asr.*
 import seeyuer.sayin.data.*
-import seeyuer.sayin.designsystem.VoiceLinkTheme
+import seeyuer.sayin.designsystem.SayInTheme
 import seeyuer.sayin.ui.assist.*
 import top.yukonga.miuix.kmp.basic.Scaffold
 
@@ -37,13 +40,15 @@ class RootClipboardPanelStateInstrumentedTest {
     private var show by mutableStateOf(true)
     private lateinit var session: SpeakSession
 
-    private fun mount() {
+    private fun mount(entryActions: Boolean = false) {
         val client = object : RootClipboardAccess {
+            private val records = List(50) { RootClip(it + 1L, it + 1L, "SAYIN_TEST_menu_$it") }
+
             override suspend fun list(): RootClips {
                 loads++
                 nextLoad?.await()
                 delay(150)
-                return RootClips("1:1", true, List(50) { RootClip(it + 1L, it + 1L, "SAYIN_TEST_menu_$it") })
+                return RootClips("1:1", true, records, entryActions)
             }
             override suspend fun get(snapshot: RootClips, id: Long): String {
                 reads++
@@ -51,6 +56,10 @@ class RootClipboardPanelStateInstrumentedTest {
                 return "SAYIN_TEST_menu full text"
             }
             override suspend fun clear(snapshot: RootClips) = error("Unexpected CLEAR")
+            override suspend fun delete(snapshot: RootClips, id: Long): RootClips =
+                snapshot.copy(revision = "2:1", entries = snapshot.entries.filterNot { it.id == id })
+            override suspend fun undo(snapshot: RootClips, id: Long): RootClips =
+                snapshot.copy(revision = "3:1", entries = records)
         }
         compose.setContent {
             val context = remember {
@@ -60,7 +69,7 @@ class RootClipboardPanelStateInstrumentedTest {
                 }
             }
             CompositionLocalProvider(LocalContext provides context, LocalRootClipboardClient provides client) {
-                VoiceLinkTheme {
+                SayInTheme {
                     val owner = remember { Any() }
                     session = remember { SpeakSession(context, recognition = PanelStateRecognition()).also { it.setVisible(owner, true) } }
                     DisposableEffect(session) { onDispose { session.close() } }
@@ -89,13 +98,49 @@ class RootClipboardPanelStateInstrumentedTest {
     }
 
     @RootHelperDeviceTest
+    @Test fun clipboardRowTracksFingerAndRevealsDeleteBeforeRemoval() {
+        mount(entryActions = true)
+        val list = compose.onNodeWithTag("root-clipboard-list")
+        val row = compose.onNodeWithTag("root-clipboard-1")
+        val delete = compose.onNodeWithTag("assist-clipboard-delete")
+        val start = row.fetchSemanticsNode().boundsInRoot.right
+        val closedLeft = row.fetchSemanticsNode().boundsInRoot.left
+        val rowCenter = row.fetchSemanticsNode().boundsInRoot.center - list.fetchSemanticsNode().boundsInRoot.topLeft
+        delete.assertDoesNotExist()
+
+        list.performTouchInput { down(rowCenter); moveBy(Offset(-48.dp.toPx(), 0f), delayMillis = 300) }
+        val duringDrag = row.fetchSemanticsNode().boundsInRoot.right
+        assertTrue("The row must move before the finger lifts", duringDrag < start)
+        list.performTouchInput { moveBy(Offset(-48.dp.toPx(), 0f), delayMillis = 300) }
+        val overdrag = row.fetchSemanticsNode().boundsInRoot.right
+        list.performTouchInput { up() }
+        delete.assertIsDisplayed()
+        row.assertExists()
+
+        val open = row.fetchSemanticsNode().boundsInRoot.right
+        assertTrue("The row must overdrag past the resting position", overdrag < open)
+        val openCenter = row.fetchSemanticsNode().boundsInRoot.center - list.fetchSemanticsNode().boundsInRoot.topLeft
+        list.performTouchInput { down(openCenter); moveBy(Offset(112.dp.toPx(), 0f), delayMillis = 350) }
+        assertTrue("The row must overdrag past its closed position", row.fetchSemanticsNode().boundsInRoot.left > closedLeft)
+        list.performTouchInput { up() }
+        delete.assertDoesNotExist()
+        assertEquals(closedLeft, row.fetchSemanticsNode().boundsInRoot.left)
+
+        list.performTouchInput { down(rowCenter); moveBy(Offset(-96.dp.toPx(), 0f), delayMillis = 350); up() }
+        delete.performTouchInput { click() }
+        row.assertDoesNotExist()
+        compose.onNodeWithTag("root-clipboard-undo").performClick()
+        row.assertIsDisplayed()
+    }
+
+    @RootHelperDeviceTest
     @Test fun pasteKeepsTheLoadedList() {
         mount()
         menu(R.string.assist_paste)
         compose.waitUntil(5_000) { session.draft.text == "SAYIN_TEST_menu full text" }
         compose.waitForIdle()
         compose.onNodeWithTag("root-clipboard-list").assertIsDisplayed()
-        compose.onNodeWithTag("root-clipboard-loading").assertDoesNotExist()
+        compose.onNodeWithTag("clipboard-placeholder").assertDoesNotExist()
         assertEquals("Pasting must not reload the module", 1, loads)
         assertEquals(1, reads)
     }
@@ -138,7 +183,7 @@ class RootClipboardPanelStateInstrumentedTest {
             menu(R.string.assist_copy)
             compose.waitUntil(5_000) { loads == 2 }
             compose.onNodeWithTag("root-clipboard-list").assertIsDisplayed()
-            compose.onNodeWithTag("root-clipboard-loading").assertDoesNotExist()
+            compose.onNodeWithTag("clipboard-placeholder").assertDoesNotExist()
             compose.onNodeWithTag("assist-panel").assertIsDisplayed()
             assertEquals("", session.draft.text)
             assertEquals(1, reads)
@@ -162,8 +207,21 @@ class RootClipboardPanelStateInstrumentedTest {
         mount()
         compose.runOnIdle { show = false }
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("assist-panel").fetchSemanticsNodes().isEmpty() }
-        compose.runOnIdle { show = true }
+        val reply = CompletableDeferred<Unit>()
+        compose.runOnIdle {
+            nextLoad = reply
+            show = true
+        }
+        try {
+            compose.waitUntil(5_000) { loads == 2 }
+            compose.onNodeWithTag("assist-panel").assertIsDisplayed()
+            compose.onNodeWithTag("clipboard-placeholder").assertIsDisplayed()
+            compose.onNodeWithTag("root-clipboard-list").assertDoesNotExist()
+        } finally {
+            reply.complete(Unit)
+        }
         waitFor("root-clipboard-list")
+        compose.onNodeWithTag("clipboard-placeholder").assertDoesNotExist()
         assertEquals(2, loads)
     }
 

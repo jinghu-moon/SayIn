@@ -1,5 +1,15 @@
 //! Explicit opt-in isolated LAN/loopback fixture. Fake input only, independent
 //! identity/ledger and random ports. Never started by the production application.
+use sayin_receiver::{
+    gate::InputGate,
+    ledger::{Execution, InputOutcome},
+    windows_input::open_ledger,
+    worker::{InputAdapter, Receiver},
+};
+use sayin_transport::{
+    HostIdentity, interfaces::available_interfaces, server::NetworkService,
+    storage::secure_directory,
+};
 use std::{
     path::PathBuf,
     sync::{
@@ -9,21 +19,11 @@ use std::{
     time::{Duration, Instant},
 };
 use uuid::Uuid;
-use voicelink_receiver::{
-    gate::InputGate,
-    ledger::{Execution, InputOutcome},
-    windows_input::open_ledger,
-    worker::{InputAdapter, Receiver},
-};
-use voicelink_transport::{
-    HostIdentity, interfaces::available_interfaces, server::NetworkService,
-    storage::secure_directory,
-};
 
 struct Fake(Arc<AtomicUsize>);
 impl InputAdapter for Fake {
     fn preflight(&mut self, job: &Execution) -> Result<(), &'static str> {
-        if matches!(job.operation(), voicelink_receiver::protocol::Operation::Text { text, .. } if text == "fixture:hold")
+        if matches!(job.operation(), sayin_receiver::protocol::Operation::Text { text, .. } if text == "fixture:hold")
         {
             Err("receiver_focused")
         } else {

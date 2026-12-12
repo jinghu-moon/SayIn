@@ -14,14 +14,14 @@ use gpui_kit::{
     },
     prelude::FluentBuilder as _,
 };
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    ops::Range,
-};
-use voicelink_receiver::{
+use sayin_receiver::{
     history::{HistoryEntry, HistoryPolicy},
     protocol::{Operation, State},
     windows_delivery::{ImageDeliveryMode, is_executable_path},
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
 };
 use yue_component::{
     ButtonSize, ButtonVariant, DialogFooter, Icon, SelectEvent, SelectMode, SelectOption,
@@ -54,7 +54,7 @@ pub struct HistoryView {
     image_task: Option<Task<()>>,
     image_action: Option<Task<()>>,
     image_feedback: Option<(i64, M)>,
-    clipboard_owner: Option<std::sync::Arc<voicelink_receiver::windows_clipboard::ClipboardOwner>>,
+    clipboard_owner: Option<std::sync::Arc<sayin_receiver::windows_clipboard::ClipboardOwner>>,
     preview: Option<yue_component::ImagePreviewImage>,
     preview_dialog: Entity<YueDialogState>,
     preview_task: Option<Task<()>>,
@@ -381,7 +381,7 @@ impl HistoryView {
             }
             let clipboard = match clipboard {
                 Some(owner) => owner,
-                None => match voicelink_receiver::windows_clipboard::ClipboardOwner::new() {
+                None => match sayin_receiver::windows_clipboard::ClipboardOwner::new() {
                     Ok(owner) => std::sync::Arc::new(owner),
                     Err(error) => return (Err(error), None),
                 },
@@ -406,9 +406,9 @@ impl HistoryView {
                                 M::ImageCopied
                             }
                         }
-                        Err(voicelink_receiver::Error::Protocol(
-                            "CLIPBOARD_CHANGED_NOT_COPIED",
-                        )) => M::ImageClipboardChanged,
+                        Err(sayin_receiver::Error::Protocol("CLIPBOARD_CHANGED_NOT_COPIED")) => {
+                            M::ImageClipboardChanged
+                        }
                         Err(_) => M::ImageActionFailed,
                     },
                 ));
@@ -492,7 +492,7 @@ impl HistoryView {
         let order = &entry.receipt.order;
         let body = match &entry.operation {
             Some(Operation::Text { text, .. } | Operation::AutoText { text, .. }) => text.clone(),
-            Some(Operation::Image { image }) => format!(
+            Some(Operation::Image { image, .. }) => format!(
                 "{} · {} × {} · {} KiB",
                 settings.text(M::ImageLabel),
                 image.metadata.width,
@@ -694,7 +694,12 @@ impl HistoryView {
                 None => support(settings.text(M::HistoryLoading), theme).into_any_element(),
             });
             if entry.receipt.st == State::Injected {
-                content = content.child(support(settings.text(M::ImagePasteSubmitted), theme));
+                let message = match entry.receipt.method.as_deref() {
+                    Some("image_file") => M::ImageSaved,
+                    Some("clipboard_image_path") => M::ImagePathCopied,
+                    _ => M::ImagePasteSubmitted,
+                };
+                content = content.child(support(settings.text(message), theme));
             }
         }
         if long && query.is_empty() {
@@ -860,10 +865,10 @@ impl HistoryView {
                 }),
             );
         }
-        if let Some(Operation::Image { image }) = &entry.operation {
+        if let Some(Operation::Image { image, .. }) = &entry.operation {
             let copy_order = order.parse::<i64>().ok();
             let save_order = copy_order;
-            let extension = if image.metadata.mime == voicelink_receiver::images::ImageMime::Png {
+            let extension = if image.metadata.mime == sayin_receiver::images::ImageMime::Png {
                 "png"
             } else {
                 "jpg"

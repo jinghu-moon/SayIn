@@ -8,25 +8,30 @@ import org.junit.Test
 import seeyuer.sayin.R
 
 class V3MobilePolicyTest {
-    @Test fun reconnectScheduleIsBoundedAndDeterministic() {
-        assertEquals(1_000L, reconnectDelayMs(0))
-        assertEquals(2_000L, reconnectDelayMs(1))
-        assertEquals(5_000L, reconnectDelayMs(2))
-        assertEquals(10_000L, reconnectDelayMs(3))
-        assertEquals(10_000L, reconnectDelayMs(99))
-        assertEquals(1_000L, reconnectDelayMs(-1))
-    }
-
     @Test fun reconnectDelayAndResetBelongToTheHostAndPair() {
         val retry = PairReconnectPolicy()
         assertEquals(1_000L, retry.nextDelay("host-a", "pair-a"))
         assertEquals(2_000L, retry.nextDelay("host-a", "pair-a"))
         assertEquals(1_000L, retry.nextDelay("host-b", "pair-b"))
-        assertEquals(5_000L, retry.nextDelay("host-a", "pair-a"))
+        assertNull(retry.nextDelay("host-a", "pair-a"))
         retry.reset("host-b", "pair-b")
-        assertEquals(10_000L, retry.nextDelay("host-a", "pair-a"))
+        assertNull(retry.nextDelay("host-a", "pair-a"))
+        assertEquals(false, retry.canConnect("host-a", "pair-a"))
         assertEquals(1_000L, retry.nextDelay("host-b", "pair-b"))
         assertEquals(1_000L, retry.nextDelay("host-a", "replacement"))
+        retry.reset("host-a", "pair-a")
+        assertEquals(1_000L, retry.nextDelay("host-a", "pair-a"))
+    }
+
+    @Test fun rejectedCredentialsStayBlockedWhenRetryBudgetResets() {
+        val retry = PairReconnectPolicy()
+        retry.reject("host-a", "pair-a")
+        retry.reset("host-a", "pair-a")
+        assertTrue(retry.isRejected("host-a", "pair-a"))
+        assertNull(retry.nextDelay("host-a", "pair-a"))
+        assertTrue(retry.canConnect("host-a", "replacement"))
+        retry.forget("host-a", "pair-a")
+        assertTrue(retry.canConnect("host-a", "pair-a"))
     }
 
     @Test fun onlyCurrentAndTheLastTargetWithUnresolvedReceiptsStayHot() {

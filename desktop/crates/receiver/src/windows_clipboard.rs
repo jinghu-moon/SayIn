@@ -2,7 +2,7 @@
 use crate::images::payload::PreparedImage;
 use std::{
     os::windows::ffi::OsStrExt,
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 use windows::{
@@ -196,6 +196,29 @@ pub(crate) fn publish_path(
     publish_formats(owner, &[(CF_UNICODETEXT.0 as u32, &bytes)], allowed)
 }
 
+pub(crate) fn publish_paths(
+    owner: HWND,
+    paths: &[PathBuf],
+    allowed: impl Fn() -> bool,
+) -> Result<Published, Failure> {
+    let bytes = path_list_bytes(paths);
+    publish_formats(owner, &[(CF_UNICODETEXT.0 as u32, &bytes)], allowed)
+}
+
+fn path_list_bytes(paths: &[PathBuf]) -> Vec<u8> {
+    let mut text = Vec::new();
+    for path in paths {
+        if !text.is_empty() {
+            text.push(b' ' as u16);
+        }
+        text.push(b'"' as u16);
+        text.extend(path.as_os_str().encode_wide());
+        text.push(b'"' as u16);
+    }
+    text.push(0);
+    text.into_iter().flat_map(u16::to_le_bytes).collect()
+}
+
 pub(crate) fn publish_text(
     owner: HWND,
     text: &str,
@@ -280,6 +303,28 @@ fn publish_formats(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn batch_paths_are_quoted_in_selection_order_on_one_line() {
+        let paths = [
+            std::path::PathBuf::from(r"D:\SayIn 文档\second.png"),
+            std::path::PathBuf::from(r"D:\SayIn 文档\first.jpg"),
+        ];
+        let bytes = super::path_list_bytes(&paths);
+        let wide: Vec<u16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(u16::from_le_bytes)
+            .collect();
+        let (terminator, line) = wide.split_last().unwrap();
+        assert_eq!(*terminator, 0);
+        assert_eq!(
+            String::from_utf16(line).unwrap(),
+            r#""D:\SayIn 文档\second.png" "D:\SayIn 文档\first.jpg""#
+        );
+    }
+
     #[test]
     fn hidden_owner_pumps_messages_without_input_or_polling_and_stops_on_drop() {
         use windows::Win32::UI::WindowsAndMessaging::*;

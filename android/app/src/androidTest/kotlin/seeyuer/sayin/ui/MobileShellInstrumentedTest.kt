@@ -75,7 +75,7 @@ import seeyuer.sayin.data.ClientState
 import seeyuer.sayin.data.Connection
 import seeyuer.sayin.data.ForegroundApplication
 import seeyuer.sayin.data.OutboxItem
-import seeyuer.sayin.designsystem.VoiceLinkTheme
+import seeyuer.sayin.designsystem.SayInTheme
 import seeyuer.sayin.ui.settings.DraftSettingsPage
 import seeyuer.sayin.ui.settings.SettingsRoute
 import seeyuer.sayin.ui.settings.CloudServiceList
@@ -93,9 +93,9 @@ class MobileShellInstrumentedTest {
             override fun openUri(uri: String) { homepage = uri }
         }
         setTestContent {
-            VoiceLinkTheme(dark = false) {
+            SayInTheme(dark = false) {
                 CompositionLocalProvider(LocalUriHandler provides links) {
-                    TestVoiceLinkContent(clientState, TextFieldValue(), {}, {}, { _, _ -> }, {})
+                    TestSayInContent(clientState, TextFieldValue(), {}, {}, { _, _ -> }, {})
                 }
             }
         }
@@ -153,7 +153,7 @@ class MobileShellInstrumentedTest {
         try {
             setTestContent {
                 val state by settings.state.collectAsState()
-                VoiceLinkTheme {
+                SayInTheme {
                     val provider = detail
                     if (provider == null) {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -225,7 +225,7 @@ class MobileShellInstrumentedTest {
 
     @Test fun tabClicksSwitchPagesWithoutTransportActions() {
         val state = ready()
-        setTestContent { VoiceLinkTheme { TestVoiceLinkContent(state, TextFieldValue(), {}, {}, { _, _ -> }, {}) } }
+        setTestContent { SayInTheme { TestSayInContent(state, TextFieldValue(), {}, {}, { _, _ -> }, {}) } }
         compose.onNodeWithTag("page-Speak").assertExists()
         compose.onNodeWithTag("nav-History").performClick()
         compose.waitForIdle()
@@ -248,7 +248,7 @@ class MobileShellInstrumentedTest {
             historyApplications = mapOf(OutboxKey("host", "device", id) to seeyuer.sayin.data.ForegroundApplication("Original Editor")),
             foregroundApplication = seeyuer.sayin.data.ForegroundApplication("Current Browser")))
         val actions = mutableListOf<Pair<OutboxKey, String>>()
-        setTestContent { VoiceLinkTheme { Scaffold {
+        setTestContent { SayInTheme { Scaffold {
             MobileHistoryPage(state, action = { request, command ->
                 actions += request to command
                 if (command == "delete") state = state.copy(history = state.history.map { it.copy(historyHidden = true) })
@@ -283,7 +283,7 @@ class MobileShellInstrumentedTest {
         val review = item("saved", id).copy(hostId = "second-host", deviceId = "second-device")
         val state = ready().copy(history = listOf(submitted, review),
             historyText = mapOf(submitted.key to "Submitted words", review.key to "Review words"))
-        setTestContent { VoiceLinkTheme { Scaffold {
+        setTestContent { SayInTheme { Scaffold {
             MobileHistoryPage(state, action = { _, _ -> })
         } } }
         fun tab(label: Int) = compose.onNode(hasText(context.getString(label)) and hasClickAction())
@@ -337,7 +337,7 @@ class MobileShellInstrumentedTest {
             ),
         )
         val hidden = mutableListOf<List<OutboxKey>>()
-        setTestContent { VoiceLinkTheme { Scaffold {
+        setTestContent { SayInTheme { Scaffold {
             MobileHistoryPage(state, action = { _, _ -> }, onHideHistory = { hidden += it })
         } } }
         compose.onNodeWithTag("history-filter-open").performClick()
@@ -370,7 +370,7 @@ class MobileShellInstrumentedTest {
     @Test fun historyExportSheetRequiresALongEnoughBackupPassphrase() {
         val id = java.util.UUID.randomUUID().toString()
         val state = ready().copy(history = listOf(item("injected", id)), historyText = mapOf(OutboxKey("host", "device", id) to "Export me"))
-        setTestContent { VoiceLinkTheme { Scaffold {
+        setTestContent { SayInTheme { Scaffold {
             MobileHistoryPage(state, action = { _, _ -> })
         } } }
         compose.onNodeWithTag("history-top-more").performClick()
@@ -389,7 +389,7 @@ class MobileShellInstrumentedTest {
         )
         val state = ready().copy(history = listOf(text, image), historyText = mapOf(text.key to "Storage fixture"))
         setTestContent {
-            VoiceLinkTheme { TestVoiceLinkContent(state, TextFieldValue(), {}, {}, { _, _ -> }, {}) }
+            SayInTheme { TestSayInContent(state, TextFieldValue(), {}, {}, { _, _ -> }, {}) }
         }
         compose.onNodeWithTag("nav-Settings").performClick()
         val storageTitle = context.getString(R.string.settings_storage)
@@ -418,7 +418,7 @@ class MobileShellInstrumentedTest {
         val modelRoot = File(context.cacheDir, "model-management-${java.util.UUID.randomUUID()}")
         val unbundled = seeyuer.sayin.translation.TranslationCatalog.read(context).defaultModel.copy(bundled = false)
         setTestContent(modelRoot) {
-            VoiceLinkTheme { TestVoiceLinkContent(ready(), TextFieldValue(), {}, {}, { _, _ -> }, {}, translationModel = unbundled) }
+            SayInTheme { TestSayInContent(ready(), TextFieldValue(), {}, {}, { _, _ -> }, {}, translationModel = unbundled) }
         }
         compose.onNodeWithTag("nav-Settings").performClick()
         compose.onNodeWithText(context.getString(R.string.settings_voice_recognition)).performClick()
@@ -462,8 +462,8 @@ class MobileShellInstrumentedTest {
                 java.io.RandomAccessFile(File(directory, model.fileName), "rw").use { it.setLength(model.bytes) }
             }
             setTestContent(modelRoot) {
-                VoiceLinkTheme {
-                    TestVoiceLinkContent(ready(), TextFieldValue(), {}, {}, { _, _ -> }, {}, translationModel = hy)
+                SayInTheme {
+                    TestSayInContent(ready(), TextFieldValue(), {}, {}, { _, _ -> }, {}, translationModel = hy)
                 }
             }
             compose.onNodeWithTag("nav-Settings").performClick()
@@ -493,7 +493,7 @@ class MobileShellInstrumentedTest {
     @Test fun sharedTextLoadsIntoAnEmptyDraft() {
         var draft by mutableStateOf(TextFieldValue())
         setTestContent {
-            VoiceLinkTheme { TestVoiceLinkContent(ready(), draft, { draft = it }, {}, { _, _ -> }, {},
+            SayInTheme { TestSayInContent(ready(), draft, { draft = it }, {}, { _, _ -> }, {},
                 sharedText = "来自浏览器的分享", shareVersion = 1) }
         }
         compose.waitUntil(5_000) { draft.text == "来自浏览器的分享" }
@@ -503,7 +503,7 @@ class MobileShellInstrumentedTest {
     @Test fun sharedTextAsksBeforeReplacingExistingDraft() {
         var draft by mutableStateOf(TextFieldValue("现有草稿"))
         setTestContent {
-            VoiceLinkTheme { TestVoiceLinkContent(ready(), draft, { draft = it }, {}, { _, _ -> }, {},
+            SayInTheme { TestSayInContent(ready(), draft, { draft = it }, {}, { _, _ -> }, {},
                 sharedText = "新的分享文本", shareVersion = 1) }
         }
         compose.onNodeWithText(context.getString(R.string.share_text_title)).assertExists()
@@ -517,7 +517,7 @@ class MobileShellInstrumentedTest {
         val requests = mutableListOf<Int>()
         val bitmap = Bitmap.createBitmap(1200, 2400, Bitmap.Config.ARGB_8888)
         val state = ready().copy(history = listOf(item("injected", id).copy(kind = "image")))
-        setTestContent { VoiceLinkTheme { Scaffold {
+        setTestContent { SayInTheme { Scaffold {
             MobileHistoryPage(state, action = { _, _ -> error("Preview cannot send") }, loadImage = { _, edge -> requests += edge; bitmap })
         } } }
         compose.waitUntil(5000) { 256 in requests }
@@ -569,7 +569,7 @@ class MobileShellInstrumentedTest {
         var setups = 0
         var sends = 0
         setTestContent {
-            VoiceLinkTheme {
+            SayInTheme {
                 TestSpeakPage(ready(), TextFieldValue("保留草稿"), {}, { sends++ },
                     SpeakInputSource.Cloud, {}, SpeakSendMode.Automatic, {},
                     cloudConfig = null, onConfigureCloud = { setups++ })
@@ -587,8 +587,8 @@ class MobileShellInstrumentedTest {
         var actions = 0
         setTestContent {
             var draft by remember { mutableStateOf(TextFieldValue("Draft 原文")) }
-            VoiceLinkTheme {
-                TestVoiceLinkContent(ClientState(connection = Connection.OFFLINE), draft, { draft = it },
+            SayInTheme {
+                TestSayInContent(ClientState(connection = Connection.OFFLINE), draft, { draft = it },
                     { sends++ }, { _, _ -> actions++ }, { Text("Pairing slot") })
             }
         }
@@ -617,8 +617,8 @@ class MobileShellInstrumentedTest {
         var state by mutableStateOf(ready().copy(pairedTargets = listOf(target), selectedHostId = target.hostId))
         var sends = 0
         setTestContent {
-            VoiceLinkTheme {
-                TestVoiceLinkContent(state, TextFieldValue("confirm me"), {}, {
+            SayInTheme {
+                TestSayInContent(state, TextFieldValue("confirm me"), {}, {
                     assertTrue(currentTestSession.markSubmitted())
                     sends++
                 }, { _, _ -> }, {})
@@ -651,8 +651,8 @@ class MobileShellInstrumentedTest {
         val unknown = item("review", "review-id")
         val uncertain = item("uncertain", "uncertain-id")
         setTestContent {
-            VoiceLinkTheme {
-                TestVoiceLinkContent(ready().copy(history = listOf(unknown, uncertain)), TextFieldValue(), {}, {},
+            SayInTheme {
+                TestSayInContent(ready().copy(history = listOf(unknown, uncertain)), TextFieldValue(), {}, {},
                     { id, action -> callbacks += id to action }, {})
             }
         }
@@ -674,8 +674,8 @@ class MobileShellInstrumentedTest {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalContext provides localized, LocalConfiguration provides configuration,
                 LocalDensity provides Density(density.density, fontScale)) {
-                VoiceLinkTheme(dark) {
-                    TestVoiceLinkContent(ready().copy(history = listOf(item("injected", "12345678"))),
+                SayInTheme(dark) {
+                    TestSayInContent(ready().copy(history = listOf(item("injected", "12345678"))),
                         TextFieldValue("在手机说话，文字直达电脑。"), {}, {}, { _, _ -> },
                         { Action(R.string.scan_qr, primary = true) {}; Action(R.string.use_pair_code) {} })
                 }
@@ -716,8 +716,8 @@ class MobileShellInstrumentedTest {
         var sends = 0
         setTestContent {
             var draft by remember { mutableStateOf(TextFieldValue("Offline draft")) }
-            VoiceLinkTheme {
-                TestVoiceLinkContent(state, draft, { draft = it }, { sends++ }, { _, _ -> }, {},
+            SayInTheme {
+                TestSayInContent(state, draft, { draft = it }, { sends++ }, { _, _ -> }, {},
                     onReconnect = { reconnects++ })
             }
         }
@@ -765,8 +765,8 @@ class MobileShellInstrumentedTest {
             // reopening an existing word as an active composing span on focus.
             // Composition blocking is exercised by the speaking state tests.
             var draft by remember { mutableStateOf(TextFieldValue("Review this text.", TextRange(17))) }
-            VoiceLinkTheme {
-                TestVoiceLinkContent(ready(), draft, { draft = it }, { sends++ }, { _, _ -> }, {})
+            SayInTheme {
+                TestSayInContent(ready(), draft, { draft = it }, { sends++ }, { _, _ -> }, {})
             }
         }
         compose.onNodeWithTag("open-keyboard").performClick()
@@ -800,8 +800,8 @@ class MobileShellInstrumentedTest {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, 1.5f)) {
                 Box(Modifier.size(width = 320.dp, height = 440.dp)) {
-                    VoiceLinkTheme {
-                        TestVoiceLinkContent(ready(), TextFieldValue(original), {}, {}, { _, _ -> }, {})
+                    SayInTheme {
+                        TestSayInContent(ready(), TextFieldValue(original), {}, {}, { _, _ -> }, {})
                     }
                 }
             }
@@ -816,7 +816,7 @@ class MobileShellInstrumentedTest {
     @Test fun emptyAndOversizedDraftCannotSendButRemainEditable() {
         var draft by mutableStateOf(TextFieldValue())
         setTestContent {
-            VoiceLinkTheme { TestVoiceLinkContent(ready(), draft, { draft = it }, {}, { _, _ -> }, {}) }
+            SayInTheme { TestSayInContent(ready(), draft, { draft = it }, {}, { _, _ -> }, {}) }
         }
         compose.onNodeWithTag("draft").assertIsDisplayed()
         compose.onNodeWithTag("send-draft").assertDoesNotExist()
@@ -832,8 +832,8 @@ class MobileShellInstrumentedTest {
         var sends = 0
         var dark by mutableStateOf(false)
         setTestContent {
-            VoiceLinkTheme(dark = dark) {
-                TestVoiceLinkContent(ready(), draft, { draft = it }, { sends++ }, { _, _ -> }, {})
+            SayInTheme(dark = dark) {
+                TestSayInContent(ready(), draft, { draft = it }, { sends++ }, { _, _ -> }, {})
             }
         }
         compose.onNodeWithTag("input-source-Keyboard").assertDoesNotExist()
@@ -906,8 +906,8 @@ class MobileShellInstrumentedTest {
                 java.io.RandomAccessFile(target, "rw").use { it.setLength(file.bytes) }
             }
             setTestContent(modelRoot) {
-                VoiceLinkTheme(dark = false) {
-                    TestVoiceLinkContent(ready(), TextFieldValue(), {}, {}, { _, _ -> }, {})
+                SayInTheme(dark = false) {
+                    TestSayInContent(ready(), TextFieldValue(), {}, {}, { _, _ -> }, {})
                 }
             }
             openRecognitionSettings()
@@ -934,7 +934,7 @@ class MobileShellInstrumentedTest {
         var sends = 0
         setTestContent {
             var draft by remember { mutableStateOf(TextFieldValue("运行测试")) }
-            VoiceLinkTheme { TestVoiceLinkContent(state, draft, { draft = it }, { sends++ }, { _, _ -> }, {}) }
+            SayInTheme { TestSayInContent(state, draft, { draft = it }, { sends++ }, { _, _ -> }, {}) }
         }
         enableAutomaticSending()
         compose.onNodeWithTag("cancel-auto-send").assertDoesNotExist()
@@ -952,8 +952,8 @@ class MobileShellInstrumentedTest {
         var sends = 0
         var reconnects = 0
         setTestContent {
-            VoiceLinkTheme {
-                TestVoiceLinkContent(state, TextFieldValue("保留草稿"), {}, { sends++ }, { _, _ -> }, {}, { reconnects++ })
+            SayInTheme {
+                TestSayInContent(state, TextFieldValue("保留草稿"), {}, { sends++ }, { _, _ -> }, {}, { reconnects++ })
             }
         }
         compose.onNodeWithTag("speak-connect-action").performClick()
@@ -974,8 +974,8 @@ class MobileShellInstrumentedTest {
         var scans = 0
         var codeRequests = 0
         setTestContent {
-            VoiceLinkTheme {
-                TestVoiceLinkContent(state, TextFieldValue(), {}, {}, { _, _ -> }, {
+            SayInTheme {
+                TestSayInContent(state, TextFieldValue(), {}, {}, { _, _ -> }, {
                     ConnectionActions(state, { scans++ }, { address, port, code ->
                         assertEquals("192.168.1.23", address); assertEquals("7788", port); assertEquals("12345678", code)
                         codeRequests++; state = state.copy(connection = Connection.APPROVAL)
@@ -1000,7 +1000,7 @@ class MobileShellInstrumentedTest {
     @Test fun openingConnectionCancelsAutomaticSending() {
         var sends = 0
         setTestContent {
-            VoiceLinkTheme { TestVoiceLinkContent(ready(), TextFieldValue("运行测试"), {}, { sends++ }, { _, _ -> }, {}) }
+            SayInTheme { TestSayInContent(ready(), TextFieldValue("运行测试"), {}, { sends++ }, { _, _ -> }, {}) }
         }
         enableAutomaticSending()
         compose.onNodeWithTag("send-draft").performClick()
@@ -1017,7 +1017,7 @@ class MobileShellInstrumentedTest {
             val order = listOf(DraftTool.Clear) + original.map { it.tool }.filter { it != DraftTool.Clear }
             DraftTools.replace(context, DraftToolSurface.Page, order.map { DraftToolEntry(it, it != DraftTool.Image) })
             setTestContent {
-                VoiceLinkTheme {
+                SayInTheme {
                     TestSpeakPage(ready(), TextFieldValue("保留草稿"), {}, {}, SpeakInputSource.Keyboard, {},
                         SpeakSendMode.Manual, {})
                 }
@@ -1043,7 +1043,7 @@ class MobileShellInstrumentedTest {
             DraftTools.setSide(context, DraftToolSurface.Page, DraftToolSide.Start)
             awaitConfigurationWrites()
             setTestContent {
-                VoiceLinkTheme {
+                SayInTheme {
                     TestSpeakPage(ready(), TextFieldValue("保留草稿"), {}, {}, SpeakInputSource.Keyboard, {},
                         SpeakSendMode.Manual, {})
                 }
@@ -1082,7 +1082,7 @@ class MobileShellInstrumentedTest {
         try {
             DraftTools.reset(context, DraftToolSurface.Page)
             DraftTools.reset(context, DraftToolSurface.Quick)
-            compose.setContent { VoiceLinkTheme { DraftSettingsPage(Modifier.fillMaxSize()) } }
+            compose.setContent { SayInTheme { DraftSettingsPage(Modifier.fillMaxSize()) } }
             compose.onNodeWithTag("draft-toolbar-jump").assertDoesNotExist()
             compose.onNodeWithTag("settings-draft-tab-toolbar").performClick()
             val reset = compose.onNodeWithTag("settings-draft-tools-reset")
@@ -1176,7 +1176,7 @@ class MobileShellInstrumentedTest {
                 if (it.tool == DraftTool.SendMode) it.copy(visible = true) else it
             })
             setTestContent {
-                VoiceLinkTheme {
+                SayInTheme {
                     val context = LocalContext.current
                     val session = remember {
                         SpeakSession(context, TextFieldValue("保留草稿"), {}).also {
@@ -1187,7 +1187,7 @@ class MobileShellInstrumentedTest {
                     currentTestSession = session
                     SideEffect { session.onSendReady = { _, _ -> sends++ } }
                     DisposableEffect(session) { onDispose { session.close() } }
-                    VoiceLinkContent(ready(), session, rememberTestPhraseLibrary(), { sends++ }, { _, _ -> }, {},
+                    SayInContent(ready(), session, rememberTestPhraseLibrary(), { sends++ }, { _, _ -> }, { _, _ -> },
                         quick = quick.value, onExpand = { requestedSettings = it },
                         openSettings = requestedSettings.takeIf { externalEntry.intValue > 0 },
                         entryVersion = externalEntry.intValue)
@@ -1279,7 +1279,7 @@ class MobileShellInstrumentedTest {
         try {
             DraftTools.reset(context, DraftToolSurface.Page)
             setTestContent {
-                VoiceLinkTheme {
+                SayInTheme {
                     Scaffold {
                         TestSpeakPage(ready(), TextFieldValue("保留草稿"), {}, {}, SpeakInputSource.Local, {},
                             SpeakSendMode.Manual, {}, cloudConfig = CloudConfiguration(
@@ -1349,7 +1349,7 @@ class MobileShellInstrumentedTest {
         try {
             DraftTools.reset(context, DraftToolSurface.Page)
             setTestContent {
-                VoiceLinkTheme {
+                SayInTheme {
                     Scaffold {
                         Box(Modifier.width(320.dp)) {
                             TestSpeakPage(ready(), TextFieldValue("保留草稿"), {}, {}, SpeakInputSource.Local, {},
@@ -1394,7 +1394,7 @@ class MobileShellInstrumentedTest {
         try {
             DraftTools.reset(context, DraftToolSurface.Page)
             setTestContent {
-                VoiceLinkTheme {
+                SayInTheme {
                     Scaffold {
                         TestSpeakPage(ready(), TextFieldValue("这句要留着"), {}, {}, SpeakInputSource.Keyboard, {},
                             SpeakSendMode.Manual, {})
@@ -1432,7 +1432,7 @@ class MobileShellInstrumentedTest {
                 DraftTools.setHeader(context, quick, DraftHeaderSettings()).await().getOrThrow()
             }
             compose.setContent {
-                VoiceLinkTheme {
+                SayInTheme {
                     if (settingsOpen) DraftSettingsPage(Modifier.fillMaxSize())
                     else Scaffold {
                         TestSpeakPage(receiver, TextFieldValue("仍然保留的草稿"), {}, {}, SpeakInputSource.Keyboard,
@@ -1486,7 +1486,7 @@ class MobileShellInstrumentedTest {
         val original = DraftTools.entriesFor(DraftToolSurface.Page).value
         try {
             DraftTools.reset(context, DraftToolSurface.Page)
-            compose.setContent { VoiceLinkTheme { DraftSettingsPage(Modifier.fillMaxSize()) } }
+            compose.setContent { SayInTheme { DraftSettingsPage(Modifier.fillMaxSize()) } }
             val before = DraftTools.entriesFor(DraftToolSurface.Page).value.map { it.tool.id }
             compose.onNodeWithTag("settings-draft-tab-toolbar").performClick()
             val grip = revealDraftTool("draft-tool-tile-assist")
@@ -1567,7 +1567,7 @@ class MobileShellInstrumentedTest {
         try {
             DraftTextAppearance.reset(context, DraftToolSurface.Page)
             DraftTextAppearance.reset(context, DraftToolSurface.Quick)
-            compose.setContent { VoiceLinkTheme { DraftSettingsPage(Modifier.fillMaxSize()) } }
+            compose.setContent { SayInTheme { DraftSettingsPage(Modifier.fillMaxSize()) } }
             compose.onNodeWithTag("draft-text-preview").assertExists()
 
             val homeTab = compose.onNodeWithText(context.getString(R.string.settings_surface_page))
@@ -1702,7 +1702,7 @@ class MobileShellInstrumentedTest {
         try {
             DraftTextAppearance.setScale(context, DraftToolSurface.Page, DraftTextAppearance.MIN)
             setTestContent {
-                VoiceLinkTheme {
+                SayInTheme {
                     TestSpeakPage(ready(), TextFieldValue(draftText), {}, {}, SpeakInputSource.Keyboard, {},
                         SpeakSendMode.Manual, {})
                 }
@@ -1752,7 +1752,7 @@ class MobileShellInstrumentedTest {
                 }
                 val localized = remember(base, configuration) { base.createConfigurationContext(configuration) }
                 CompositionLocalProvider(LocalResources provides localized.resources) {
-                    VoiceLinkTheme { DraftSettingsPage(Modifier.fillMaxSize()) }
+                    SayInTheme { DraftSettingsPage(Modifier.fillMaxSize()) }
                 }
             }
             val results = mutableListOf<TextLayoutResult>()
@@ -1779,7 +1779,7 @@ class MobileShellInstrumentedTest {
         lateinit var plain: TextStyle
         lateinit var aligned: TextStyle
         compose.setContent {
-            VoiceLinkTheme {
+            SayInTheme {
                 val textMeasurer = rememberTextMeasurer()
                 val leftStyle = draftTextStyle(false, DraftTextSettings())
                 val justifyStyle = draftTextStyle(false, DraftTextSettings(alignment = DraftTextAlignment.Justify))
@@ -1938,7 +1938,7 @@ class MobileShellInstrumentedTest {
     private lateinit var currentTestSession: SpeakSession
 
     @Composable
-    private fun TestVoiceLinkContent(state: ClientState, draft: TextFieldValue,
+    private fun TestSayInContent(state: ClientState, draft: TextFieldValue,
         onDraftChange: (TextFieldValue) -> Unit, onSend: () -> Unit,
         onHistoryAction: (OutboxKey, String) -> Unit, connectionActions: @Composable () -> Unit,
         onReconnect: () -> Unit = {}, sharedText: String? = null, shareVersion: Int = 0,
@@ -1956,7 +1956,12 @@ class MobileShellInstrumentedTest {
         SideEffect { session.onSendReady = { _, _ -> onSend() } }
         DisposableEffect(session) { onDispose { session.close() } }
         val phrases = rememberTestPhraseLibrary()
-        VoiceLinkContent(state, session, phrases, onSend, onHistoryAction, connectionActions, onReconnect,
+        SayInContent(state, session, phrases, onSend, onHistoryAction, { pairedHelp, _ ->
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                pairedHelp()
+                connectionActions()
+            }
+        }, onReconnect,
             sharedText = sharedText, shareVersion = shareVersion)
     }
 

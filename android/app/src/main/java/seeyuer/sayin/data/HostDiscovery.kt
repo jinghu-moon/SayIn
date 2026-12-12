@@ -127,7 +127,7 @@ internal class NsdHostDiscovery(private val context: Context) : HostDiscovery {
         synchronized(continuation) { if (continuation.isActive) continuation.resume(info) }
     }
 
-    companion object { const val SERVICE_TYPE = "_voicelink._tcp" }
+    companion object { const val SERVICE_TYPE = "_sayin._tcp" }
 }
 
 /** Pure on-link IPv4 filter; never use unauthenticated DNS to connect off-link. */

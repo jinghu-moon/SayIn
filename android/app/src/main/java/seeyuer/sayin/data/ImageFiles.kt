@@ -15,7 +15,7 @@ import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-internal fun imageStorageDirectory(context: Context, databaseName: String = "outbox.db"): File =
+internal fun imageStorageDirectory(context: Context, databaseName: String = "sayin-outbox.db"): File =
     File(context.noBackupFilesDir, "images/${context.getDatabasePath(databaseName).nameWithoutExtension}")
 
 internal fun imageStorageFile(directory: File, id: String): File =

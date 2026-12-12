@@ -9,7 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import seeyuer.sayin.ui.DraftTextAppearance
 import seeyuer.sayin.ui.DraftTools
-import seeyuer.sayin.ui.VoiceLinkViewModel
+import seeyuer.sayin.ui.SayInViewModel
 import seeyuer.sayin.asr.CloudCostStore
 import seeyuer.sayin.asr.CloudSettings
 import seeyuer.sayin.config.AppConfigRepository
@@ -21,8 +21,8 @@ import seeyuer.sayin.designsystem.Appearance
 class SayInApplication : Application(), ViewModelStoreOwner {
     override val viewModelStore = ViewModelStore()
     private val models by lazy { ViewModelProvider(this, ViewModelProvider.AndroidViewModelFactory.getInstance(this)) }
-    private var initializedModel: VoiceLinkViewModel? = null
-    internal val model get() = models[VoiceLinkViewModel::class.java].also { initializedModel = it }
+    private var initializedModel: SayInViewModel? = null
+    internal val model get() = models[SayInViewModel::class.java].also { initializedModel = it }
     internal val cloudCosts by lazy { CloudCostStore(this) }
     internal val cloudSettings get() = models[CloudSettings::class.java]
 

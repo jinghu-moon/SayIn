@@ -1,6 +1,5 @@
 //! Synthetic receipts for UI tests only. Never runs an input adapter.
-use std::{path::Path, sync::Arc};
-use voicelink_receiver::{
+use sayin_receiver::{
     images::{
         ImageAuthorization, ImageMetadata, ImageMime, digest, storage::ImageStore,
         wire::UploadScope,
@@ -9,7 +8,8 @@ use voicelink_receiver::{
     protocol::{Operation, Submit},
     windows_input::{Dpapi, open_ledger},
 };
-use voicelink_transport::HostIdentity;
+use sayin_transport::HostIdentity;
+use std::{path::Path, sync::Arc};
 
 pub fn seed(directory: &Path) -> Vec<i64> {
     seed_page(directory, 3)
@@ -86,7 +86,7 @@ pub fn seed_page(directory: &Path, count: usize) -> Vec<i64> {
                     session.id().into(),
                     id,
                     identity.host_id().into(),
-                    Operation::Image { image },
+                    Operation::Image { image, batch: None },
                 ),
             )
             .unwrap();

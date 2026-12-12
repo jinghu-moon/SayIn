@@ -12,6 +12,17 @@ use rustls::{
     crypto::{CryptoProvider, verify_tls13_signature},
     pki_types::{CertificateDer, ServerName, UnixTime},
 };
+use sayin_pairing::Invitation;
+use sayin_receiver::{
+    application_icon::ApplicationDisplay,
+    gate::InputGate,
+    history::TargetApplication,
+    ledger::{Execution, InputOutcome},
+    protocol_v3::StatusFrame,
+    windows_input::{open_ledger, open_ledger_with_clock},
+    worker::{InputAdapter, Receiver},
+};
+use sayin_transport::{HostIdentity, server::NetworkService, storage::secure_directory};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -26,23 +37,12 @@ use tokio::{net::TcpStream, time::timeout};
 use tokio_rustls::{TlsConnector, client::TlsStream};
 use tokio_tungstenite::{WebSocketStream, client_async, tungstenite::Message};
 use uuid::Uuid;
-use voicelink_pairing::Invitation;
-use voicelink_receiver::{
-    application_icon::ApplicationDisplay,
-    gate::InputGate,
-    history::TargetApplication,
-    ledger::{Execution, InputOutcome},
-    protocol_v3::StatusFrame,
-    windows_input::{open_ledger, open_ledger_with_clock},
-    worker::{InputAdapter, Receiver},
-};
-use voicelink_transport::{HostIdentity, server::NetworkService, storage::secure_directory};
 
 struct Directory(PathBuf);
 impl Directory {
     fn new() -> Self {
         let directory =
-            Self(std::env::temp_dir().join(format!("voicelink-network-{}", Uuid::new_v4())));
+            Self(std::env::temp_dir().join(format!("sayin-network-{}", Uuid::new_v4())));
         secure_directory(&directory.0).unwrap();
         directory
     }
@@ -53,6 +53,99 @@ impl Drop for Directory {
     }
 }
 struct Adapter(Arc<AtomicUsize>);
+
+#[tokio::test]
+#[ignore = "requires a foreground AstraGram test composer; sends only with explicit opt-in"]
+async fn astragram_preflight_uses_the_focused_composer() {
+    let directory = Directory::new();
+    let receiver = Receiver::start(
+        open_ledger(&directory.0).unwrap(),
+        sayin_receiver::windows_input::NativeInput::default(),
+    )
+    .unwrap();
+    let service = start_verification_service(
+        receiver.clone(),
+        HostIdentity::open(&directory.0, 0).unwrap(),
+    );
+    let invitation = invitation(&service).await;
+    let paired = pair(&service, &invitation).await;
+    let state = receiver.state().await.unwrap();
+    receiver
+        .enable_foreground_input(state.state_rev, false)
+        .await
+        .unwrap();
+    let mut client = socket(&invitation).await;
+    send(&mut client, json!({"v":3,"t":"hello","name":"Submit preflight","pair_id":paired["pair_id"],"token":paired["token"]})).await;
+    let welcome = next(&mut client, "welcome").await;
+    let caps = welcome["capabilities"].as_array().unwrap();
+    assert!(caps.contains(&json!("input.submit.v1")));
+    assert!(!caps.contains(&json!("key_enter")));
+    let session = welcome["session_id"].as_str().unwrap();
+    query_ready(&mut client, session).await;
+    let id = Uuid::new_v4().to_string();
+    send(
+        &mut client,
+        json!({"v":3,"t":"input.submit.prepare","session_id":session,"ref":id}),
+    )
+    .await;
+    let result = next(&mut client, "input.submit.result").await;
+    assert_eq!(result["ref"], id);
+    if std::env::var_os("SAYIN_TEST_ASTRAGRAM_NONEMPTY").is_some() {
+        assert_eq!(result["status"], "ready", "{result}");
+        assert_eq!(result["application"], "AstraGram");
+        assert!(result.get("text").is_none());
+        let other_id = Uuid::new_v4().to_string();
+        send(&mut client, json!({"v":3,"t":"input.submit","session_id":session,"ref":other_id,"ticket":result["ticket"]})).await;
+        assert_eq!(
+            next(&mut client, "input.submit.result").await["status"],
+            "rejected"
+        );
+        send(&mut client, json!({"v":3,"t":"input.clear","session_id":session,"ref":id,"ticket":result["ticket"]})).await;
+        assert_eq!(
+            next(&mut client, "input.clear.result").await["status"],
+            "rejected"
+        );
+        send(
+            &mut client,
+            json!({"v":3,"t":"input.submit.query","session_id":session,"ref":id}),
+        )
+        .await;
+        assert_eq!(
+            next(&mut client, "input.submit.result").await["status"],
+            "not_found"
+        );
+        if std::env::var_os("SAYIN_TEST_ASTRAGRAM_SEND_ONCE").is_some() {
+            send(&mut client, json!({"v":3,"t":"input.submit","session_id":session,"ref":id,"ticket":result["ticket"]})).await;
+            assert_eq!(
+                next(&mut client, "input.submit.result").await["status"],
+                "executing"
+            );
+            let done = timeout(Duration::from_secs(4), async {
+                loop {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    send(
+                        &mut client,
+                        json!({"v":3,"t":"input.submit.query","session_id":session,"ref":id}),
+                    )
+                    .await;
+                    let receipt = next(&mut client, "input.submit.result").await;
+                    if receipt["status"] != "executing" {
+                        break receipt;
+                    }
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(done["status"], "submit_requested_unverified", "{done}");
+        }
+    } else {
+        assert_eq!(result["status"], "already_empty", "{result}");
+        assert!(result.get("ticket").is_none());
+    }
+    drop(client);
+    service.shutdown().await.unwrap();
+    receiver.shutdown().await.unwrap();
+}
 
 #[tokio::test]
 #[ignore = "requires the foreground PowerShell integration with synthetic, unsubmitted input"]
@@ -66,7 +159,9 @@ async fn clear_target_uses_the_focused_edge_edit() {
     let action = std::env::var("SAYIN_CLEAR_FIXTURE_ACTION").ok();
     let expected = match action.as_deref() {
         Some("focus" | "edit") => Some("clear_target_changed"),
-        Some("intercept") => Some("clear_selection_failed"),
+        // A page that swallows Ctrl+A is selected through the field's own
+        // text provider; deletion still requires the verified full selection.
+        Some("intercept") => None,
         Some("intercept_delete") => Some("clear_readback_not_empty"),
         Some("password") => Some("CLEAR_PASSWORD"),
         Some("read_only") => Some("CLEAR_READ_ONLY"),
@@ -91,12 +186,262 @@ async fn clear_target_uses_the_focused_notepad3_document() {
     clear_focused_input_over_wss("Notepad3", action.as_deref(), expected).await;
 }
 
+#[path = "support/input_field_target.rs"]
+mod input_field_target;
+
+/// Child-process entry for `generic_input_actions_use_the_focused_field`.
+#[test]
+#[ignore = "fixture window process for the generic input-action test"]
+fn input_field_fixture_target() {
+    if let Some(directory) = std::env::var_os(input_field_target::TARGET_VARIABLE) {
+        input_field_target::run(directory.into());
+    }
+}
+
+struct FieldFixture {
+    child: std::process::Child,
+    directory: PathBuf,
+    step: usize,
+}
+
+impl FieldFixture {
+    async fn start() -> Self {
+        let directory = std::env::temp_dir().join(format!("sayin-field-{}", Uuid::new_v4()));
+        fs::create_dir(&directory).unwrap();
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "input_field_fixture_target",
+                "--exact",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(input_field_target::TARGET_VARIABLE, &directory)
+            .spawn()
+            .unwrap();
+        let fixture = Self {
+            child,
+            directory,
+            step: 0,
+        };
+        fixture.wait("root", Duration::from_secs(10)).await;
+        fixture
+    }
+
+    async fn wait(&self, name: &str, limit: Duration) {
+        let path = self.directory.join(name);
+        timeout(limit, async {
+            while !path.is_file() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("Fixture did not publish {name}"));
+    }
+
+    /// Focus a fixture control in the foreground. The first step waits for
+    /// the window to become foreground, which Windows may require a click for.
+    async fn step(&mut self, command: &str) {
+        fs::write(self.directory.join(format!("step-{}", self.step)), command).unwrap();
+        let limit = Duration::from_secs(if self.step == 0 { 60 } else { 5 });
+        if self.step == 0 {
+            println!("Waiting for the SayIn fixture window to be in front; click it if needed.");
+        }
+        self.wait(&format!("ack-{}", self.step), limit).await;
+        self.step += 1;
+    }
+
+    fn read(&self, name: &str) -> String {
+        fs::read_to_string(self.directory.join(name)).unwrap_or_default()
+    }
+
+    /// Keys reach the window asynchronously after the receipt. Wait briefly
+    /// for the published content, then hold it to the expected value.
+    async fn expect(&self, name: &str, check: impl Fn(&str) -> bool) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while !check(&self.read(name)) && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let value = self.read(name);
+        assert!(check(&value), "{name}: {value:?}");
+    }
+}
+
+impl Drop for FieldFixture {
+    fn drop(&mut self) {
+        let _ = fs::write(self.directory.join("stop"), []);
+        for _ in 0..200 {
+            if !matches!(self.child.try_wait(), Ok(None)) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = fs::remove_dir_all(&self.directory);
+    }
+}
+
+async fn prepare_action(client: &mut Socket, session: &str, kind: &str) -> (String, Value) {
+    let id = Uuid::new_v4().to_string();
+    send(
+        client,
+        json!({"v":3,"t":format!("input.{kind}.prepare"),"session_id":session,"ref":id}),
+    )
+    .await;
+    let result = next(client, &format!("input.{kind}.result")).await;
+    assert_eq!(result["ref"], id);
+    assert!(result.get("text").is_none(), "{result}");
+    (id, result)
+}
+
+async fn commit_action(
+    client: &mut Socket,
+    session: &str,
+    kind: &str,
+    id: &str,
+    ticket: &Value,
+) -> Value {
+    let result_type = format!("input.{kind}.result");
+    send(
+        client,
+        json!({"v":3,"t":format!("input.{kind}"),"session_id":session,"ref":id,"ticket":ticket}),
+    )
+    .await;
+    let mut result = next(client, &result_type).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while result["status"] == "executing" && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        send(
+            client,
+            json!({"v":3,"t":format!("input.{kind}.query"),"session_id":session,"ref":id}),
+        )
+        .await;
+        result = next(client, &result_type).await;
+    }
+    result
+}
+
+/// Generic clearing and submission against a disposable foreground window:
+/// a caret-only custom input without readable automation, standard EDIT
+/// controls and a non-input button. Sends real keystrokes to that window.
+#[tokio::test]
+#[ignore = "opens a disposable foreground window and sends real keystrokes to it"]
+async fn generic_input_actions_use_the_focused_field() {
+    use sayin_receiver::windows_input::NativeInput;
+
+    let directory = Directory::new();
+    let receiver =
+        Receiver::start(open_ledger(&directory.0).unwrap(), NativeInput::default()).unwrap();
+    let service = start_verification_service(
+        receiver.clone(),
+        HostIdentity::open(&directory.0, 0).unwrap(),
+    );
+    let invitation = invitation(&service).await;
+    let paired = pair(&service, &invitation).await;
+    let state = receiver.state().await.unwrap();
+    receiver
+        .enable_foreground_input(state.state_rev, false)
+        .await
+        .unwrap();
+    let mut client = socket(&invitation).await;
+    send(&mut client, json!({"v":3,"t":"hello","name":"Input action fixture","pair_id":paired["pair_id"],"token":paired["token"]})).await;
+    let welcome = next(&mut client, "welcome").await;
+    let session = welcome["session_id"].as_str().unwrap().to_owned();
+    query_ready(&mut client, &session).await;
+    let mut fixture = FieldFixture::start().await;
+
+    // A caret-only custom input: clear keys are sent but cannot be read back.
+    fixture.step("canvas hello canvas").await;
+    let (id, ready) = prepare_action(&mut client, &session, "clear").await;
+    assert_eq!(ready["status"], "ready", "{ready}");
+    assert!(!ready["application"].as_str().unwrap().is_empty());
+    let done = commit_action(&mut client, &session, "clear", &id, &ready["ticket"]).await;
+    assert_eq!(done["status"], "clear_requested_unverified", "{done}");
+    fixture.expect("canvas.txt", str::is_empty).await;
+    // A duplicate confirmation returns the durable receipt without new keys.
+    fixture.step("canvas kept").await;
+    let again = commit_action(&mut client, &session, "clear", &id, &ready["ticket"]).await;
+    assert_eq!(again, done);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(fixture.read("canvas.txt"), "kept");
+
+    // Enter submits the custom input's own content.
+    fixture.step("canvas send me").await;
+    let (id, ready) = prepare_action(&mut client, &session, "submit").await;
+    assert_eq!(ready["status"], "ready", "{ready}");
+    let done = commit_action(&mut client, &session, "submit", &id, &ready["ticket"]).await;
+    assert_eq!(done["status"], "submit_requested_unverified", "{done}");
+    fixture
+        .expect("events.txt", |events| events == "submit:send me\n")
+        .await;
+
+    // Moving focus after preflight rejects the action before any key.
+    fixture.step("canvas stay").await;
+    let (id, ready) = prepare_action(&mut client, &session, "clear").await;
+    assert_eq!(ready["status"], "ready", "{ready}");
+    fixture.step("button").await;
+    let done = commit_action(&mut client, &session, "clear", &id, &ready["ticket"]).await;
+    assert_eq!(done["status"], "rejected", "{done}");
+    assert_eq!(done["reason"], "clear_target_changed", "{done}");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(fixture.read("canvas.txt"), "stay");
+
+    // A focused control that is not a text input is refused for both actions.
+    for kind in ["clear", "submit"] {
+        let (_, refused) = prepare_action(&mut client, &session, kind).await;
+        assert_eq!(refused["status"], "rejected", "{refused}");
+        let reason = format!("{}_NO_INPUT", kind.to_ascii_uppercase());
+        assert_eq!(refused["reason"], reason.as_str(), "{refused}");
+        assert!(refused.get("ticket").is_none());
+    }
+
+    // A readable EDIT keeps the verified path: selection check and read-back.
+    fixture.step("line edit draft").await;
+    let (id, ready) = prepare_action(&mut client, &session, "clear").await;
+    assert_eq!(ready["status"], "ready", "{ready}");
+    let done = commit_action(&mut client, &session, "clear", &id, &ready["ticket"]).await;
+    assert_eq!(done["status"], "cleared", "{done}");
+    fixture.expect("line.txt", str::is_empty).await;
+    let (_, empty) = prepare_action(&mut client, &session, "clear").await;
+    assert_eq!(empty["status"], "already_empty", "{empty}");
+
+    // Editing a readable field after preflight rejects the submission.
+    fixture.step("line first").await;
+    let (id, ready) = prepare_action(&mut client, &session, "submit").await;
+    assert_eq!(ready["status"], "ready", "{ready}");
+    fixture.step("set-line second").await;
+    let done = commit_action(&mut client, &session, "submit", &id, &ready["ticket"]).await;
+    assert_eq!(done["status"], "rejected", "{done}");
+    assert_eq!(done["reason"], "submit_target_changed", "{done}");
+
+    // In a multiline editor, Enter is the application's newline: the receipt
+    // still claims only that the key was sent.
+    fixture.step("notes body").await;
+    let (id, ready) = prepare_action(&mut client, &session, "submit").await;
+    assert_eq!(ready["status"], "ready", "{ready}");
+    let done = commit_action(&mut client, &session, "submit", &id, &ready["ticket"]).await;
+    assert_eq!(done["status"], "submit_requested_unverified", "{done}");
+    fixture
+        .expect("notes.txt", |notes| notes.contains("\r\n"))
+        .await;
+    assert_eq!(fixture.read("events.txt"), "submit:send me\n");
+
+    let snapshot = receiver.snapshot().await.unwrap();
+    assert!(!snapshot.control.paused);
+    assert!(snapshot.review.is_none());
+    drop(fixture);
+    drop(client);
+    service.shutdown().await.unwrap();
+    receiver.shutdown().await.unwrap();
+}
+
 async fn clear_focused_input_over_wss(
     application: &str,
     action: Option<&str>,
     expected: Option<&str>,
 ) {
-    use voicelink_receiver::windows_input::NativeInput;
+    use sayin_receiver::windows_input::NativeInput;
 
     let directory = Directory::new();
     let receiver =
@@ -215,7 +560,7 @@ type Socket = WebSocketStream<TlsStream<TcpStream>>;
 
 fn start_verification_service(receiver: Receiver, identity: HostIdentity) -> NetworkService {
     if std::env::var_os("SAYIN_VERIFY_PHYSICAL_LAN").is_some() {
-        let binding = voicelink_transport::interfaces::available_interfaces()
+        let binding = sayin_transport::interfaces::available_interfaces()
             .unwrap()
             .into_iter()
             .filter(|interface| interface.is_physical())
@@ -406,7 +751,7 @@ impl ServerCertVerifier for DigestVerifier {
         ocsp: &[u8],
         now: UnixTime,
     ) -> Result<ServerCertVerified, TlsError> {
-        if !chain.is_empty() || voicelink_pairing::fingerprint(leaf.as_ref()) != self.digest {
+        if !chain.is_empty() || sayin_pairing::fingerprint(leaf.as_ref()) != self.digest {
             return Err(TlsError::General("Unexpected leaf certificate".into()));
         }
         let mut roots = RootCertStore::empty();
@@ -531,7 +876,7 @@ async fn current_invitation(service: &NetworkService) -> Invitation {
     let snapshot = service.snapshot().unwrap();
     let code = snapshot.window.unwrap().code.to_string();
     tokio::task::spawn_blocking(move || {
-        voicelink_pairing::pair_code(snapshot.address.ip(), snapshot.address.port(), &code)
+        sayin_pairing::pair_code(snapshot.address.ip(), snapshot.address.port(), &code)
     })
     .await
     .unwrap()
@@ -634,7 +979,7 @@ async fn replacement_requires_selected_old_pair_and_its_token() {
         "replace_pair_id":old_id,"replace_token":original["token"]});
     let mut bad = socket(&invite).await;
     let mut invalid = actual.clone();
-    invalid["replace_token"] = json!(voicelink_pairing::encode(&[0; 32]));
+    invalid["replace_token"] = json!(sayin_pairing::encode(&[0; 32]));
     send(&mut bad, invalid).await;
     assert_eq!(next(&mut bad, "err").await["code"], "UNAUTHORIZED");
     assert!(service.snapshot().unwrap().approval.is_none());
@@ -768,7 +1113,7 @@ async fn candidate_reserves_invitation_and_close_clears_it_after_confirmation() 
 
 #[tokio::test]
 async fn loopback_entry_rejects_lan_and_service_revalidates_scoped_binding() {
-    use voicelink_transport::interfaces::{NetworkCategory, NetworkInterface, NetworkProfile};
+    use sayin_transport::interfaces::{NetworkCategory, NetworkInterface, NetworkProfile};
     let directory = Directory::new();
     let receiver = Receiver::start(
         open_ledger(&directory.0).unwrap(),
@@ -824,7 +1169,7 @@ async fn code_and_qr_bootstrap_reach_pinned_tls_local_approval_and_durable_submi
     assert_eq!(service.snapshot().unwrap().window.unwrap().qr_modules(), 45);
     assert!(invitation.tls_name.starts_with("sayin-"));
     let mut wrong_certificate = invitation.clone();
-    wrong_certificate.sha256 = voicelink_pairing::fingerprint(b"unrelated");
+    wrong_certificate.sha256 = sayin_pairing::fingerprint(b"unrelated");
     assert!(pinned_tls(&wrong_certificate).await.is_err());
     let invitation = Invitation::from_qr(&invitation.qr().unwrap()).unwrap();
     let paired = pair(&service, &invitation).await;
@@ -858,6 +1203,28 @@ async fn code_and_qr_bootstrap_reach_pinned_tls_local_approval_and_durable_submi
         welcome["host_kind"].as_str(),
         None | Some("desktop" | "laptop" | "tablet")
     ));
+    assert!(
+        !welcome["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("key_enter"))
+    );
+    let key_id = Uuid::new_v4().to_string();
+    send(&mut socket, json!({"v":3,"t":"submit","session_id":session,"id":key_id,"target":target,"op":{"kind":"key","name":"enter"}})).await;
+    let rejected = next(&mut socket, "err").await;
+    assert_eq!(rejected["ref"], key_id);
+    assert_eq!(rejected["code"], "UNSUPPORTED");
+    let ref_id = Uuid::new_v4().to_string();
+    let ticket = Uuid::new_v4().to_string();
+    send(
+        &mut socket,
+        json!({"v":3,"t":"input.submit","session_id":session,"ref":ref_id,"ticket":ticket}),
+    )
+    .await;
+    let rejected = next(&mut socket, "input.submit.result").await;
+    assert_eq!(rejected["status"], "rejected");
+    assert_eq!(rejected["ref"], ref_id);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
     let missing = Uuid::new_v4().to_string();
     let missing_ref = Uuid::new_v4().to_string();
     send(
@@ -897,7 +1264,7 @@ async fn code_and_qr_bootstrap_reach_pinned_tls_local_approval_and_durable_submi
     assert_eq!(next(&mut socket, "status").await["st"], "injected");
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     let history = receiver
-        .history(voicelink_receiver::history::HistoryQuery::default())
+        .history(sayin_receiver::history::HistoryQuery::default())
         .await
         .unwrap();
     assert_eq!(history.entries.len(), 1);
@@ -917,7 +1284,7 @@ async fn code_and_qr_bootstrap_reach_pinned_tls_local_approval_and_durable_submi
     );
     assert_eq!(
         receiver
-            .history(voicelink_receiver::history::HistoryQuery::default())
+            .history(sayin_receiver::history::HistoryQuery::default())
             .await
             .unwrap()
             .entries[0]
@@ -1103,7 +1470,7 @@ async fn wrong_code_never_delivers_identity_and_closed_window_rejects_pending_gr
     let mut wrong = snapshot.window.unwrap().code.to_string();
     wrong.replace_range(..1, if wrong.starts_with('0') { "1" } else { "0" });
     assert!(
-        tokio::task::spawn_blocking(move || voicelink_pairing::pair_code(
+        tokio::task::spawn_blocking(move || sayin_pairing::pair_code(
             snapshot.address.ip(),
             snapshot.address.port(),
             &wrong
@@ -1416,7 +1783,7 @@ async fn same_identity_moves_ipv4_and_port_then_queries_without_resuming_or_repl
     assert_ne!(route.port(), invitation.port);
     assert_eq!(
         moved.snapshot().unwrap().discovery,
-        voicelink_transport::server::PublicationStatus::Disabled
+        sayin_transport::server::PublicationStatus::Disabled
     );
     let mut endpoint = invitation.clone();
     endpoint.address = route.ip();
@@ -1468,8 +1835,7 @@ async fn image_service(
     secure_directory(&images).unwrap();
     ledger
         .attach_images(
-            voicelink_receiver::images::storage::ImageStore::open(&images, identity.host_id())
-                .unwrap(),
+            sayin_receiver::images::storage::ImageStore::open(&images, identity.host_id()).unwrap(),
         )
         .unwrap();
     let receiver = Receiver::start(ledger, Adapter(calls)).unwrap();
@@ -1482,7 +1848,7 @@ async fn image_hello(images: &mut Socket, welcome: &Value, paired: &Value) {
     send(images,json!({"v":3,"t":"image_hello","session_id":welcome["session_id"],"pair_id":paired["pair_id"],"binding":welcome["image"]["binding"]})).await;
 }
 async fn image_begin(images: &mut Socket, welcome: &Value, id: &str, bytes: &[u8]) {
-    send(images,json!({"v":3,"t":"image_begin","session_id":welcome["session_id"],"id":id,"target":welcome["target"],"state_rev":welcome["state_rev"],"metadata":{"bytes":bytes.len(),"width":1,"height":1,"mime":"image/png","sha256":voicelink_receiver::images::digest(bytes)}})).await;
+    send(images,json!({"v":3,"t":"image_begin","session_id":welcome["session_id"],"id":id,"target":welcome["target"],"state_rev":welcome["state_rev"],"metadata":{"bytes":bytes.len(),"width":1,"height":1,"mime":"image/png","sha256":sayin_receiver::images::digest(bytes)}})).await;
     assert_eq!(next(images, "image_begun").await["id"], id);
 }
 async fn connection_closed(socket: &mut Socket) {
@@ -1501,7 +1867,7 @@ async fn connection_closed(socket: &mut Socket) {
 
 #[tokio::test]
 async fn dual_wss_authenticates_uploads_and_deduplicates_without_blocking_control() {
-    use voicelink_receiver::images::wire::encode_chunk;
+    use sayin_receiver::images::wire::encode_chunk;
     struct OrderedInput {
         calls: Arc<AtomicUsize>,
         release_image: std::sync::mpsc::Receiver<()>,
@@ -1515,7 +1881,7 @@ async fn dual_wss_authenticates_uploads_and_deduplicates_without_blocking_contro
             self.calls.fetch_add(1, Ordering::SeqCst);
             let method = if matches!(
                 job.operation(),
-                voicelink_receiver::protocol::Operation::Image { .. }
+                sayin_receiver::protocol::Operation::Image { .. }
             ) {
                 self.release_image
                     .recv_timeout(Duration::from_secs(10))
@@ -1537,7 +1903,7 @@ async fn dual_wss_authenticates_uploads_and_deduplicates_without_blocking_contro
     let images = directory.0.join("images");
     secure_directory(&images).unwrap();
     let store =
-        voicelink_receiver::images::storage::ImageStore::open(&images, identity.host_id()).unwrap();
+        sayin_receiver::images::storage::ImageStore::open(&images, identity.host_id()).unwrap();
     ledger.attach_images(store).unwrap();
     let receiver = Receiver::start(
         ledger,
@@ -1658,7 +2024,7 @@ async fn dual_wss_authenticates_uploads_and_deduplicates_without_blocking_contro
 
 #[tokio::test]
 async fn two_distinct_pairs_can_hold_image_slots_in_the_same_scope() {
-    use voicelink_receiver::images::wire::encode_chunk;
+    use sayin_receiver::images::wire::encode_chunk;
     let directory = Directory::new();
     let (receiver, service) = image_service(&directory, Arc::new(AtomicUsize::new(0))).await;
     let first_invite = invitation(&service).await;
@@ -1864,7 +2230,7 @@ async fn image_rejects_wrong_binding_repeated_chunks_and_old_control_session() {
                 "offset" => {
                     images
                         .send(Message::Binary(
-                            voicelink_receiver::images::wire::encode_chunk(&id, 1, &bytes)
+                            sayin_receiver::images::wire::encode_chunk(&id, 1, &bytes)
                                 .unwrap()
                                 .into(),
                         ))
@@ -1886,8 +2252,7 @@ async fn image_rejects_wrong_binding_repeated_chunks_and_old_control_session() {
                         .await
                         .unwrap();
                     assert_ne!(changed.target.as_deref(), welcome["target"].as_str());
-                    let frame =
-                        voicelink_receiver::images::wire::encode_chunk(&id, 0, &bytes).unwrap();
+                    let frame = sayin_receiver::images::wire::encode_chunk(&id, 0, &bytes).unwrap();
                     let _ = images.send(Message::Binary(frame.into())).await;
                 }
                 "disconnect" => {

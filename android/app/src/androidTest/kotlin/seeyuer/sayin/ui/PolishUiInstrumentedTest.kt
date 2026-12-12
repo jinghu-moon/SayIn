@@ -20,7 +20,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
-import seeyuer.sayin.designsystem.VoiceLinkTheme
+import seeyuer.sayin.designsystem.SayInTheme
 import seeyuer.sayin.ui.settings.PolishSettingsPage
 import seeyuer.sayin.ui.settings.PolishServicesPage
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -41,7 +41,7 @@ class PolishUiInstrumentedTest {
         val session = SpeakSession(compose.activity)
         try {
             compose.setContent {
-                VoiceLinkTheme {
+                SayInTheme {
                     PolishSettingsPage(session, Modifier.fillMaxSize(), rememberScrollState(), {}, {})
                 }
             }
@@ -65,7 +65,7 @@ class PolishUiInstrumentedTest {
             }
             val show = mutableStateOf(false)
             compose.setContent {
-                VoiceLinkTheme {
+                SayInTheme {
                     Scaffold { PolishSheet(session, show = show.value, onDismiss = {}, onConfigure = {}) }
                 }
             }
@@ -82,7 +82,7 @@ class PolishUiInstrumentedTest {
         val session = SpeakSession(compose.activity)
         try {
             compose.setContent {
-                VoiceLinkTheme { PolishServicesPage(session, Modifier.fillMaxSize(), rememberScrollState()) }
+                SayInTheme { PolishServicesPage(session, Modifier.fillMaxSize(), rememberScrollState()) }
             }
             compose.waitUntil(5_000) { !session.polish.saving }
             val before = session.polish.configurations.size

@@ -34,8 +34,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import seeyuer.sayin.R
-import seeyuer.sayin.designsystem.AnimatedCheckMark
-import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
+import seeyuer.miuix.component.AnimatedCheckMark
+import seeyuer.sayin.designsystem.icon.SayInIcon
 import seeyuer.sayin.models.*
 import seeyuer.sayin.ui.AppSheetInsideMargin
 import seeyuer.sayin.ui.SpeakSession
@@ -191,7 +191,7 @@ private fun ImportModeSection(
         ImportModeRow(
             selected = !reference,
             enabled = true,
-            icon = VoiceLinkIcon.Copy,
+            icon = SayInIcon.Copy,
             title = stringResource(R.string.local_model_import_mode_copy),
             description = stringResource(R.string.local_model_mode_copy_description),
             cost = copyCost,
@@ -201,7 +201,7 @@ private fun ImportModeSection(
         ImportModeRow(
             selected = reference,
             enabled = canReference,
-            icon = VoiceLinkIcon.Folder,
+            icon = SayInIcon.Folder,
             title = stringResource(R.string.local_model_import_mode_reference),
             description = stringResource(
                 if (canReference) R.string.local_model_mode_reference_description
@@ -219,7 +219,7 @@ private fun ImportModeSection(
 private fun ImportModeRow(
     selected: Boolean,
     enabled: Boolean,
-    icon: VoiceLinkIcon,
+    icon: SayInIcon,
     title: String,
     description: String,
     cost: String?,
@@ -285,13 +285,13 @@ private fun ImportModeRow(
 private fun OtherScanRows(result: ModelScan) {
     val context = LocalContext.current
     val rows = buildList {
-        result.installed.forEach { add(ScanRow(it, R.string.local_model_already_installed, VoiceLinkIcon.Check)) }
-        result.duplicates.forEach { add(ScanRow(it, R.string.local_model_duplicate, VoiceLinkIcon.Copy)) }
+        result.installed.forEach { add(ScanRow(it, R.string.local_model_already_installed, SayInIcon.Check)) }
+        result.duplicates.forEach { add(ScanRow(it, R.string.local_model_duplicate, SayInIcon.Copy)) }
         result.problems.forEach { problem ->
             add(ScanRow(
                 problem.model,
                 R.string.local_model_invalid_files,
-                VoiceLinkIcon.Alert,
+                SayInIcon.Alert,
                 problem.files.joinToString("\n"),
             ))
         }
@@ -334,7 +334,7 @@ private fun OtherScanRows(result: ModelScan) {
 private data class ScanRow(
     val model: LocalModel,
     val reason: Int,
-    val icon: VoiceLinkIcon,
+    val icon: SayInIcon,
     val detail: String? = null,
 )
 
@@ -469,7 +469,7 @@ private fun ImportStep(label: String, state: ImportStepState) {
     val scheme = MiuixTheme.colorScheme
     Row(verticalAlignment = Alignment.CenterVertically) {
         when (state) {
-            ImportStepState.Done -> Icon(VoiceLinkIcon.Check.vector, null, Modifier.size(14.dp), tint = scheme.primary)
+            ImportStepState.Done -> Icon(SayInIcon.Check.vector, null, Modifier.size(14.dp), tint = scheme.primary)
             ImportStepState.Active -> Box(Modifier.size(8.dp).clip(CircleShape).background(scheme.primary))
             ImportStepState.Pending -> Box(
                 Modifier.size(8.dp).clip(CircleShape).border(1.dp, scheme.outline, CircleShape),
@@ -518,7 +518,7 @@ private fun ModelImportSuccessSheet(session: SpeakSession) {
                     Modifier.size(72.dp).clip(CircleShape).background(scheme.primary.copy(alpha = .10f)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(VoiceLinkIcon.Check.vector, null, Modifier.size(34.dp), tint = scheme.primary)
+                    Icon(SayInIcon.Check.vector, null, Modifier.size(34.dp), tint = scheme.primary)
                 }
                 Spacer(Modifier.height(16.dp))
                 Text(
@@ -596,7 +596,7 @@ private fun ModelOperationProblemSheet(models: LocalModelManager) {
                     list.forEachIndexed { index, problem ->
                         if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 2.dp))
                         Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            ModelIconTile(VoiceLinkIcon.Alert, size = 34.dp, accent = false)
+                            ModelIconTile(SayInIcon.Alert, size = 34.dp, accent = false)
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 problem.model?.let {

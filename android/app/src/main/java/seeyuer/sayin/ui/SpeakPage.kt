@@ -25,7 +25,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import seeyuer.sayin.designsystem.YuePalette
+import seeyuer.miuix.foundation.shape.CapsuleShapes
+import seeyuer.miuix.theme.YuePalette
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
@@ -69,11 +70,12 @@ import seeyuer.sayin.data.Connection
 import seeyuer.sayin.data.ClientState
 import seeyuer.sayin.data.ClearTargetPhase
 import seeyuer.sayin.data.clearTargetBusy
+import seeyuer.sayin.data.DesktopInputAction
 import seeyuer.sayin.data.receptionScope
 import seeyuer.sayin.data.PhraseLibrary
 import seeyuer.sayin.data.PhraseWriteResult
 import seeyuer.sayin.data.normalizedText
-import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
+import seeyuer.sayin.designsystem.icon.SayInIcon
 import seeyuer.sayin.ui.assist.AssistDismissReason
 import seeyuer.sayin.ui.assist.AssistPanel
 import seeyuer.sayin.ui.assist.AssistTab
@@ -103,7 +105,7 @@ internal fun SpeakPage(
     openPhrases: Boolean = false,
     onPhrasesOpened: () -> Unit = {},
     onSendSelection: (() -> Unit)? = null,
-    clearTargetRepository: seeyuer.sayin.data.VoiceLinkRepository? = null,
+    clearTargetRepository: seeyuer.sayin.data.SayInRepository? = null,
 ) {
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
@@ -129,12 +131,16 @@ internal fun SpeakPage(
     var assistNotice by remember { mutableStateOf<Int?>(null) }
     var toolNotice by remember { mutableStateOf<Int?>(null) }
     var clearTargetId by remember { mutableStateOf<String?>(null) }
+    var desktopInputAction by remember { mutableStateOf(DesktopInputAction.Clear) }
     val clearResult = state.clearTarget
     LaunchedEffect(clearResult?.id, clearResult?.phase, clearTargetId) {
         if (clearTargetId == null && clearResult != null) {
             toolNotice = when (clearResult.phase) {
                 ClearTargetPhase.Cleared -> R.string.clear_target_cleared
-                ClearTargetPhase.Unknown, ClearTargetPhase.Uncertain -> R.string.clear_target_unknown
+                ClearTargetPhase.ClearRequested -> R.string.clear_target_requested
+                ClearTargetPhase.SubmitRequested -> R.string.submit_target_requested
+                ClearTargetPhase.Unknown, ClearTargetPhase.Uncertain ->
+                    if (clearResult.action == DesktopInputAction.Submit) R.string.submit_target_unknown else R.string.clear_target_unknown
                 else -> toolNotice
             }
         }
@@ -430,7 +436,7 @@ internal fun SpeakPage(
         DraftTool.InsertNewline -> pageActive && resumed && !connectionOpen && session.canInsertNewline
         DraftTool.SelectParagraph -> pageActive && resumed && !connectionOpen && session.canSelectParagraph
         DraftTool.Paste -> pageActive && resumed && !connectionOpen && session.draftEditable
-        DraftTool.ClearTarget -> clearTargetRepository != null && clearTargetAvailable && !busy && !locked &&
+        DraftTool.ClearTarget, DraftTool.SubmitTarget -> clearTargetRepository != null && clearTargetAvailable && !busy && !locked &&
             !state.imageBusy && !state.imagePreparing && !state.clearTargetBusy
     }
     fun toolProgress(tool: DraftTool): Boolean = when (tool) {
@@ -495,12 +501,13 @@ internal fun SpeakPage(
             DraftTool.InsertNewline -> if (toolEnabled(tool)) session.insertNewline()
             DraftTool.SelectParagraph -> if (toolEnabled(tool) && session.toggleParagraphSelection()) focus.requestFocus()
             DraftTool.Paste -> if (toolEnabled(tool)) pasteDraft()
-            DraftTool.ClearTarget -> if (toolEnabled(tool)) {
+            DraftTool.ClearTarget, DraftTool.SubmitTarget -> if (toolEnabled(tool)) {
                 session.cancelAutoSend()
                 keyboard?.hide()
                 focusManager.clearFocus()
+                desktopInputAction = if (tool == DraftTool.SubmitTarget) DesktopInputAction.Submit else DesktopInputAction.Clear
                 clearTargetId = java.util.UUID.randomUUID().toString().also {
-                    clearTargetRepository?.prepareClear(it, state.receptionScope)
+                    clearTargetRepository?.prepareDesktopInput(it, state.receptionScope, desktopInputAction)
                 }
             }
         }
@@ -551,10 +558,10 @@ internal fun SpeakPage(
                         ConnectionStatusButton(state, ::connect)
                     } else {
                         ConnectionStatusBadge(state)
-                        DraftIcon(VoiceLinkIcon.ArrowsDiagonal, R.string.quick_expand, "expand-quick") {
+                        DraftIcon(SayInIcon.ArrowsDiagonal, R.string.quick_expand, "expand-quick") {
                             session.cancelAutoSend(); onExpand()
                         }
-                        DraftIcon(VoiceLinkIcon.Close, R.string.quick_collapse, "collapse-quick") {
+                        DraftIcon(SayInIcon.Close, R.string.quick_collapse, "collapse-quick") {
                             session.cancelAutoSend(); onDismiss()
                         }
                     }
@@ -580,10 +587,10 @@ internal fun SpeakPage(
                     actionCount = headerActionCount,
                 ) {
                     if (inlineAssist) DraftIcon(
-                        VoiceLinkIcon.Clipboard, R.string.assist_open, "open-assist-fallback",
+                        SayInIcon.Clipboard, R.string.assist_open, "open-assist-fallback",
                         session.draftEditable && !busy && !locked,
                     ) { openAssist() }
-                    if (inlineSelectionSend) DraftIcon(selectionTool.icon, selectionTool.labelRes, selectionTool.testTag(),
+                    if (inlineSelectionSend) DraftIcon(selectionTool.icon(toolSurface), selectionTool.labelRes, selectionTool.testTag(),
                         toolEnabled(selectionTool)) { runTool(selectionTool) }
                 }
                 if (showDraftHeader && !minimal) Spacer(Modifier.height(6.dp))
@@ -679,7 +686,7 @@ internal fun SpeakPage(
                                     }
                                 },
                             )
-                            else -> DraftIcon(tool.icon, toolLabel(tool), tool.testTag(), toolEnabled(tool),
+                            else -> DraftIcon(tool.icon(toolSurface), toolLabel(tool), tool.testTag(), toolEnabled(tool),
                                 progress = toolProgress(tool), selected = toolSelected(tool),
                                 modifier = if (tool == DraftTool.Assist) Modifier.focusRequester(assistEntryFocus)
                                     .onFocusChanged { assistEntryFocused = it.isFocused }.focusable() else Modifier) {
@@ -691,7 +698,7 @@ internal fun SpeakPage(
             }
             if (inlineEditingActions && inlineSelectionSend) {
                 Box(Modifier.fillMaxWidth().padding(horizontal = DraftCardMargin), contentAlignment = Alignment.CenterEnd) {
-                    DraftIcon(selectionTool.icon, selectionTool.labelRes, selectionTool.testTag(),
+                    DraftIcon(selectionTool.icon(toolSurface), selectionTool.labelRes, selectionTool.testTag(),
                         toolEnabled(selectionTool)) { runTool(selectionTool) }
                 }
             }
@@ -699,14 +706,14 @@ internal fun SpeakPage(
                 horizontalArrangement = Arrangement.spacedBy(if (inlineEditingActions) 0.dp else 10.dp)) {
                 if (inlineEditingActions) {
                     if (inlineAssist) DraftIcon(
-                        VoiceLinkIcon.Clipboard, R.string.assist_open, "open-assist-fallback",
+                        SayInIcon.Clipboard, R.string.assist_open, "open-assist-fallback",
                         session.draftEditable && !busy && !locked,
                     ) { openAssist() }
                     if (draftHeader.isVisible(DraftHeaderItem.Undo)) DraftIcon(
-                        VoiceLinkIcon.Undo, R.string.speak_undo, "undo-draft", session.canUndo, onClick = session::undo,
+                        SayInIcon.Undo, R.string.speak_undo, "undo-draft", session.canUndo, onClick = session::undo,
                     )
                     if (draftHeader.isVisible(DraftHeaderItem.Redo)) DraftIcon(
-                        VoiceLinkIcon.Redo, R.string.speak_redo, "redo-draft", session.canRedo, onClick = session::redo,
+                        SayInIcon.Redo, R.string.speak_redo, "redo-draft", session.canRedo, onClick = session::redo,
                     )
                 }
                 Button({
@@ -716,7 +723,7 @@ internal fun SpeakPage(
                     cornerRadius = 28.dp, insideMargin = PaddingValues(0.dp),
                     colors = ButtonDefaults.buttonColors(color = if (color.background == YuePalette.Neutral100) YuePalette.Neutral200 else YuePalette.Neutral850,
                         contentColor = color.onSurfaceSecondary)) {
-                    Icon((if (busy) VoiceLinkIcon.Close else if (focused) VoiceLinkIcon.Microphone else VoiceLinkIcon.Input).vector,
+                    Icon((if (busy) SayInIcon.Close else if (focused) SayInIcon.Microphone else SayInIcon.Input).vector,
                         stringResource(if (busy) R.string.speak_abort else if (focused) R.string.speak_finish_input else R.string.mobile_open_keyboard), Modifier.size(22.dp))
                 }
                 val empty = draft.text.isEmpty() && !busy && !session.requestLocked && !injectedFeedback
@@ -729,7 +736,7 @@ internal fun SpeakPage(
                     slowFinal = false
                     if (asr.phase == RecognitionPhase.Finishing) { kotlinx.coroutines.delay(450); slowFinal = true }
                 }
-                Row(Modifier.weight(1f).height(controlSize).clip(RoundedCornerShape(28.dp))
+                Row(Modifier.weight(1f).height(controlSize).clip(CapsuleShapes.Long)
                     .background(if (cancelArmed) YuePalette.Neutral700 else color.primary).padding(if (minimal) 0.dp else 4.dp).testTag("voice-bar"),
                     verticalAlignment = Alignment.CenterVertically) {
                     val micLabel = when { preparing || asr.phase == RecognitionPhase.Loading -> R.string.speak_preparing
@@ -783,7 +790,7 @@ internal fun SpeakPage(
                         }, contentAlignment = Alignment.Center) {
                         if (preparing || asr.phase == RecognitionPhase.Loading) CircularProgressIndicator(size = 20.dp, strokeWidth = 2.dp, colors = ProgressIndicatorDefaults.progressIndicatorColors(foregroundColor = color.onPrimary, backgroundColor = Color.Transparent))
                         else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Crossfade(if (listening) VoiceLinkIcon.Stop else VoiceLinkIcon.Microphone, animationSpec = tween(160)) { icon ->
+                            Crossfade(if (listening) SayInIcon.Stop else SayInIcon.Microphone, animationSpec = tween(160)) { icon ->
                                 Icon(icon.vector, null, Modifier.size(24.dp), tint = color.onPrimary.copy(alpha = if (micEnabled) 1f else .4f))
                             }
                             if (empty) Text(stringResource(micLabel), fontSize = 16.sp,
@@ -876,11 +883,11 @@ internal fun SpeakPage(
                                 if (activeCountdown != null) {
                                     Text(stringResource(R.string.speak_countdown_number, session.secondsRemaining),
                                         fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = color.onPrimary)
-                                } else if (session.waitingForImeCommit) Icon(VoiceLinkIcon.Close.vector, null, Modifier.size(20.dp), tint = color.onPrimary)
+                                } else if (session.waitingForImeCommit) Icon(SayInIcon.Close.vector, null, Modifier.size(20.dp), tint = color.onPrimary)
                                 else if (waitingForReceipt || slowFinal) CircularProgressIndicator(size = 20.dp, strokeWidth = 2.dp, colors = ProgressIndicatorDefaults.progressIndicatorColors(foregroundColor = color.onPrimary, backgroundColor = Color.Transparent))
-                                else Crossfade(when { uncertain -> VoiceLinkIcon.Alert; injectedFeedback -> VoiceLinkIcon.Check
-                                    pending -> VoiceLinkIcon.Alert
-                                    session.submitted?.state == "failed" -> VoiceLinkIcon.Retry; else -> VoiceLinkIcon.ArrowUp }, animationSpec = tween(160)) { icon ->
+                                else Crossfade(when { uncertain -> SayInIcon.Alert; injectedFeedback -> SayInIcon.Check
+                                    pending -> SayInIcon.Alert
+                                    session.submitted?.state == "failed" -> SayInIcon.Retry; else -> SayInIcon.Send }, animationSpec = tween(160)) { icon ->
                                     Icon(icon.vector, null, Modifier.size(24.dp),
                                         tint = color.onPrimary.copy(alpha = if (allowSend || uncertain || injectedFeedback) 1f else .3f))
                                 }
@@ -931,6 +938,7 @@ internal fun SpeakPage(
     }
     ClearTargetSheet(
         id = clearTargetId,
+        action = desktopInputAction,
         state = state,
         available = clearTargetAvailable && !busy && !locked,
         repository = clearTargetRepository,
@@ -1092,10 +1100,10 @@ private fun DraftInformation(
                         }
                     }
                     DraftHeaderItem.Undo -> DraftIcon(
-                        VoiceLinkIcon.Undo, R.string.speak_undo, "undo-draft", canUndo, onClick = onUndo,
+                        SayInIcon.Undo, R.string.speak_undo, "undo-draft", canUndo, onClick = onUndo,
                     )
                     DraftHeaderItem.Redo -> DraftIcon(
-                        VoiceLinkIcon.Redo, R.string.speak_redo, "redo-draft", canRedo, onClick = onRedo,
+                        SayInIcon.Redo, R.string.speak_redo, "redo-draft", canRedo, onClick = onRedo,
                     )
                 }
                 if (index == lastAppInfoIndex) Spacer(Modifier.weight(1f))
@@ -1140,7 +1148,7 @@ internal fun draftCharacterCount(draft: androidx.compose.ui.text.input.TextField
     else draft.text.codePointCount(draft.selection.min, draft.selection.max)
 
 @Composable
-private fun DraftIcon(icon: VoiceLinkIcon, label: Int, tag: String, enabled: Boolean = true, progress: Boolean = false,
+private fun DraftIcon(icon: SayInIcon, label: Int, tag: String, enabled: Boolean = true, progress: Boolean = false,
                       modifier: Modifier = Modifier, selected: Boolean = false, onClick: () -> Unit) {
     val description = stringResource(label)
     IconButton(onClick, Modifier.size(DraftToolWidth).clip(RoundedCornerShape(12.dp))

@@ -69,11 +69,11 @@ import seeyuer.sayin.data.OutboxItem
 import seeyuer.sayin.data.PhraseLibrary
 import seeyuer.sayin.data.PhraseLibraryState
 import seeyuer.sayin.data.StoredPhrase
-import seeyuer.sayin.designsystem.VoiceLinkTheme
+import seeyuer.sayin.designsystem.SayInTheme
 
 /**
  * Behavioral device tests for the clipboard/phrase panel. They mount the production
- * VoiceLinkContent path with an isolated preferences namespace, an in-memory encrypted-store
+ * SayInContent path with an isolated preferences namespace, an in-memory encrypted-store
  * substitute and a fake recognition engine. No daily app package, network or computer is used.
  */
 @RunWith(AndroidJUnit4::class)
@@ -180,7 +180,8 @@ class AssistPanelInstrumentedTest {
         openPanel()
         compose.onNodeWithTag("assist-tab-phrases").performClick()
         waitForTag("assist-phrases-empty")
-        compose.onNodeWithTag("assist-add").performClick()
+        compose.onNodeWithTag("assist-add").assertDoesNotExist()
+        compose.onNodeWithTag("assist-empty-action").performClick()
         waitForFocus("assist-editor-field")
         val decor = compose.activity.window.decorView
         compose.waitUntil(5_000) {
@@ -194,6 +195,38 @@ class AssistPanelInstrumentedTest {
         val save = compose.onNodeWithTag("assist-save").fetchSemanticsNode().boundsInRoot
         assertTrue("Save action must stay above the soft keyboard (save=${save.bottom}, imeTop=${rootBottom - ime})",
             save.bottom <= rootBottom - ime)
+    }
+
+    @Test fun editorScrimClosesUntouchedDraftAndConfirmsDiscardOfUnsavedDraft() {
+        mount()
+        openPanel()
+        compose.onNodeWithTag("assist-tab-phrases").performClick()
+        waitForTag("assist-phrases-empty")
+        compose.onNodeWithTag("assist-empty-action").performClick()
+        waitForKeyboard()
+
+        fun tapScrim() {
+            val roots = compose.onAllNodes(isRoot()).fetchSemanticsNodes()
+            compose.onAllNodes(isRoot())[roots.lastIndex].performTouchInput { click(Offset(center.x, 6f)) }
+        }
+
+        tapScrim()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("assist-panel").fetchSemanticsNodes().isEmpty() }
+        openPanel()
+        waitForTag("assist-phrases-empty")
+        compose.onNodeWithTag("assist-empty-action").performClick()
+        waitForKeyboard()
+        compose.onNodeWithTag("assist-editor-field").performTextInput("Unsaved phrase")
+        compose.onNodeWithTag("assist-save").assertIsEnabled()
+        tapScrim()
+        waitForTag("assist-confirm-cancel")
+        compose.onNodeWithTag("assist-confirm-cancel").performClick()
+        compose.onNodeWithTag("assist-save").assertIsEnabled()
+        tapScrim()
+        waitForTag("assist-confirm-action")
+        compose.onNodeWithTag("assist-confirm-action").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("assist-panel").fetchSemanticsNodes().isEmpty() }
+        assertTrue(library.state.value.phrases.isEmpty())
     }
 
     @Test fun entryReflectsRecordingAndFrozenDraft() {
@@ -859,7 +892,7 @@ class AssistPanelInstrumentedTest {
                 LocalContext provides isolated,
                 LocalDensity provides Density(baseDensity.density, scale),
             ) {
-                VoiceLinkTheme {
+                SayInTheme {
                     Box(Modifier.size(size.first, size.second)) {
                         key(mountGeneration) {
                             val fake = remember { TestRecognition().also { engine = it } }
@@ -874,7 +907,7 @@ class AssistPanelInstrumentedTest {
                             DisposableEffect(retained) { onDispose { retained.close() } }
                             val phraseLibrary = rememberTestPhraseLibrary(storage)
                             SideEffect { library = phraseLibrary }
-                            VoiceLinkContent(receiver, retained, phraseLibrary, { sends++ }, { _, _ -> }, {}, quick = quick)
+                            SayInContent(receiver, retained, phraseLibrary, { sends++ }, { _, _ -> }, { _, _ -> }, quick = quick)
                         }
                     }
                 }

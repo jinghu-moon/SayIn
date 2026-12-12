@@ -1,5 +1,11 @@
 <resources>
     <string name="connection_offline">尚未连接电脑</string>
+    <string name="connection_sheet_offline">离线</string>
+    <string name="connection_pairing_rejected">配对已失效</string>
+    <string name="connection_pairing_rejected_help">电脑已拒绝此配对，请重新配对后连接。</string>
+    <string name="connection_repair">重新配对</string>
+    <string name="connection_sheet_offline_help">请确认电脑正在运行 SayIn，且手机与电脑处于同一局域网。</string>
+    <string name="connection_sheet_network_help">手机与电脑需在同一局域网，防火墙或访客网络可能阻止连接。</string>
     <string name="input_title">开始输入</string>
     <string name="input_description">使用手机输入法输入，或点击输入法的麦克风说话</string>
     <string name="input_placeholder">在这里输入文字</string>
@@ -238,7 +244,7 @@
     <string name="connection_first_help">打开电脑 SayIn 的接收页，扫描二维码即可连接</string>
     <string name="connection_pairing_help">正在建立安全连接。扫码和配对码均需在电脑上批准</string>
     <string name="connection_reconnecting_help">正在使用已保存的配对，不需要重新扫码</string>
-    <string name="connection_offline_help">正在等待电脑。手机 App 在前台时会自动重连，草稿会保留；重连不会触发发送。</string>
+    <string name="connection_offline_help">请确认电脑在线后重新连接，草稿会保留。</string>
     <string name="connection_recovering_help">正在核对此前的发送结果，完成后才能发送新文字。不会自动重发旧文字</string>
     <string name="connection_review_help">连接正常。请到目标软件核对上一条文字，再在电脑 SayIn 确认，避免重复输入</string>
     <string name="connection_inactive_help">连接正常。请在电脑接收页选择这台手机后，再发送文字</string>
@@ -748,12 +754,25 @@
     <string name="image_empty_hint">PNG / JPEG · 最大 10 MiB</string>
     <string name="image_size_mime">%2$s · %1$d KiB</string>
     <string name="image_change">更换</string>
-    <string name="image_change_selection">更换所选</string>
-    <string name="image_remove_selection">移除所选</string>
     <string name="image_preview_position">%1$d / %2$d</string>
     <string name="image_ready_sub">发送后会替换电脑剪贴板</string>
+    <string name="image_batch_clipboard">复制路径模式会在保存图片后一次复制所有路径</string>
+    <string name="image_add">添加图片</string>
+    <string name="image_edit">编辑</string>
+    <string name="image_zoom">查看大图</string>
+    <string name="image_rotate">旋转</string>
+    <string name="image_apply_edit">应用</string>
+    <string name="image_editor_hint_crop">拖动边框裁剪</string>
+    <string name="image_editor_hint_brush">在图片上自由涂鸦</string>
+    <string name="image_editor_hint_redact">编辑</string>
+    <string name="image_editor_finishing">正在应用…</string>
+    <string name="image_editor_done">完成</string>
+    <string name="image_editor_mosaic_brush">笔刷</string>
+    <string name="image_editor_mosaic_rect">矩形</string>
+    <string name="image_editor_crop_free">自由</string>
+    <string name="image_selection_limit">最多选择 %1$d 张图片</string>
     <string name="image_dimensions">%1$d × %2$d</string>
-    <string name="image_use_screenshot">最近截图</string>
+    <string name="image_use_recent">最近图片</string>
     <string name="image_preview_failed">无法加载预览</string>
     <string name="appearance_light">浅色</string>
     <string name="appearance_dark">深色</string>
@@ -1492,13 +1511,22 @@
         <item quantity="other">引用 %1$d 个模型 · %2$s</item>
     </plurals>
     <string name="local_model_referenced_summary">%1$d 个模型固定引用原路径，不占用应用私有空间</string>
-    <string name="image_batch_selected">已选 %1$d 张图片</string>
     <string name="image_batch_progress">正在发送第 %1$d 张，共 %2$d 张</string>
     <string name="image_batch_stopped">停在第 %1$d 张，共 %2$d 张</string>
     <string name="image_batch_complete">已提交 %1$d 张图片</string>
     <string name="image_batch_stop">停止发送后续图片</string>
     <string name="image_batch_send">按顺序发送 %1$d 张图片</string>
-    <string name="image_batch_path_stop">电脑已复制一个文件路径。粘贴该路径后，可继续发送其他图片</string>
+    <string name="image_batch_not_supported">更新电脑端 SayIn 后即可发送多张图片</string>
+    <string name="image_batch_copying_paths">正在复制图片路径…</string>
+    <plurals name="image_batch_paths_copied">
+        <item quantity="other">已保存 %1$d 张图片，路径已复制</item>
+    </plurals>
+    <plurals name="image_batch_unsent">
+        <item quantity="other">还有 %1$d 张图片未发送</item>
+    </plurals>
+    <plurals name="image_batch_paths_unconfirmed">
+        <item quantity="other">已保存 %1$d 张图片，未能确认路径是否已复制</item>
+    </plurals>
     <string name="connection_in_use">使用中</string>
     <string name="connection_other_computers">其他电脑</string>
     <string name="connection_use_computer">使用</string>
@@ -1558,10 +1586,17 @@
     <string name="cloud_cost_read_error">暂时无法读取用量记录</string>
     <string name="cloud_cost_write_error">部分用量记录写入失败</string>
     <string name="clear_target_title">清空电脑输入框</string>
+    <string name="submit_target_title">提交电脑输入</string>
+    <string name="submit_target_confirm">确认提交</string>
+    <string name="submit_target_confirm_help">将在你刚才聚焦的电脑输入框按一次回车。SayIn 已识别的聊天应用改用其发送按钮。确认前请在电脑上核对内容，并完成输入法上屏。</string>
+    <string name="submit_target_requested">已触发发送，请在电脑上核对结果。</string>
+    <string name="submit_target_unknown">提交结果未知，请先在电脑上核对目标应用，再决定是否重新提交。</string>
+    <string name="submit_target_unsupported">当前输入框暂不支持通过 SayIn 提交。</string>
+    <string name="submit_target_unavailable">无法检查或提交电脑输入。</string>
     <string name="clear_target_computer">接收电脑：%1$s</string>
     <string name="clear_target_application">目标：%1$s</string>
     <string name="clear_target_confirm_help">将清空你刚才在电脑上聚焦的输入框。SayIn 不保留原文。</string>
-    <string name="clear_target_protected">当前是密码框或只读输入框，无法清空。</string>
+    <string name="clear_target_protected">当前是密码框或只读输入框，无法执行此操作。</string>
     <string name="clear_target_selection_failed">无法核对输入框的选区。请在电脑上确认后再试。</string>
     <string name="clear_target_confirm">清空</string>
     <string name="clear_target_close">关闭</string>
@@ -1569,6 +1604,8 @@
     <string name="clear_target_checking">正在检查电脑输入框…</string>
     <string name="clear_target_executing">正在确认结果…</string>
     <string name="clear_target_cleared">已清空电脑输入框。</string>
+    <string name="clear_target_requested">已发送清空操作。此输入框无法读回内容，请在电脑上核对。</string>
+    <string name="desktop_input_ime_composing">电脑上的输入法仍在输入中。请先完成上屏，再重新检查。</string>
     <string name="clear_target_empty">电脑输入框已经是空的。</string>
     <string name="clear_target_changed">输入框、内容或连接已变化。请在电脑上核对后重新检查。</string>
     <string name="clear_target_busy">电脑正在处理其他输入，请稍后重新检查。</string>
@@ -1669,6 +1706,34 @@
     <string name="configuration_previous_scope">当前授权范围</string>
     <string name="configuration_incoming_scope">备份中的授权范围</string>
     <string name="configuration_scope_app_id">应用 ID · %1$s</string>
+    <string name="assist_clipboard_deleted">已删除剪贴板记录</string>
+    <string name="assist_clipboard_restored">已恢复剪贴板记录</string>
+    <string name="image_editor_hint_effect_selected">拖动移动或调整大小</string>
+    <string name="image_editor_hint_text_selected">拖动移动文字</string>
+    <string name="image_editor_hint_stroke_selected">已选中笔迹</string>
+    <string name="image_editor_edit_text">改文字</string>
+    <string name="image_editor_width_thin">细</string>
+    <string name="image_editor_width_medium">中</string>
+    <string name="image_editor_width_thick">粗</string>
+    <string name="image_editor_delete_effect">删除效果</string>
+    <string name="image_editor_color_red">红色</string>
+    <string name="image_editor_color_yellow">黄色</string>
+    <string name="image_editor_color_green">绿色</string>
+    <string name="image_editor_color_blue">蓝色</string>
+    <string name="image_editor_color_purple">紫色</string>
+    <string name="image_editor_color_black">黑色</string>
+    <string name="image_editor_color_white">白色</string>
+    <string name="image_editor_hint_arrow">拖动绘制箭头</string>
+    <string name="image_editor_rotate">旋转</string>
+    <string name="image_editor_resize_text">调整文字框大小</string>
+    <string name="image_editor_hint_resize_text">拖动手柄调整文字框大小</string>
+    <string name="image_editor_hint_text">点击添加文字</string>
+    <string name="image_editor_tool_brush">画笔</string>
+    <string name="image_editor_tool_redact">遮挡</string>
+    <string name="image_editor_tool_mosaic">马赛克</string>
+    <string name="image_editor_tool_crop">裁剪</string>
+    <string name="image_editor_tool_arrow">箭头</string>
+    <string name="image_editor_tool_text">文字</string>
 </resources>
 
 

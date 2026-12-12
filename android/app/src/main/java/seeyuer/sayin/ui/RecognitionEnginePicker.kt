@@ -40,7 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import seeyuer.sayin.R
 import seeyuer.sayin.asr.CloudProvider
-import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
+import seeyuer.sayin.designsystem.icon.SayInIcon
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
@@ -137,7 +137,7 @@ private fun RecognitionEngineOptions(
             )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon((if (current == SpeakInputSource.Local) VoiceLinkIcon.Shield else VoiceLinkIcon.Upload).vector,
+            Icon((if (current == SpeakInputSource.Local) SayInIcon.Shield else SayInIcon.Upload).vector,
                 null, Modifier.size(16.dp), tint = scheme.onSurfaceSecondary)
             Text(stringResource(note), fontSize = 13.sp, color = scheme.onSurfaceSecondary)
         }
@@ -247,4 +247,4 @@ private fun EngineSelectionCheck(selected: Boolean, color: Color) {
 }
 
 private fun engineIcon(source: SpeakInputSource) =
-    if (source == SpeakInputSource.Cloud) VoiceLinkIcon.Cloud else VoiceLinkIcon.CloudOff
+    if (source == SpeakInputSource.Cloud) SayInIcon.Cloud else SayInIcon.CloudOff
