@@ -124,7 +124,7 @@
 
 ### 4.3 组件
 
-全部使用 miuix：`Card`（含 `onClick` / `PressFeedbackType.Sink`）、`Surface`（胶囊、来源按钮、方式卡）、`Button`、`TextButton`、`IconButton`、`HorizontalDivider`、`LinearProgressIndicator`、`OverlayBottomSheet`、`WindowDialog`。图标继续使用 `VoiceLinkIcon`/Tabler，来源 logo 复用现有 drawable；没有新增颜色角色，品牌色与中性色取自 `VoiceLinkTheme`。
+全部使用 miuix：`Card`（含 `onClick` / `PressFeedbackType.Sink`）、`Surface`（胶囊、来源按钮、方式卡）、`Button`、`TextButton`、`IconButton`、`HorizontalDivider`、`LinearProgressIndicator`、`OverlayBottomSheet`、`WindowDialog`。图标继续使用 `SayInIcon`/Tabler，来源 logo 复用现有 drawable；没有新增颜色角色，品牌色与中性色取自 `SayInTheme`。
 
 ### 4.4 退场动画
 

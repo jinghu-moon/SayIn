@@ -28,7 +28,7 @@ python scripts/check_i18n.py
 python scripts/check_desktop_dependencies.py
 .\scripts\desktop.ps1 test --workspace --all-targets --locked
 .\scripts\desktop.ps1 clippy --workspace --all-targets --locked -- -D warnings
-.\scripts\desktop.ps1 fmt -p voicelink-desktop -p voicelink-receiver -p voicelink-pairing -p voicelink-transport -- --check
+.\scripts\desktop.ps1 fmt -p sayin-desktop -p sayin-receiver -p sayin-pairing -p sayin-transport -- --check
 .\scripts\desktop.ps1 build --workspace --locked
 .\scripts\verify_android_transport.ps1 -DeviceSerial <serial> -UseExistingRootInstall -SkipBuild -TransportOnly
 ```

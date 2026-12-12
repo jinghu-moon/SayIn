@@ -53,7 +53,7 @@ import seeyuer.sayin.data.ImageSelection
 import seeyuer.sayin.data.ImageSelectionItem
 import seeyuer.sayin.data.LocalImageDraft
 import seeyuer.sayin.data.imageDigest
-import seeyuer.sayin.designsystem.VoiceLinkTheme
+import seeyuer.sayin.designsystem.SayInTheme
 import top.yukonga.miuix.kmp.basic.Scaffold
 
 class ImageSheetLayoutInstrumentedTest {
@@ -96,7 +96,7 @@ class ImageSheetLayoutInstrumentedTest {
         val samples = JSONArray()
         try {
             compose.setContent {
-                VoiceLinkTheme {
+                SayInTheme {
                     key(viewport) {
                         when (viewport) {
                             Viewport.Main, Viewport.Quick -> {
@@ -105,9 +105,9 @@ class ImageSheetLayoutInstrumentedTest {
                                 DisposableEffect(session) { onDispose { session.close() } }
                                 val quick = viewport == Viewport.Quick
                                 Box(if (quick) Modifier.fillMaxWidth().height(500.dp) else Modifier.fillMaxSize()) {
-                                    VoiceLinkContent(state, session, rememberTestPhraseLibrary(),
+                                    SayInContent(state, session, rememberTestPhraseLibrary(),
                                         { error("A layout probe cannot send text") },
-                                        { _, _ -> }, {}, quick = quick,
+                                        { _, _ -> }, { _, _ -> }, quick = quick,
                                         onSendImage = { _, _, _ -> error("A layout probe cannot send images") },
                                     )
                                 }

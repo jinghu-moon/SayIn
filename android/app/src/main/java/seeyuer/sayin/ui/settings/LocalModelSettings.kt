@@ -6,7 +6,6 @@ import android.net.Uri
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -33,10 +32,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -46,8 +45,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.iconkit.core.KitIcons
+import com.iconkit.lobe.Github
+import com.iconkit.lobe.HuggingfaceColor
+import com.iconkit.lobe.Lobe
+import com.iconkit.lobe.ModelscopeColor
 import seeyuer.sayin.R
-import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
+import seeyuer.sayin.designsystem.icon.SayInIcon
 import seeyuer.sayin.models.*
 import seeyuer.sayin.ui.AppSheetInsideMargin
 import seeyuer.sayin.ui.SheetCloseButton
@@ -323,7 +327,7 @@ private fun ModelRowCard(
             if (chevron) {
                 Spacer(Modifier.width(2.dp))
                 Icon(
-                    VoiceLinkIcon.ChevronRight.vector, null, Modifier.size(16.dp),
+                    SayInIcon.ChevronRight.vector, null, Modifier.size(16.dp),
                     tint = scheme.onSurfaceSecondary.copy(alpha = .6f),
                 )
             }
@@ -390,8 +394,8 @@ private fun ModelDetail(
                             contentAlignment = Alignment.Center,
                         ) {
                             Image(
-                                painterResource(link.logo), null, Modifier.size(19.dp),
-                                colorFilter = if (link.logo == R.drawable.model_source_github) {
+                                link.logo, null, Modifier.size(19.dp),
+                                colorFilter = if (link.tintLogo) {
                                     ColorFilter.tint(MiuixTheme.colorScheme.onSurface)
                                 } else {
                                     null
@@ -401,7 +405,7 @@ private fun ModelDetail(
                     },
                     endActions = {
                         Icon(
-                            VoiceLinkIcon.ExternalLink.vector, null, Modifier.size(17.dp),
+                            SayInIcon.ExternalLink.vector, null, Modifier.size(17.dp),
                             tint = MiuixTheme.colorScheme.primary,
                         )
                     },
@@ -420,7 +424,7 @@ private fun ModelDetail(
                 .padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ModelIconTile(VoiceLinkIcon.File, size = 38.dp, accent = false)
+            ModelIconTile(SayInIcon.File, size = 38.dp, accent = false)
             Spacer(Modifier.width(12.dp))
             Text(
                 stringResource(R.string.local_model_files),
@@ -438,7 +442,7 @@ private fun ModelDetail(
             }
             Spacer(Modifier.width(6.dp))
             Icon(
-                VoiceLinkIcon.ChevronDown.vector, null,
+                SayInIcon.ChevronDown.vector, null,
                 Modifier.size(16.dp).rotate(if (filesOpen) 180f else 0f),
                 tint = MiuixTheme.colorScheme.onSurfaceSecondary,
             )
@@ -453,11 +457,11 @@ private fun ModelDetail(
     }
 
     if (status == ModelStatus.Available) {
-        ModelFootnote(VoiceLinkIcon.InfoCircle, stringResource(R.string.local_model_folder_hint))
-        PrimaryAction(stringResource(R.string.local_model_import), VoiceLinkIcon.Folder, importEnabled, importFolder)
+        ModelFootnote(SayInIcon.InfoCircle, stringResource(R.string.local_model_folder_hint))
+        PrimaryAction(stringResource(R.string.local_model_import), SayInIcon.Folder, importEnabled, importFolder)
     } else {
         if (status == ModelStatus.Installed && onUse != null) {
-            PrimaryAction(stringResource(R.string.local_model_use), VoiceLinkIcon.Check, changeEnabled, onUse)
+            PrimaryAction(stringResource(R.string.local_model_use), SayInIcon.Check, changeEnabled, onUse)
         }
         if (onDelete != null) {
             TextButton(
@@ -488,7 +492,7 @@ private fun ModelFileTree(model: LocalModel) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
-                    (if (row.folder) VoiceLinkIcon.Folder else VoiceLinkIcon.File).vector, null,
+                    (if (row.folder) SayInIcon.Folder else SayInIcon.File).vector, null,
                     Modifier.size(13.dp),
                     tint = scheme.onSurfaceSecondary.copy(alpha = .8f),
                 )
@@ -507,7 +511,7 @@ private fun ModelFileTree(model: LocalModel) {
 @Composable
 private fun PrimaryAction(
     text: String,
-    icon: VoiceLinkIcon,
+    icon: SayInIcon,
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
@@ -549,7 +553,7 @@ internal fun ModelSheetHeader(title: String, onClose: (() -> Unit)? = null) {
 }
 
 @Composable
-internal fun ModelIconTile(icon: VoiceLinkIcon, size: Dp = 40.dp, accent: Boolean = true) {
+internal fun ModelIconTile(icon: SayInIcon, size: Dp = 40.dp, accent: Boolean = true) {
     val scheme = MiuixTheme.colorScheme
     Box(
         Modifier.size(size).clip(RoundedCornerShape(size * .27f))
@@ -564,7 +568,7 @@ internal fun ModelIconTile(icon: VoiceLinkIcon, size: Dp = 40.dp, accent: Boolea
 }
 
 @Composable
-private fun ModelChip(text: String, icon: VoiceLinkIcon? = null, accent: Boolean = false) {
+private fun ModelChip(text: String, icon: SayInIcon? = null, accent: Boolean = false) {
     val scheme = MiuixTheme.colorScheme
     Surface(shape = CircleShape, color = scheme.surface) {
         Row(
@@ -663,7 +667,7 @@ private val ModelCategory.title get() = if (this == ModelCategory.Recognition)
     R.string.settings_voice_recognition else R.string.settings_translation
 
 internal val ModelCategory.icon get() = if (this == ModelCategory.Recognition)
-    VoiceLinkIcon.Microphone else VoiceLinkIcon.Translate
+    SayInIcon.Microphone else SayInIcon.Translate
 
 internal val LocalModel.mode get() = when {
     category == ModelCategory.Translation -> R.string.local_model_mode_translation
@@ -672,19 +676,28 @@ internal val LocalModel.mode get() = when {
     else -> R.string.local_model_mode_batch
 }
 
-private data class ModelSource(@StringRes val title: Int, @DrawableRes val logo: Int, val url: String)
+private data class ModelSource(
+    @StringRes val title: Int,
+    val logo: ImageVector,
+    val url: String,
+    val tintLogo: Boolean = false,
+)
 
 private fun LocalModel.sources(): List<ModelSource> = buildList {
     archive?.let {
-        add(ModelSource(R.string.local_model_github_archive, R.drawable.model_source_github,
-            "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$it"))
+        add(ModelSource(
+            R.string.local_model_github_archive,
+            KitIcons.Lobe.Github,
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$it",
+            tintLogo = true,
+        ))
     }
     huggingFacePath?.let {
-        add(ModelSource(R.string.local_model_hf, R.drawable.model_source_huggingface, "https://huggingface.co$it"))
-        add(ModelSource(R.string.local_model_hf_mirror, R.drawable.model_source_huggingface, "https://hf-mirror.com$it"))
+        add(ModelSource(R.string.local_model_hf, KitIcons.Lobe.HuggingfaceColor, "https://huggingface.co$it"))
+        add(ModelSource(R.string.local_model_hf_mirror, KitIcons.Lobe.HuggingfaceColor, "https://hf-mirror.com$it"))
     }
     modelScopePath?.let {
-        add(ModelSource(R.string.local_model_scope, R.drawable.model_source_modelscope, "https://modelscope.cn/models$it"))
+        add(ModelSource(R.string.local_model_scope, KitIcons.Lobe.ModelscopeColor, "https://modelscope.cn/models$it"))
     }
 }
 
@@ -735,7 +748,7 @@ private fun ModelLegend(color: Color, label: String, value: String) {
 }
 
 @Composable
-internal fun ModelFootnote(icon: VoiceLinkIcon, text: String) {
+internal fun ModelFootnote(icon: SayInIcon, text: String) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 5.dp, vertical = 2.dp),
         verticalAlignment = Alignment.Top,

@@ -6,8 +6,8 @@ use crate::{
     theme,
 };
 use gpui_base::test_support::{ElementSnapshot, snapshots};
+use sayin_transport::interfaces::{NetworkCategory, NetworkProfile};
 use std::time::Duration;
-use voicelink_transport::interfaces::{NetworkCategory, NetworkProfile};
 use yue_component::{
     ThemeMode,
     gpui_kit::{
@@ -107,7 +107,7 @@ fn open(
     cx.executor().allow_parking();
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let directory = std::env::temp_dir().join(format!(
-        "voicelink-reception-ui-{}-{}-{}",
+        "sayin-reception-ui-{}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

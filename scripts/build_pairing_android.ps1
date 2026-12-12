@@ -16,12 +16,12 @@ try {
     [Environment]::SetEnvironmentVariable($linkerVariable,$linker,'Process')
     [Environment]::SetEnvironmentVariable($ccVariable,$linker,'Process')
     [Environment]::SetEnvironmentVariable($arVariable,(Join-Path $ndkBin 'llvm-ar.exe'),'Process')
-    & cargo build -p voicelink-pairing --release --locked --target $triple
+    & cargo build -p sayin-pairing --release --locked --target $triple
     if ($LASTEXITCODE -ne 0) { throw 'Android pairing native build failed.' }
-    $jniDirectory = Join-Path $projectRoot "android/app/build/generated/pairingJni/$Abi"
+    $jniDirectory = Join-Path $projectRoot "android/app/build/generated/sayinPairingJni/$Abi"
     New-Item -ItemType Directory -Path $jniDirectory -Force | Out-Null
     $targetDirectory = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
-    Copy-Item -LiteralPath (Join-Path $targetDirectory "$triple/release/libvoicelink_pairing.so") -Destination $jniDirectory -Force
+    Copy-Item -LiteralPath (Join-Path $targetDirectory "$triple/release/libsayin_pairing.so") -Destination $jniDirectory -Force
 } finally {
     Pop-Location
     foreach ($name in $prior.Keys) { [Environment]::SetEnvironmentVariable($name,$prior[$name],'Process') }

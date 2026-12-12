@@ -210,7 +210,7 @@ Root 场景 README 指明的是 [XiaoTong6666/Sui 的 Shell 模式](https://gith
 2. 确认采集入口后，再完成模块加密存储、鉴权 IPC、停止/清空代次和资源边界。一次只选定一条经验证的采集路径，不同时引入多种注入框架。
 3. SayIn 接入同一面板的模块历史列表和管理操作，完成完整页/快捷卡回归，同时验证非 Root 的单条行为未改变。模块不接入桌面通信与自动发送。
 
-现有 [02 Root 辅助后续计划](02-voicelink-root-assistant-plan.md) 的快捷唤出/工作会话原型与本次剪贴板能力分别管理；该文已追加本次决策引用，但没有据此选择系统 Hook。[52 设计](52-android-clipboard-and-quick-phrases-design.md) 与 [53 实施](53-android-input-assist-implementation.md) 仍描述当前已实现的单条行为；模块历史是用户已确认方向，不是已实施功能。
+现有 [02 Root 辅助后续计划](02-sayin-root-assistant-plan.md) 的快捷唤出/工作会话原型与本次剪贴板能力分别管理；该文已追加本次决策引用，但没有据此选择系统 Hook。[52 设计](52-android-clipboard-and-quick-phrases-design.md) 与 [53 实施](53-android-input-assist-implementation.md) 仍描述当前已实现的单条行为；模块历史是用户已确认方向，不是已实施功能。
 
 ### 7.5 已确认架构与进程边界
 

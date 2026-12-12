@@ -3,14 +3,14 @@
 #[path = "../test_support/history_images.rs"]
 mod fixture;
 
-use std::{path::PathBuf, time::Duration};
-use voicelink_desktop::{
+use sayin_desktop::{
     history_view::HistoryView,
     localization::LanguagePreference,
     preferences::{Preferences, PreferencesFile, PreferencesState},
     reception::ReceptionState,
     theme,
 };
+use std::{path::PathBuf, time::Duration};
 use yue_component::{
     ThemeMode,
     gpui_kit::{

@@ -6,6 +6,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import seeyuer.sayin.imageeditor.model.CropAspectRatio
 import seeyuer.sayin.imageeditor.model.NormalizedRect
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -82,6 +84,8 @@ data class ViewportTransform(
     val isCropMode: Boolean,
     val userScale: Float = 1f,
     val userPan: Offset = Offset.Zero,
+    val safeViewportRect: Rect = viewportRect,
+    val fillViewport: Boolean = false,
 ) {
     val turns: Int = ((rotationTurns % 4) + 4) % 4
     val rotWidth: Float = if (turns % 2 == 0) srcWidth else srcHeight
@@ -105,7 +109,9 @@ data class ViewportTransform(
         if (viewportRect.width <= 0f || viewportRect.height <= 0f || fitBoxRotPx.width <= 0f || fitBoxRotPx.height <= 0f) {
             1f
         } else {
-            min(viewportRect.width / fitBoxRotPx.width, viewportRect.height / fitBoxRotPx.height)
+            val widthScale = viewportRect.width / fitBoxRotPx.width
+            val heightScale = viewportRect.height / fitBoxRotPx.height
+            if (fillViewport && !isCropMode) max(widthScale, heightScale) else min(widthScale, heightScale)
         }
     }
 
@@ -227,11 +233,15 @@ data class ViewportTransform(
     fun clampPan(pan: Offset, scale: Float = effectiveScale): Offset {
         val halfContentW = fitBoxRotPx.width * scale * 0.5f
         val halfContentH = fitBoxRotPx.height * scale * 0.5f
-        val maxPanX = max(0f, halfContentW - viewportRect.width * 0.5f)
-        val maxPanY = max(0f, halfContentH - viewportRect.height * 0.5f)
+        // 允许把悬浮工具栏下的图片边缘移入无遮挡区域。
+        val center = viewportRect.center
+        val minPanX = min(0f, safeViewportRect.right - center.x - halfContentW)
+        val maxPanX = max(0f, safeViewportRect.left - center.x + halfContentW)
+        val minPanY = min(0f, safeViewportRect.bottom - center.y - halfContentH)
+        val maxPanY = max(0f, safeViewportRect.top - center.y + halfContentH)
         return Offset(
-            x = if (maxPanX > 0f) pan.x.coerceIn(-maxPanX, maxPanX) else 0f,
-            y = if (maxPanY > 0f) pan.y.coerceIn(-maxPanY, maxPanY) else 0f,
+            x = pan.x.coerceIn(minPanX, maxPanX),
+            y = pan.y.coerceIn(minPanY, maxPanY),
         )
     }
 
@@ -278,4 +288,20 @@ data class ViewportTransform(
         const val MIN_SCALE = 1f
         const val MAX_SCALE = 5f
     }
+}
+
+internal fun Offset.rotateBy(degrees: Float): Offset {
+    if (degrees == 0f) return this
+    val radians = Math.toRadians(degrees.toDouble())
+    val cosine = cos(radians).toFloat()
+    val sine = sin(radians).toFloat()
+    return Offset(x * cosine - y * sine, x * sine + y * cosine)
+}
+
+internal fun normalizeAngle(degrees: Float): Float =
+    ((degrees % 360f + 540f) % 360f) - 180f
+
+internal fun rotationSnapTarget(degrees: Float): Float? {
+    val nearest = kotlin.math.round(degrees / 90f) * 90f
+    return nearest.takeIf { kotlin.math.abs(degrees - it) <= 5f }
 }

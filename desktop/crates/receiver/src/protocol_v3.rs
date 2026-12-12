@@ -29,6 +29,7 @@ pub enum ExecutionMethod {
     ClipboardText,
     ClipboardImage,
     ClipboardImagePath,
+    ImageFile,
     None,
 }
 
@@ -228,7 +229,7 @@ impl StatusFrame {
 
 impl Status {
     fn validate(&self) -> Result<()> {
-        use ExecutionMethod::{ClipboardImage, ClipboardImagePath, None as NoMethod};
+        use ExecutionMethod::{ClipboardImage, ClipboardImagePath, ImageFile, None as NoMethod};
         use ExecutionStage::*;
         use StatusState::*;
 
@@ -282,8 +283,12 @@ impl Status {
                 ) && method != NoMethod
             }
             Injected => {
-                matches!(stage, InputSubmitted | PasteSubmitted | PasteConfirmed)
-                    && method != NoMethod
+                if method == ImageFile {
+                    stage == FileSaved
+                } else {
+                    matches!(stage, InputSubmitted | PasteSubmitted | PasteConfirmed)
+                        && method != NoMethod
+                }
             }
             Failed => match stage {
                 NotStarted => method == NoMethod,

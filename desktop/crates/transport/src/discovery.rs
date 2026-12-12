@@ -162,7 +162,7 @@ impl Publisher {
         }
         let index = binding.interface_index()?; // Never zero (all interfaces).
         let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
-        let name = wide(&format!("SayIn-{host_id}._voicelink._tcp.local"));
+        let name = wide(&format!("SayIn-{host_id}._sayin._tcp.local"));
         // Windows advertises PTR/SRV/TXT but does not create custom A records.
         // SRV discovery DNS is intentionally separate from the pinned TLS name.
         let computer = computer_name().ok_or(Error::Protocol("DISCOVERY_UNAVAILABLE"))?;

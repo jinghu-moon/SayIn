@@ -1,6 +1,6 @@
 //! Query one explicitly supplied executable; no window activation or input.
+use sayin_receiver::{application_icon, application_name};
 use std::path::PathBuf;
-use voicelink_receiver::{application_icon, application_name};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut arguments = std::env::args_os().skip(1);

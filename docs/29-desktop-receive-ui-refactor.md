@@ -70,10 +70,10 @@ Windows 防火墙、访客网络隔离和跨网段路由仍是独立条件，软
 cargo test --workspace --all-targets --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo build --workspace --locked
-cargo fmt -p voicelink-desktop -p voicelink-receiver -p voicelink-pairing -p voicelink-transport -- --check
+cargo fmt -p sayin-desktop -p sayin-receiver -p sayin-pairing -p sayin-transport -- --check
 python ../scripts/check_i18n.py
 python ../scripts/check_desktop_dependencies.py
-cargo run -p voicelink-transport --example network_policy_probe --locked
+cargo run -p sayin-transport --example network_policy_probe --locked
 ```
 
 另从根目录执行 `scripts/verify_pairing_qr.ps1 -Iterations 1`：1 份独立真实邀请、明暗主题 ×12/16/20 rem 基准字号共 6 个原生 D3D 帧，ZXing 全部精确解码。临时邀请测试结束即关闭，不使用用户账本。

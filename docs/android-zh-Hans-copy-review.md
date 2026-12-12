@@ -110,8 +110,8 @@
 ## 与实际行为的对应
 
 - **自动发送**。离线识别和云端识别共用录音收尾。有效发送策略为自动、识别定稿非空、页面可见且目标仍可用时，语音才进入倒计时。打字、粘贴和输入法语音输入都要先点发送。在自动模式下，点发送也可进入倒计时，输入法候选仍在编辑时会先等候选上屏。手动发送的说明以「仍需点发送」描述用户动作。等待时长解释计时本身，取消提示由实际倒计时界面展示。 [语音会话](../android/app/src/main/java/seeyuer/sayin/ui/SpeakSession.kt#L294) · [发送按钮](../android/app/src/main/java/seeyuer/sayin/ui/SpeakPage.kt#L699) · [共用发送模式弹层](../android/app/src/main/java/seeyuer/sayin/ui/SpeakToolSheets.kt#L21)
-- **应用规则**。列表由已接收的电脑前台应用、本机可见发送历史中的应用以及已保存规则合并。电脑已连接、选中此手机接收且接收未暂停时，前台应用上报后就可配置。空态给出一条最快的操作路径。 [发送策略](../android/app/src/main/java/seeyuer/sayin/ui/settings/Settings.kt#L437) · [前台应用上报](../android/app/src/main/java/seeyuer/sayin/data/VoiceLinkRepository.kt#L550)
-- **悬浮球与后台连接**。悬浮窗没有接入可靠的全屏检测。现有页面可申请悬浮窗和通知权限。连接随完整页、快捷卡的可见状态及识别任务状态维护。 [悬浮球设置](../android/app/src/main/java/seeyuer/sayin/ui/settings/Settings.kt#L1242) · [连接维护](../android/app/src/main/java/seeyuer/sayin/ui/VoiceLinkViewModel.kt#L50)
+- **应用规则**。列表由已接收的电脑前台应用、本机可见发送历史中的应用以及已保存规则合并。电脑已连接、选中此手机接收且接收未暂停时，前台应用上报后就可配置。空态给出一条最快的操作路径。 [发送策略](../android/app/src/main/java/seeyuer/sayin/ui/settings/Settings.kt#L437) · [前台应用上报](../android/app/src/main/java/seeyuer/sayin/data/SayInRepository.kt#L550)
+- **悬浮球与后台连接**。悬浮窗没有接入可靠的全屏检测。现有页面可申请悬浮窗和通知权限。连接随完整页、快捷卡的可见状态及识别任务状态维护。 [悬浮球设置](../android/app/src/main/java/seeyuer/sayin/ui/settings/Settings.kt#L1242) · [连接维护](../android/app/src/main/java/seeyuer/sayin/ui/SayInViewModel.kt#L50)
 - **云端语音验证**。以已保存的配置发送 1 秒生成的静音，可能计费，麦克风保持关闭。未保存修改会禁用验证。服务响应只确认连接，真实录音用于检查准确率和热词。使用中的文案是设置行的 `settings_verify_sub` 及结果状态的 `cloud_tested`。验证失败沿用现有类型化错误文案；旧 `cloud_test_help` 中的事实保留为这两处的审核依据，并供后续字段级复核。 [验证控件](../android/app/src/main/java/seeyuer/sayin/ui/CloudSettingsCard.kt#L178) · [验证请求](../android/app/src/main/java/seeyuer/sayin/asr/CloudSettings.kt#L96)
 - **AI 润色状态**。首页用「已配置」表示有可读配置。请求认证失败由服务测试结果展示。首页的 `Unauthorized` 状态在现有代码中只有显示分支，未找到设置该状态的调用。二级页按实际测试结果显示错误。 [首页摘要](../android/app/src/main/java/seeyuer/sayin/ui/settings/Settings.kt#L890) · [AI 服务测试](../android/app/src/main/java/seeyuer/sayin/ui/settings/PolishSettingsPage.kt#L289)
 

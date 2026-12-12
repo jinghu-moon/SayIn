@@ -51,8 +51,8 @@ Microsoft `SendInput` 文档明确规定：输入注入受 UIPI 限制，只允�
 
 ```powershell
 cd desktop
-cargo run -p voicelink-receiver --example native_input_probe --locked
-cargo run -p voicelink-receiver --example native_input_fixture --locked
+cargo run -p sayin-receiver --example native_input_probe --locked
+cargo run -p sayin-receiver --example native_input_fixture --locked
 ```
 
 原生 EDIT fixture 的消息泵/光标初始化在调试中曾导致焦点不符及插入位置不符；工具修正后才得到精确文本验证通过。这些过程失败没有当成产品输入通过。

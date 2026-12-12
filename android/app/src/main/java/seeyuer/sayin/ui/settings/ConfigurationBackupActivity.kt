@@ -35,8 +35,8 @@ import seeyuer.sayin.asr.DoubaoAuth
 import seeyuer.sayin.config.*
 import seeyuer.sayin.designsystem.Appearance
 import seeyuer.sayin.designsystem.AppearanceMode
-import seeyuer.sayin.designsystem.VoiceLinkTheme
-import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
+import seeyuer.sayin.designsystem.SayInTheme
+import seeyuer.sayin.designsystem.icon.SayInIcon
 import seeyuer.sayin.polish.PolishAuth
 import seeyuer.sayin.polish.PolishProtocol
 import seeyuer.sayin.ui.SpeakSendMode
@@ -63,7 +63,7 @@ class ConfigurationBackupActivity : AppCompatActivity() {
                 AppearanceMode.LIGHT -> false
                 AppearanceMode.SYSTEM -> isSystemInDarkTheme()
             }
-            VoiceLinkTheme(dark) {
+            SayInTheme(dark) {
                 SideEffect {
                     WindowCompat.getInsetsController(window, window.decorView).apply {
                         isAppearanceLightStatusBars = !dark
@@ -120,7 +120,7 @@ private fun BackupPages(
                 title = stringResource(title),
                 navigationIcon = {
                     IconButton(onClick = back, enabled = enabled, modifier = Modifier.size(48.dp)) {
-                        Icon(VoiceLinkIcon.ArrowLeft.vector, stringResource(R.string.settings_back), Modifier.size(22.dp))
+                        Icon(SayInIcon.ArrowLeft.vector, stringResource(R.string.settings_back), Modifier.size(22.dp))
                     }
                 },
             )
@@ -138,19 +138,19 @@ private fun BackupPages(
                         SettingsCard {
                             ArrowPreference(stringResource(R.string.configuration_export), enabled = ready && enabled,
                                 modifier = Modifier.testTag("configuration-export-entry"),
-                                startAction = startIcon(VoiceLinkIcon.Upload), onClick = { transfer.show(ConfigurationTransferStep.Export) })
+                                startAction = startIcon(SayInIcon.Upload), onClick = { transfer.show(ConfigurationTransferStep.Export) })
                             ArrowPreference(stringResource(R.string.configuration_import), enabled = enabled,
                                 modifier = Modifier.testTag("configuration-import-entry"),
-                                startAction = startIcon(VoiceLinkIcon.Download), onClick = { transfer.show(ConfigurationTransferStep.Import) })
+                                startAction = startIcon(SayInIcon.Download), onClick = { transfer.show(ConfigurationTransferStep.Import) })
                         }
                     }
                     ConfigurationTransferStep.Export -> {
                         SettingsCard {
-                            SwitchPreference(switchColors = settingsSwitchColors(), title = stringResource(R.string.configuration_include_keys), checked = transfer.includeKeys,
+                            SwitchPreference(title = stringResource(R.string.configuration_include_keys), checked = transfer.includeKeys,
                                 modifier = Modifier.testTag("configuration-include-keys"),
                                 summary = pluralStringResource(R.plurals.configuration_key_count, transfer.secretCount, transfer.secretCount),
                                 enabled = enabled, onCheckedChange = { transfer.includeKeys = it })
-                            SwitchPreference(switchColors = settingsSwitchColors(), title = stringResource(R.string.configuration_include_lexicon), checked = transfer.includeLexicon,
+                            SwitchPreference(title = stringResource(R.string.configuration_include_lexicon), checked = transfer.includeLexicon,
                                 modifier = Modifier.testTag("configuration-include-lexicon"),
                                 enabled = enabled, onCheckedChange = { transfer.includeLexicon = it })
                         }
@@ -163,7 +163,7 @@ private fun BackupPages(
                         if (writeIssue != null) {
                             BackupNote(R.string.configuration_save_failed)
                             SettingsCard {
-                                SwitchPreference(switchColors = settingsSwitchColors(), title = stringResource(R.string.configuration_export_saved),
+                                SwitchPreference(title = stringResource(R.string.configuration_export_saved),
                                     checked = transfer.exportSavedVersion, enabled = enabled,
                                     onCheckedChange = { transfer.exportSavedVersion = it })
                             }
@@ -180,7 +180,7 @@ private fun BackupPages(
                             ArrowPreference(stringResource(R.string.configuration_choose_file),
                                 summary = transfer.displayFileName.orEmpty(), enabled = enabled,
                                 modifier = Modifier.testTag("configuration-open-file"),
-                                startAction = startIcon(VoiceLinkIcon.Folder), onClick = chooseImport)
+                                startAction = startIcon(SayInIcon.Folder), onClick = chooseImport)
                         }
                         if (transfer.fileSelected) {
                             PasswordFields(transfer, enabled, confirm = false)

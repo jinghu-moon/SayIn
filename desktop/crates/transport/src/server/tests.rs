@@ -1,6 +1,6 @@
 use super::*;
 use crate::interfaces::{NetworkCategory, NetworkInterface, NetworkProfile};
-use voicelink_receiver::{
+use sayin_receiver::{
     gate::InputGate,
     ledger::{Execution, InputOutcome},
     windows_input::open_ledger,
@@ -46,7 +46,7 @@ fn v3_upgrade_accepts_only_scoped_paths_without_origin() {
 #[tokio::test]
 async fn profile_monitor_pauses_running_receiver_and_signals_shutdown_on_change_or_query_error() {
     for query_error in [false, true] {
-        let directory = std::env::temp_dir().join(format!("voicelink-monitor-{}", Uuid::new_v4()));
+        let directory = std::env::temp_dir().join(format!("sayin-monitor-{}", Uuid::new_v4()));
         crate::storage::secure_directory(&directory).unwrap();
         let receiver = Receiver::start(open_ledger(&directory).unwrap(), NoInput).unwrap();
         let identity = HostIdentity::open(&directory, 0).unwrap();

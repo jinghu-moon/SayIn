@@ -32,7 +32,7 @@ class ImagePauseInstrumentedTest {
             override fun getDatabasePath(name: String) = target.getDatabasePath(namespace + name)
             override fun getSharedPreferences(name: String, mode: Int) = target.getSharedPreferences(namespace + name, mode)
         }
-        val repository = VoiceLinkRepository(context, HostDiscovery { _, _ -> emptyList() })
+        val repository = SayInRepository(context, HostDiscovery { _, _ -> emptyList() })
         suspend fun waitFor(predicate: (ClientState) -> Boolean): ClientState = withTimeout(20000) {
             while (!predicate(repository.state.value)) { check(repository.state.value.storageHealthy); delay(2) }
             repository.state.value
@@ -123,7 +123,7 @@ class ImagePauseInstrumentedTest {
                 .put("controlled_slow_link", proxyPort != 0).put("measurements", measurements).put("image_inputs", 0).toString(2))
         } finally {
             repository.close(); delay(250)
-            target.deleteDatabase(namespace + "outbox.db"); target.deleteSharedPreferences(namespace + "paired_host")
+            target.deleteDatabase(namespace + "sayin-outbox.db"); target.deleteSharedPreferences(namespace + "sayin_paired_host")
             File(target.noBackupFilesDir, "images/${namespace}outbox").deleteRecursively()
         }
     }

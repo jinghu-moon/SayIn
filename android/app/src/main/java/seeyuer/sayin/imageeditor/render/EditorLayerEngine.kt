@@ -3,6 +3,7 @@ package seeyuer.sayin.imageeditor.render
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
@@ -31,10 +32,10 @@ object MosaicTextureGenerator {
 
     fun smallTexture(source: Bitmap): Bitmap {
         val shortEdge = min(source.width, source.height).coerceAtLeast(1)
-        val tinyScale = (BLOCKS_ON_SHORT_EDGE.toFloat() / shortEdge).coerceAtMost(1f)
-        val tinyW = max(1, (source.width * tinyScale).roundToInt())
-        val tinyH = max(1, (source.height * tinyScale).roundToInt())
-        return Bitmap.createScaledBitmap(source, tinyW, tinyH, true)
+        val scale = (BLOCKS_ON_SHORT_EDGE.toFloat() / shortEdge).coerceAtMost(1f)
+        val width = max(1, (source.width * scale).roundToInt())
+        val height = max(1, (source.height * scale).roundToInt())
+        return Bitmap.createScaledBitmap(source, width, height, true)
     }
 
     fun generate(source: Bitmap, targetWidth: Int, targetHeight: Int): Bitmap {
@@ -61,12 +62,13 @@ class ActiveInteractionState {
     var activeBrushWidthRatio: Float = 0.018f
     var isDrawingBrush: Boolean = false
 
+    var draftArrow: EditOp.Arrow? = null
     var draftRectInSrc: NormalizedRect? = null
     var draftRectIsMosaic: Boolean = false
     var draftRectColorArgb: Int = 0xFF121212.toInt()
 
-    var selectedRedactId by mutableStateOf<Long?>(null)
-    var draggingRedactOverride: NormalizedRect? = null
+    var selectedEffectId by mutableStateOf<Long?>(null)
+    var effectOverride by mutableStateOf<EditOp?>(null)
     var draggingCropOverride: NormalizedRect? = null
 
     var isInteracting by mutableStateOf(false)
@@ -115,7 +117,8 @@ class ActiveInteractionState {
         activeBrushPath.rewind()
         isDrawingBrush = false
         draftRectInSrc = null
-        draggingRedactOverride = null
+        draftArrow = null
+        effectOverride = null
         draggingCropOverride = null
         invalidateDraw()
     }
@@ -134,7 +137,7 @@ class ActiveInteractionState {
 }
 
 /**
- * 编辑画布的离屏图层缓存：
+ * 120fps 离屏图层缓存：
  * - 马赛克层采用半分辨率 Bitmap + BitmapShader，增量绘制/擦除，屏幕每帧 1 次 blit，零 saveLayer。
  * - 已提交画笔层采用静态离屏缓存，仅在 Undo/Redo 时重建。
  */
@@ -162,6 +165,7 @@ class EditorLayerCache(
     private val mosaicEraserPaint: Paint
     private val inkPaint: Paint
     private val tempPath = Path()
+    private val rectMatrix = Matrix()
 
     private var lastMosaicU = 0f
     private var lastMosaicV = 0f
@@ -225,7 +229,8 @@ class EditorLayerCache(
         lastMosaicV = v
     }
 
-    fun drawMosaicRect(rect: NormalizedRect) {
+    fun drawMosaicRect(op: EditOp.MosaicOp.Rect) {
+        val rect = op.rect
         val r = RectF(
             rect.left * mosaicWidth,
             rect.top * mosaicHeight,
@@ -233,7 +238,7 @@ class EditorLayerCache(
             rect.bottom * mosaicHeight,
         )
         val radius = min(mosaicWidth, mosaicHeight) * 0.012f
-        mosaicCanvas.drawRoundRect(r, radius, radius, mosaicRectPaint)
+        drawRotatedRect(mosaicCanvas, r, radius, op.rotationDegrees, mosaicRectPaint, tempPath, rectMatrix)
     }
 
     fun commitBrushStroke(op: EditOp.BrushStroke) {
@@ -241,19 +246,20 @@ class EditorLayerCache(
     }
 
     fun rebuildAll(spec: ImageEditSpec) {
-        rebuildMosaic(spec)
+        rebuildMosaic(spec.ops)
         rebuildInk(spec)
     }
 
-    fun rebuildMosaic(spec: ImageEditSpec) {
+    fun rebuildMosaic(ops: List<EditOp>, rectOverride: EditOp.MosaicOp.Rect? = null) {
         mosaicLayerBitmap.eraseColor(0)
-        for (op in spec.ops) {
+        for (original in ops) {
+            val op = rectOverride?.takeIf { it.id == original.id } ?: original
             when (op) {
                 is EditOp.MosaicOp.Stroke -> {
                     val paint = configureMosaicStrokePaint(op.widthRatio, op.isEraser)
                     drawPolyline(mosaicCanvas, op.points, mosaicWidth.toFloat(), mosaicHeight.toFloat(), paint, tempPath)
                 }
-                is EditOp.MosaicOp.Rect -> drawMosaicRect(op.rect)
+                is EditOp.MosaicOp.Rect -> drawMosaicRect(op)
                 else -> Unit
             }
         }
@@ -325,5 +331,26 @@ class EditorLayerCache(
             path.lineTo(prevX, prevY)
             canvas.drawPath(path, paint)
         }
+    }
+}
+
+internal fun drawRotatedRect(
+    canvas: Canvas,
+    rect: RectF,
+    radius: Float,
+    degrees: Float,
+    paint: Paint,
+    path: Path,
+    matrix: Matrix,
+) {
+    if (degrees == 0f) {
+        canvas.drawRoundRect(rect, radius, radius, paint)
+    } else {
+        // Transform the mask geometry only, preserving the mosaic texture's image coordinates.
+        path.rewind()
+        path.addRoundRect(rect, radius, radius, Path.Direction.CW)
+        matrix.setRotate(degrees, rect.centerX(), rect.centerY())
+        path.transform(matrix)
+        canvas.drawPath(path, paint)
     }
 }

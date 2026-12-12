@@ -16,7 +16,7 @@ use std::{
 };
 use zeroize::Zeroizing;
 
-pub const MAGIC: &[u8; 6] = b"VLCP3\n";
+pub const MAGIC: &[u8; 6] = b"SICP3\n";
 pub const MAX_BOOTSTRAP_BYTES: usize = 8192;
 const DOMAIN: &[u8] = b"SayIn/v3/code-pairing/CPace-draft06/Ristretto255/SHA512";
 mod compact;
@@ -103,7 +103,7 @@ impl BootstrapInfo {
 
 fn context<'a>(info: &'a BootstrapInfo, extra: &'a [&'a [u8]]) -> ChannelIdentifier<'a> {
     ChannelIdentifier {
-        id_a: b"VoiceLink-phone",
+        id_a: b"SayIn-phone",
         id_b: info.host_id.as_bytes(),
         extra_context: extra,
     }

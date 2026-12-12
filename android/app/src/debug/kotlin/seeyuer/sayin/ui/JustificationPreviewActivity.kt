@@ -39,7 +39,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import seeyuer.sayin.designsystem.VoiceLinkTheme
+import seeyuer.sayin.designsystem.SayInTheme
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.TabRowWithContour
@@ -50,7 +50,7 @@ import java.util.Locale
 class JustificationPreviewActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { VoiceLinkTheme { JustificationPreview() } }
+        setContent { SayInTheme { JustificationPreview() } }
     }
 }
 

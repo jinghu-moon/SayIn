@@ -52,6 +52,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -72,8 +73,8 @@ import kotlinx.coroutines.withContext
 import seeyuer.sayin.R
 import seeyuer.sayin.data.MAX_IMAGE_BATCH_SIZE
 import seeyuer.sayin.data.ClientState
-import seeyuer.sayin.designsystem.YuePalette
-import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
+import seeyuer.miuix.theme.YuePalette
+import seeyuer.sayin.designsystem.icon.SayInIcon
 import seeyuer.sayin.data.ImageIssue
 import seeyuer.sayin.data.ImageSelection
 import seeyuer.sayin.data.ImageSelectionItem
@@ -81,6 +82,7 @@ import seeyuer.sayin.data.ImageSelectionChange
 import seeyuer.sayin.data.LocalImageDraft
 import seeyuer.sayin.data.EditingImage
 import seeyuer.sayin.data.IMAGE_PATH_COPY_METHOD
+import seeyuer.sayin.data.IMAGE_FILE_METHOD
 import seeyuer.sayin.data.ReceptionScope
 import seeyuer.sayin.data.receiptPresentation
 import seeyuer.sayin.data.receptionScope
@@ -225,11 +227,11 @@ internal fun ImageInputSheet(
                         )
                     }
                     if (selection.undoUntil != null) {
-                        ImagePreviewAction(R.string.image_undo_remove, VoiceLinkIcon.ArrowsLeftRight, canChangeImage,
+                        ImagePreviewAction(R.string.image_undo_remove, SayInIcon.ArrowsLeftRight, canChangeImage,
                             { change(ImageSelectionChange.Undo) })
                     }
 
-                    if (batch != null) {
+                    if (batch != null && !batch.copyingPaths && !batch.pathsCopied && (!batch.stopped || batch.savedPaths == 0)) {
                         val progress = when {
                             batch.sent == batch.total -> stringResource(R.string.image_batch_complete, batch.total)
                             batch.stopped -> stringResource(R.string.image_batch_stopped, batch.sent + 1, batch.total)
@@ -253,21 +255,22 @@ internal fun ImageInputSheet(
                                 ImageTransferProgress(stringResource(R.string.image_progress, (fraction * 100).toInt()), fraction)
                             }
                         }
+                        batch?.copyingPaths == true -> ImageTransferProgress(stringResource(R.string.image_batch_copying_paths))
                         else -> ImageDeliveryStatus(sheetState)
                     }
                 }
 
                 when {
-                    batch?.active == true -> ImageSheetButton(
-                        stringResource(R.string.image_batch_stop), VoiceLinkIcon.Close, show, onCancel, primary = false,
+                    batch?.active == true && !batch.copyingPaths -> ImageSheetButton(
+                        stringResource(R.string.image_batch_stop), SayInIcon.Close, show, onCancel, primary = false,
                     )
                     sheetState.imageBusy && !sheetState.imageSubmitted -> ImageSheetButton(
-                        stringResource(R.string.image_cancel_upload), VoiceLinkIcon.Close, show, onCancel, primary = false,
+                        stringResource(R.string.image_cancel_upload), SayInIcon.Close, show, onCancel, primary = false,
                     )
-                    items.isNotEmpty() && !sheetState.imageBusy -> ImageSheetButton(
+                    items.isNotEmpty() && !sheetState.imageBusy && batch?.active != true -> ImageSheetButton(
                         label = if (items.size > 1) stringResource(R.string.image_batch_send, items.size)
                             else stringResource(R.string.image_send),
-                        icon = VoiceLinkIcon.Send,
+                        icon = SayInIcon.Send,
                         enabled = sheetState.ready && sheetState.imageSupported && canChangeImage,
                         onClick = { onSend(items.first().sendToken, sheetState.receptionScope, selection.revision) },
                         primary = true,
@@ -359,31 +362,31 @@ private fun ImageSourceCards(
     val latestEnabled by rememberUpdatedState(enabled)
     val latestSelect by rememberUpdatedState(onSelect)
     val scope = rememberCoroutineScope()
-    var canRead by remember(session) { mutableStateOf(hasScreenshotPermission(context)) }
+    var canRead by remember(session) { mutableStateOf(hasImageReadPermission(context)) }
     var permissionRequest by remember { mutableStateOf<Any?>(null) }
     val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val owner = permissionRequest
         permissionRequest = null
         canRead = granted
         if (granted && owner === latestSession) scope.launch {
-            val shot = withContext(Dispatchers.IO) { latestScreenshot(context) }
+            val shot = withContext(Dispatchers.IO) { latestImage(context) }
             if (shot != null && owner === latestSession && latestEnabled) latestSelect(shot)
         }
     }
-    val screenshot by key(session) {
-        produceState<ScreenshotPreview?>(null, show, canRead, context) {
+    val recent by key(session) {
+        produceState<RecentImagePreview?>(null, show, canRead, context) {
             if (!show || !canRead) return@produceState
-            val uri = withContext(Dispatchers.IO) { latestScreenshot(context) } ?: return@produceState
+            val uri = withContext(Dispatchers.IO) { latestImage(context) } ?: return@produceState
             val image = loadImageSourcePreview(context, uri, 384) ?: return@produceState
-            value = ScreenshotPreview(uri, image)
+            value = RecentImagePreview(uri, image)
         }
     }
     ImageSourceLayout(
-        screenshot = screenshot?.image,
+        recent = recent?.image,
         maxPreviewHeight = maxPreviewHeight,
         enabled = enabled,
         onChoose = onChoose,
-        onScreenshot = screenshot?.let { shot -> { onSelect(shot.uri) } },
+        onRecent = recent?.let { shot -> { onSelect(shot.uri) } },
     )
     var showInfo by remember(session) { mutableStateOf(false) }
     val scheme = MiuixTheme.colorScheme
@@ -394,10 +397,10 @@ private fun ImageSourceCards(
             fontSize = 12.sp, color = scheme.onSurfaceSecondary,
         )
         if (!canRead) {
-            ImagePreviewAction(R.string.image_use_screenshot, VoiceLinkIcon.History,
+            ImagePreviewAction(R.string.image_use_recent, SayInIcon.History,
                 enabled && permissionRequest == null, {
                     permissionRequest = session
-                    request.launch(screenshotReadPermission())
+                    request.launch(imageReadPermission())
                 })
         }
     }
@@ -406,22 +409,22 @@ private fun ImageSourceCards(
     }
 }
 
-private data class ScreenshotPreview(val uri: Uri, val image: ImageSourcePreview)
+private data class RecentImagePreview(val uri: Uri, val image: ImageSourcePreview)
 
 @Composable
 private fun ImageSourceLayout(
-    screenshot: ImageSourcePreview?,
+    recent: ImageSourcePreview?,
     maxPreviewHeight: Dp,
     enabled: Boolean,
     onChoose: () -> Unit,
-    onScreenshot: (() -> Unit)?,
+    onRecent: (() -> Unit)?,
 ) {
     val scheme = MiuixTheme.colorScheme
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val height = minOf(maxPreviewHeight, 124.dp)
         val availableWidth = maxWidth
-        val ratio = screenshot?.ratio ?: 1f
-        val sideBySide = screenshot != null && ratio <= 1.18f && maxWidth >= 240.dp
+        val ratio = recent?.ratio ?: 1f
+        val sideBySide = recent != null && ratio < 1f && maxWidth >= 240.dp
         val album: @Composable (Modifier) -> Unit = { modifier ->
             Surface(
                 onClick = onChoose, enabled = enabled, modifier = modifier.testTag("image-source-album"),
@@ -434,21 +437,21 @@ private fun ImageSourceLayout(
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 ) {
                     val tint = if (enabled) scheme.onSurface else scheme.onSurfaceSecondary
-                    Icon(VoiceLinkIcon.Plus.vector, null, Modifier.size(20.dp), tint = tint)
+                    Icon(SayInIcon.Plus.vector, null, Modifier.size(20.dp), tint = tint)
                     Text(stringResource(R.string.image_choose), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = tint)
                 }
             }
         }
         val shot: @Composable (Modifier) -> Unit = { modifier ->
-            if (screenshot != null && onScreenshot != null) {
+            if (recent != null && onRecent != null) {
                 Surface(
-                    onClick = onScreenshot, enabled = enabled, modifier = modifier.testTag("image-source-screenshot"),
+                    onClick = onRecent, enabled = enabled, modifier = modifier.testTag("image-source-recent"),
                     shape = RoundedCornerShape(18.dp), color = scheme.surfaceContainerHigh,
                 ) {
                     Box(contentAlignment = Alignment.BottomStart) {
-                        Image(screenshot.bitmap, null, Modifier.matchParentSize(), contentScale = ContentScale.Fit)
+                        Image(recent.bitmap, null, Modifier.matchParentSize(), contentScale = ContentScale.Fit)
                         Text(
-                            stringResource(R.string.image_use_screenshot),
+                            stringResource(R.string.image_use_recent),
                             Modifier.padding(6.dp).background(Color.Black.copy(alpha = .72f), RoundedCornerShape(8.dp))
                                 .padding(horizontal = 6.dp, vertical = 4.dp),
                             color = Color.White, fontSize = 12.sp,
@@ -468,7 +471,7 @@ private fun ImageSourceLayout(
             }
         } else {
             Column(Modifier.testTag("image-source-stacked"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (screenshot != null) shot(Modifier.fillMaxWidth().height(minOf(height, availableWidth / ratio).coerceAtLeast(48.dp)))
+                if (recent != null) shot(Modifier.fillMaxWidth().height(minOf(height, availableWidth / ratio).coerceAtLeast(48.dp)))
                 album(Modifier.fillMaxWidth())
             }
         }
@@ -646,12 +649,12 @@ private fun ImageFilmstrip(
                 ) {
                     if (image != null) Image(image, label, Modifier.fillMaxSize().padding(2.dp).clip(RoundedCornerShape(10.dp)),
                         contentScale = ContentScale.Crop)
-                    else Icon(VoiceLinkIcon.Photo.vector, label, Modifier.size(20.dp), tint = scheme.onSurfaceSecondary)
+                    else Icon(SayInIcon.Photo.vector, label, Modifier.size(20.dp), tint = scheme.onSurfaceSecondary)
                 }
             } }
         } else Spacer(Modifier.weight(1f))
         IconButton(onAdd, Modifier.size(48.dp).testTag("image-add"), enabled = enabled && items.size < MAX_IMAGE_BATCH_SIZE) {
-            Icon(VoiceLinkIcon.Plus.vector, stringResource(
+            Icon(SayInIcon.Plus.vector, stringResource(
                 if (items.size < MAX_IMAGE_BATCH_SIZE) R.string.image_add else R.string.image_selection_full,
             ), Modifier.size(20.dp))
         }
@@ -742,7 +745,7 @@ private fun SelectedImageCard(
                 if (bitmap != null) Image(
                     bitmap, stringResource(R.string.image_preview), Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
                 ) else Icon(
-                    VoiceLinkIcon.Photo.vector, stringResource(R.string.image_preview),
+                    SayInIcon.Photo.vector, stringResource(R.string.image_preview),
                     Modifier.size(20.dp), tint = scheme.onSurfaceSecondary,
                 )
             }
@@ -758,14 +761,14 @@ private fun SelectedImageCard(
         }
         val actions: @Composable () -> Unit = {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (onEdit != null) ImagePreviewAction(R.string.image_editor_edit, VoiceLinkIcon.PhotoEdit, canChange, onEdit)
+                if (onEdit != null) ImagePreviewAction(R.string.image_editor_edit, SayInIcon.Pencil, canChange, onEdit)
                 ImagePreviewAction(
                     R.string.image_change,
-                    VoiceLinkIcon.ArrowsLeftRight, canChange, onChange,
+                    SayInIcon.ArrowsLeftRight, canChange, onChange,
                 )
                 ImagePreviewAction(
                     R.string.image_remove,
-                    VoiceLinkIcon.Close, canChange, onRemove,
+                    SayInIcon.Close, canChange, onRemove,
                 )
             }
         }
@@ -803,7 +806,7 @@ private fun SelectedImageCard(
 }
 
 @Composable
-private fun ImagePreviewAction(label: Int, icon: VoiceLinkIcon, enabled: Boolean, onClick: () -> Unit) {
+private fun ImagePreviewAction(label: Int, icon: SayInIcon, enabled: Boolean, onClick: () -> Unit) {
     val scheme = MiuixTheme.colorScheme
     Surface(
         onClick = onClick, enabled = enabled,
@@ -848,7 +851,7 @@ private fun ImageTransferProgress(label: String, fraction: Float? = null) {
 @Composable
 private fun ImageSheetButton(
     label: String,
-    icon: VoiceLinkIcon,
+    icon: SayInIcon,
     enabled: Boolean,
     onClick: () -> Unit,
     primary: Boolean,
@@ -874,28 +877,38 @@ private fun ImageSheetButton(
 private fun ImageDeliveryStatus(state: ClientState) {
     val receipt = state.history.firstOrNull { it.key == state.imageRequest }
     val issue = state.imageIssue
+    val batch = state.imageBatch
     when {
+        batch?.pathsCopied == true -> ImageStatus(
+            SayInIcon.Check, pluralStringResource(R.plurals.image_batch_paths_copied, batch.savedPaths, batch.savedPaths),
+            successColor(), Modifier.testTag("image-receipt"), sub = stringResource(R.string.image_path_paste_help),
+        )
+        batch != null && batch.stopped && batch.savedPaths > 0 -> ImageStatus(
+            SayInIcon.Alert, pluralStringResource(R.plurals.image_batch_paths_unconfirmed, batch.savedPaths, batch.savedPaths),
+            warningColor(),
+        )
         receipt != null && receipt.state == "injected" -> ImageStatus(
-            VoiceLinkIcon.Check, stringResource(if (receipt.method == IMAGE_PATH_COPY_METHOD)
-                R.string.image_path_paste_help else R.string.image_paste_submitted),
+            SayInIcon.Check, stringResource(when (receipt.method) {
+                IMAGE_PATH_COPY_METHOD -> R.string.image_path_paste_help
+                IMAGE_FILE_METHOD -> R.string.history_image_saved
+                else -> R.string.image_paste_submitted
+            }),
             successColor(), Modifier.testTag("image-receipt"),
-            sub = if (issue == ImageIssue.PATH_COPIED)
-                stringResource(R.string.image_batch_path_stop) else null,
         )
         receipt != null && receipt.state == "uncertain" -> ImageStatus(
-            VoiceLinkIcon.Alert, stringResource(receiptPresentation(receipt).titleRes), errorColor(),
+            SayInIcon.Alert, stringResource(receiptPresentation(receipt).titleRes), errorColor(),
         )
         receipt != null && receipt.state == "held" -> ImageStatus(
-            VoiceLinkIcon.Alert, stringResource(R.string.image_held), warningColor(),
+            SayInIcon.Alert, stringResource(R.string.image_held), warningColor(),
         )
         receipt != null && receipt.state in setOf("cancelled", "expired", "review") -> ImageStatus(
-            VoiceLinkIcon.Alert, stringResource(receiptPresentation(receipt).titleRes), warningColor(),
+            SayInIcon.Alert, stringResource(receiptPresentation(receipt).titleRes), warningColor(),
         )
         receipt != null && receipt.state == "failed" -> ImageStatus(
-            VoiceLinkIcon.Alert, stringResource(imageDeliveryFailure(receipt.reason)
+            SayInIcon.Alert, stringResource(imageDeliveryFailure(receipt.reason)
                 ?: receiptPresentation(receipt).titleRes), errorColor(),
         )
-        issue != null -> ImageStatus(VoiceLinkIcon.Alert, stringResource(when (issue) {
+        issue != null -> ImageStatus(SayInIcon.Alert, stringResource(when (issue) {
             ImageIssue.INVALID -> R.string.image_invalid
             ImageIssue.NOT_READY -> R.string.image_not_ready
             ImageIssue.NOT_SUPPORTED -> R.string.image_unsupported
@@ -904,18 +917,19 @@ private fun ImageDeliveryStatus(state: ClientState) {
             ImageIssue.QUOTA -> R.string.image_quota
             ImageIssue.UPLOAD_LIMIT -> R.string.image_upload_limit
             ImageIssue.CANCELLED -> R.string.image_cancelled
-            ImageIssue.PATH_COPIED -> R.string.image_batch_path_stop
-        }), errorColor())
-        !state.storageHealthy -> ImageStatus(VoiceLinkIcon.Alert, stringResource(R.string.error_storage), errorColor())
-        !state.ready -> ImageStatus(VoiceLinkIcon.Alert, stringResource(R.string.image_not_ready), warningColor())
-        !state.imageSupported -> ImageStatus(VoiceLinkIcon.Alert, stringResource(R.string.image_unsupported), warningColor())
+            ImageIssue.BATCH_NOT_SUPPORTED -> R.string.image_batch_not_supported
+            ImageIssue.SELECTION_LIMIT -> R.string.image_selection_limit
+        }, MAX_IMAGE_BATCH_SIZE), errorColor())
+        !state.storageHealthy -> ImageStatus(SayInIcon.Alert, stringResource(R.string.error_storage), errorColor())
+        !state.ready -> ImageStatus(SayInIcon.Alert, stringResource(R.string.image_not_ready), warningColor())
+        !state.imageSupported -> ImageStatus(SayInIcon.Alert, stringResource(R.string.image_unsupported), warningColor())
         state.imageDraft != null -> Row(
             Modifier.padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             val color = MiuixTheme.colorScheme.onSurfaceSecondary
-            Icon(VoiceLinkIcon.ClipboardPlain.vector, null, Modifier.size(16.dp), tint = color)
+            Icon(SayInIcon.ClipboardPlain.vector, null, Modifier.size(16.dp), tint = color)
             Text(stringResource(R.string.image_ready_sub), fontSize = 13.sp, color = color)
         }
     }
@@ -955,44 +969,29 @@ internal fun FullscreenImagePreview(
     ImageLightbox(image, failed, onDismiss, onEdit, origin, returnBounds, available)
 }
 
-private fun hasScreenshotPermission(context: Context): Boolean {
-    return ContextCompat.checkSelfPermission(context, screenshotReadPermission()) == PackageManager.PERMISSION_GRANTED
+private fun hasImageReadPermission(context: Context): Boolean {
+    return ContextCompat.checkSelfPermission(context, imageReadPermission()) == PackageManager.PERMISSION_GRANTED
 }
 
-private fun screenshotReadPermission(): String =
+private fun imageReadPermission(): String =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         android.Manifest.permission.READ_MEDIA_IMAGES
     } else android.Manifest.permission.READ_EXTERNAL_STORAGE
 
-private fun latestScreenshot(context: Context): Uri? = runCatching {
+internal fun latestImage(context: Context): Uri? = runCatching {
     val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
-    val projection = arrayOf(
-        MediaStore.Images.Media._ID,
-        MediaStore.Images.Media.DISPLAY_NAME,
-        MediaStore.Images.Media.RELATIVE_PATH,
-        MediaStore.Images.Media.DATE_ADDED,
-    )
-    val now = System.currentTimeMillis() / 1000
-    val date = MediaStore.Images.Media.DATE_ADDED
-    context.contentResolver.query(
-        collection, projection, "$date BETWEEN ? AND ?", arrayOf((now - 180).toString(), now.toString()), "$date DESC",
-    )?.use { cursor ->
-        var scanned = 0
-        while (cursor.moveToNext() && scanned < 80) {
-            scanned++
-            val name = cursor.getString(1).orEmpty()
-            val path = cursor.getString(2).orEmpty()
-            val haystack = "$name $path".lowercase()
-            if ("screenshot" in haystack || "screencap" in haystack || "截屏" in haystack || "截图" in haystack) {
-                return@use ContentUris.withAppendedId(collection, cursor.getLong(0))
-            }
-        }
-        null
+    val query = android.os.Bundle().apply {
+        putStringArray(android.content.ContentResolver.QUERY_ARG_SORT_COLUMNS, arrayOf(MediaStore.Images.Media.DATE_ADDED, MediaStore.Images.Media._ID))
+        putInt(android.content.ContentResolver.QUERY_ARG_SORT_DIRECTION, android.content.ContentResolver.QUERY_SORT_DIRECTION_DESCENDING)
+        putInt(android.content.ContentResolver.QUERY_ARG_LIMIT, 1)
+    }
+    context.contentResolver.query(collection, arrayOf(MediaStore.Images.Media._ID), query, null)?.use { cursor ->
+        if (cursor.moveToFirst()) ContentUris.withAppendedId(collection, cursor.getLong(0)) else null
     }
 }.getOrNull()
 
 @Composable
-private fun ImageStatus(icon: VoiceLinkIcon, text: String, color: Color, modifier: Modifier = Modifier, sub: String? = null) {
+private fun ImageStatus(icon: SayInIcon, text: String, color: Color, modifier: Modifier = Modifier, sub: String? = null) {
     Row(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(color.copy(alpha = .12f))
         .padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.Top) {
         Icon(icon.vector, null, Modifier.size(16.dp), tint = color)

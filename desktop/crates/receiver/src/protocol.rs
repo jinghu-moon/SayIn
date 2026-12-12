@@ -30,9 +30,76 @@ pub enum Operation {
     },
     Image {
         image: crate::images::ImageReference,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        batch: Option<ImageBatch>,
+    },
+    #[serde(rename = "image_batch_finish")]
+    ImageBatchFinish {
+        batch: ImageBatch,
     },
     #[serde(rename = "clear_target")]
     ClearTarget,
+    #[serde(rename = "submit_target")]
+    SubmitTarget,
+}
+
+pub const MAX_IMAGE_BATCH_SIZE: usize = 10;
+pub const IMAGE_SAVED_METHOD: &str = "image_file";
+pub const IMAGE_PATH_METHOD: &str = "clipboard_image_path";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImageBatch {
+    pub id: String,
+    pub session: String,
+    pub revision: String,
+}
+
+impl ImageBatch {
+    fn validate(&self) -> Result<()> {
+        validate_uuid(&self.id)?;
+        validate_uuid(&self.session)?;
+        if !self
+            .revision
+            .parse::<u64>()
+            .is_ok_and(|rev| rev <= i64::MAX as u64 && rev.to_string() == self.revision)
+        {
+            return Err(Error::Protocol("INVALID_REQUEST"));
+        }
+        Ok(())
+    }
+}
+
+/// Clear keys reached a focused field whose content cannot be read back.
+pub const CLEAR_UNVERIFIED_METHOD: &str = "clear_target_unverified";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TargetAction {
+    Clear,
+    Submit,
+}
+
+impl TargetAction {
+    pub(crate) fn operation(self) -> Operation {
+        match self {
+            Self::Clear => Operation::ClearTarget,
+            Self::Submit => Operation::SubmitTarget,
+        }
+    }
+
+    /// Method recorded when the action begins. Clear and submit results keep
+    /// it, except an unverifiable clear, which records its own method.
+    pub(crate) fn method(self) -> &'static str {
+        match self {
+            Self::Clear => "clear_target",
+            Self::Submit => "submit_target",
+        }
+    }
+
+    /// Whether a receipt method belongs to this action.
+    pub fn owns(self, method: &str) -> bool {
+        method == self.method() || (self == Self::Clear && method == CLEAR_UNVERIFIED_METHOD)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,6 +118,14 @@ pub enum KeyName {
 }
 
 impl Operation {
+    pub fn image_batch(&self) -> Option<&ImageBatch> {
+        match self {
+            Self::Image { batch, .. } => batch.as_ref(),
+            Self::ImageBatchFinish { batch } => Some(batch),
+            _ => None,
+        }
+    }
+
     pub fn text(&self) -> Option<&str> {
         match self {
             Self::Text { text, .. } | Self::AutoText { text, .. } => Some(text),
@@ -62,7 +137,10 @@ impl Operation {
         self.text().map_or(0, str::len)
     }
     pub fn validate(&self) -> Result<()> {
-        if let Self::Image { image } = self {
+        if let Some(batch) = self.image_batch() {
+            batch.validate()?;
+        }
+        if let Self::Image { image, .. } = self {
             return image.validate();
         }
         if let Self::AutoText { application, .. } = self

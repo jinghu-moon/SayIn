@@ -59,8 +59,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import seeyuer.sayin.R
-import seeyuer.sayin.designsystem.YuePalette
-import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
+import seeyuer.miuix.theme.YuePalette
+import seeyuer.sayin.designsystem.icon.SayInIcon
 import seeyuer.sayin.models.localModelDirectory
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -143,7 +143,7 @@ internal fun StorageRefreshButton(storage: StorageManagement) {
         modifier = Modifier.size(48.dp).testTag("settings-storage-refresh"),
     ) {
         Icon(
-            VoiceLinkIcon.Retry.vector,
+            SayInIcon.Retry.vector,
             stringResource(R.string.settings_storage_refresh),
             Modifier.size(22.dp).rotate(rotation.value),
         )
@@ -258,7 +258,7 @@ internal fun StoragePage(
                     amount(usage?.models), modelColor,
                     Modifier.clickable(role = Role.Button, onClick = openModels).testTag("settings-local-models"),
                 ) {
-                    Icon(VoiceLinkIcon.ChevronRight.vector, null, Modifier.size(16.dp), tint = colors.onSurfaceSecondary)
+                    Icon(SayInIcon.ChevronRight.vector, null, Modifier.size(16.dp), tint = colors.onSurfaceSecondary)
                 }
                 HorizontalDivider(Modifier.padding(start = 38.dp, end = 16.dp))
                 StorageRow(
@@ -267,7 +267,7 @@ internal fun StoragePage(
                     amount(usage?.records), recordsColor,
                     Modifier.clickable(role = Role.Button, onClick = openData).testTag("settings-storage-data"),
                 ) {
-                    Icon(VoiceLinkIcon.ChevronRight.vector, null, Modifier.size(16.dp), tint = colors.onSurfaceSecondary)
+                    Icon(SayInIcon.ChevronRight.vector, null, Modifier.size(16.dp), tint = colors.onSurfaceSecondary)
                 }
                 HorizontalDivider(Modifier.padding(start = 38.dp, end = 16.dp))
                 val hasCache = (usage?.cache ?: 0L) > 0L
@@ -287,7 +287,7 @@ internal fun StoragePage(
                             enabled = !storage.busy,
                         ) {
                             Icon(
-                                VoiceLinkIcon.Broom.vector, stringResource(R.string.settings_storage_clear_cache),
+                                SayInIcon.Broom.vector, stringResource(R.string.settings_storage_clear_cache),
                                 Modifier.size(22.dp), tint = if (storage.busy) colors.onSurfaceSecondary else cacheColor,
                             )
                         }
@@ -295,7 +295,7 @@ internal fun StoragePage(
                 }
             }
             Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(VoiceLinkIcon.InfoCircle.vector, null, Modifier.size(16.dp), tint = colors.onSurfaceSecondary)
+                Icon(SayInIcon.InfoCircle.vector, null, Modifier.size(16.dp), tint = colors.onSurfaceSecondary)
                 Text(stringResource(R.string.settings_storage_note), color = colors.onSurfaceSecondary, fontSize = 13.sp)
             }
         }
@@ -313,7 +313,7 @@ internal fun StoragePage(
         ) {
             Text(stringResource(R.string.settings_storage_open_system), color = colors.primary, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.width(6.dp))
-            Icon(VoiceLinkIcon.ArrowUpRight.vector, null, Modifier.size(16.dp), tint = colors.primary)
+            Icon(SayInIcon.ArrowUpRight.vector, null, Modifier.size(16.dp), tint = colors.primary)
         }
     }
 }

@@ -17,7 +17,11 @@ pub mod windows_clipboard;
 #[cfg(windows)]
 pub mod windows_delivery;
 #[cfg(windows)]
+mod windows_field;
+#[cfg(windows)]
 pub mod windows_input;
+#[cfg(windows)]
+mod windows_submit;
 pub mod worker;
 
 #[derive(Debug, thiserror::Error)]

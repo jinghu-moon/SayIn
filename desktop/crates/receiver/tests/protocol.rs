@@ -1,5 +1,5 @@
+use sayin_receiver::protocol::*;
 use uuid::Uuid;
-use voicelink_receiver::protocol::*;
 
 fn frame(text: &str) -> Vec<u8> {
     serde_json::to_vec(&Submit::new(

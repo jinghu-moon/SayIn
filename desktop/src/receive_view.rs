@@ -533,7 +533,7 @@ impl ReceiveView {
                 .unwrap_or_else(|| settings.text(M::ReceiveNoAddress));
             body = body.child(note(address, cx));
             if let Some(network) = service.network_snapshot() {
-                use voicelink_transport::server::PublicationStatus;
+                use sayin_transport::server::PublicationStatus;
                 let message = match network.discovery {
                     PublicationStatus::Publishing => Some(M::DiscoveryPublishing),
                     PublicationStatus::Published => Some(M::DiscoveryPublished),
@@ -545,22 +545,23 @@ impl ReceiveView {
                 }
             }
             if let Some(interface) = service.selected_interface() {
-                body = body.child(note(
-                    format!(
-                        "{} · {}",
-                        interface.name,
-                        settings.text(if interface.is_public() {
-                            M::NetworkPublic
-                        } else if interface.profiles.iter().any(|p| p.category
-                            == voicelink_transport::interfaces::NetworkCategory::Private)
-                        {
-                            M::NetworkPrivate
-                        } else {
-                            M::NetworkDomain
-                        })
-                    ),
-                    cx,
-                ));
+                body =
+                    body.child(note(
+                        format!(
+                            "{} · {}",
+                            interface.name,
+                            settings.text(if interface.is_public() {
+                                M::NetworkPublic
+                            } else if interface.profiles.iter().any(|p| p.category
+                                == sayin_transport::interfaces::NetworkCategory::Private)
+                            {
+                                M::NetworkPrivate
+                            } else {
+                                M::NetworkDomain
+                            })
+                        ),
+                        cx,
+                    ));
             }
             body = body.child(note(settings.text(M::ReceiveNetworkPolicy), cx));
             if service.interfaces().len() > 1 {

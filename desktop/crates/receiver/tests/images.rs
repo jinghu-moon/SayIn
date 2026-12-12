@@ -1,10 +1,5 @@
 use image::{DynamicImage, ImageFormat};
-use std::{
-    io::Cursor,
-    time::{Duration, Instant},
-};
-use uuid::Uuid;
-use voicelink_receiver::{
+use sayin_receiver::{
     images::{
         ImageMetadata, ImageMime, MAX_CHUNK_BYTES, digest,
         storage::ImageStore,
@@ -13,6 +8,11 @@ use voicelink_receiver::{
     ledger::Protector,
     windows_input::Dpapi,
 };
+use std::{
+    io::Cursor,
+    time::{Duration, Instant},
+};
+use uuid::Uuid;
 
 const ID: &str = "12345678-1234-4234-8234-123456789abc";
 fn scope() -> UploadScope {
@@ -331,7 +331,7 @@ fn cleanup_failure_blocks_further_resource_creation() {
     assert_eq!(store.transient_count(), 0);
     assert!(matches!(
         store.prepare(&scope.device, metadata(&bytes), &bytes, &Dpapi),
-        Err(voicelink_receiver::Error::Protocol("IMAGE_STORAGE_BLOCKED"))
+        Err(sayin_receiver::Error::Protocol("IMAGE_STORAGE_BLOCKED"))
     ));
     drop(store);
     std::fs::remove_dir_all(directory).unwrap();

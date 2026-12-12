@@ -23,10 +23,10 @@ import java.io.ByteArrayOutputStream
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import seeyuer.sayin.imageeditor.model.ImageEditSpec
-import seeyuer.sayin.imageeditor.render.EDITOR_WORK_EDGE
+import seeyuer.sayin.imageeditor.render.ImageBakePipeline
 import seeyuer.sayin.imageeditor.render.bakeImageEdit
 
-internal enum class ImageIssue { INVALID, NOT_READY, NOT_SUPPORTED, CONNECTION, STORAGE, QUOTA, UPLOAD_LIMIT, CANCELLED, PATH_COPIED }
+internal enum class ImageIssue { INVALID, NOT_READY, NOT_SUPPORTED, SELECTION_LIMIT, BATCH_NOT_SUPPORTED, CONNECTION, STORAGE, QUOTA, UPLOAD_LIMIT, CANCELLED }
 
 /** A committed input spends the image intention: the next open starts from the picker. Cancelled,
  * failed and uncertain inputs keep the prepared image so the user can retry or inspect it. */
@@ -38,6 +38,9 @@ internal data class ImageBatchProgress(
     val sent: Int = 0,
     val active: Boolean = false,
     val stopped: Boolean = false,
+    val savedPaths: Int = 0,
+    val copyingPaths: Boolean = false,
+    val pathsCopied: Boolean = false,
 )
 
 internal data class LocalImageDraft(val image: ImageReference, val preview: ByteArray)
@@ -51,6 +54,7 @@ internal sealed interface ImageEvent {
     data class Send(val resource: String, val reception: ReceptionScope?, val revision: Long) : ImageEvent
     data class Ready(val run: ImageRun, val image: ImageReference) : ImageEvent
     data class Failed(val run: ImageRun, val issue: ImageIssue = ImageIssue.CONNECTION) : ImageEvent
+    data class CopyTimedOut(val key: OutboxKey) : ImageEvent
     data object StorageFailed : ImageEvent
     data object Cancel : ImageEvent
 }
@@ -82,6 +86,7 @@ internal class ImageInput(
     private var preparation: Job? = null
     private var ticket = 0L
     private var binding: String? = null
+    private var supportsPathBatch = false
     private var run: ImageRun? = null
     private var nextItemId = 0L
     private val selection get() = state.value.imageSelection
@@ -92,6 +97,14 @@ internal class ImageInput(
         val openEditor: Boolean = false)
     private var preparing: Preparation? = null
     private var batchScope: ReceptionScope? = null
+    private data class Batch(val id: String, val session: String, val reception: ReceptionScope) {
+        fun descriptor() = JSONObject().put("id", id).put("session", session)
+            .put("revision", checkNotNull(reception.revision))
+    }
+    private var batch: Batch? = null
+    private var copyRequest: OutboxKey? = null
+    private var copyDeadline: Job? = null
+
     private var nextEditorId = 0L
 
     suspend fun open() {
@@ -132,6 +145,7 @@ internal class ImageInput(
         binding = null
         val capabilities = value.getJSONArray("capabilities")
         val supported = (0 until capabilities.length()).any { capabilities.getString(it) == "image" }
+        supportsPathBatch = (0 until capabilities.length()).any { capabilities.getString(it) == "image_path_batch" }
         if (supported) {
             val channel = value.getJSONObject("image")
             require(channel.getString("path") == "/sayin/v3/images" && channel.getInt("max_image_bytes") == MAX_IMAGE_BYTES &&
@@ -142,6 +156,7 @@ internal class ImageInput(
     }
     fun invalidate() {
         binding = null
+        supportsPathBatch = false
         interrupt()
         state.update { it.copy(imageSupported = false) }
     }
@@ -150,11 +165,11 @@ internal class ImageInput(
         run?.let { it.stop(); emit(ImageEvent.Failed(it)) }
     }
     fun scopeChanged() {
-        if (batchScope != null && batchScope != state.value.receptionScope) stopBatch(ImageIssue.NOT_READY)
+        if (batchScope != null && (batchScope != state.value.receptionScope || batch?.session?.let { it != session() } == true)) stopBatch(ImageIssue.NOT_READY)
         val current = run ?: return
         if (state.value.receptionScope != current.reception) { current.stop(); emit(ImageEvent.Failed(current)) }
     }
-    fun close() { preparation?.cancel(); undoJob?.cancel(); run?.stop() }
+    fun close() { preparation?.cancel(); undoJob?.cancel(); copyDeadline?.cancel(); run?.stop() }
 
     suspend fun handle(event: ImageEvent) {
         when (event) {
@@ -167,7 +182,8 @@ internal class ImageInput(
             is ImageEvent.PreparationFailed -> if (event.ticket == ticket) {
                 preparation = null
                 preparing = null
-                stopBatch(ImageIssue.INVALID)
+                if (state.value.imageBatch?.savedPaths?.let { it > 0 } == true) finishBatch(ImageIssue.INVALID)
+                else stopBatch(ImageIssue.INVALID)
                 val editor = selection.editing
                 state.update {
                     it.copy(imagePreparing = false, imageIssue = ImageIssue.INVALID,
@@ -177,6 +193,7 @@ internal class ImageInput(
             is ImageEvent.Send -> if (batchScope == null) send(event)
             is ImageEvent.Ready -> ready(event)
             is ImageEvent.Failed -> failed(event.run, event.issue)
+            is ImageEvent.CopyTimedOut -> if (copyRequest == event.key) stopBatch(ImageIssue.CONNECTION)
             ImageEvent.StorageFailed -> { stopBatch(); run?.stop(); storageFailure() }
             ImageEvent.Cancel -> {
                 cancelPreparation()
@@ -197,16 +214,24 @@ internal class ImageInput(
 
     private fun stopBatch(issue: ImageIssue? = null) {
         if (batchScope == null) return
-        batchScope = null
+        clearBatchIntent()
         cancelPreparation()
         state.update {
-            it.copy(imageBatch = it.imageBatch?.copy(active = false, stopped = true), imageIssue = issue ?: it.imageIssue)
+            it.copy(imageBatch = it.imageBatch?.copy(active = false, stopped = true, copyingPaths = false), imageIssue = issue ?: it.imageIssue)
         }
+    }
+
+    private fun clearBatchIntent() {
+        batchScope = null
+        batch = null
+        copyRequest = null
+        copyDeadline?.cancel()
+        copyDeadline = null
     }
 
     private suspend fun select(images: List<Uri>) {
         if (run != null || batchScope != null || selection.editing != null || images.isEmpty()) return
-        if (images.size > MAX_IMAGE_BATCH_SIZE) { issue(ImageIssue.INVALID); return }
+        if (images.size > MAX_IMAGE_BATCH_SIZE) { issue(ImageIssue.SELECTION_LIMIT); return }
         val saved = host() ?: return
         cancelPreparation()
         val items = images.map { ImageSelectionItem(++nextItemId, it) }
@@ -214,7 +239,7 @@ internal class ImageInput(
     }
 
     private suspend fun changeSelection(event: ImageEvent.ChangeSelection) {
-        if (selection.revision != event.revision || run != null || batchScope != null) return
+        if (selection.revision != event.revision || run != null || batchScope != null || !state.value.storageHealthy) return
         val saved = host() ?: return
         val items = selection.items
         val current = selection.selectedId
@@ -237,13 +262,14 @@ internal class ImageInput(
             }
             return
         }
+        if (preparation != null && event.change !is ImageSelectionChange.Select) return
         when (val change = event.change) {
             is ImageSelectionChange.Select -> if (items.any { it.id == change.id }) {
                 publishSelection(items, change.id)
             }
             is ImageSelectionChange.Add -> {
                 if (change.images.isEmpty()) return
-                if (items.size + change.images.size > MAX_IMAGE_BATCH_SIZE) { issue(ImageIssue.INVALID); return }
+                if (items.size + change.images.size > MAX_IMAGE_BATCH_SIZE) { issue(ImageIssue.SELECTION_LIMIT); return }
                 val newItems = change.images.map { ImageSelectionItem(++nextItemId, it) }
                 if (items.isEmpty()) prepare(newItems.first(), saved, newSelection = newItems)
                 else publishSelection(items + newItems, current, resetProgress = true)
@@ -446,6 +472,9 @@ internal class ImageInput(
         }
         forgetUndo()
         if (selection.items.size > 1) {
+            if (!supportsPathBatch) { issue(ImageIssue.BATCH_NOT_SUPPORTED); return }
+            val sessionId = session() ?: run { issue(ImageIssue.NOT_READY); return }
+            batch = Batch(UUID.randomUUID().toString(), sessionId, event.reception)
             batchScope = event.reception
             state.update { it.copy(imageBatch = ImageBatchProgress(selection.items.size, active = true)) }
         }
@@ -471,7 +500,10 @@ internal class ImageInput(
             dao.pendingImagesFor(saved.hostId, saved.deviceId) >= 1 ||
             dao.pendingImagesForHost(saved.hostId) >= 2 ||
             dao.pendingImageBytesForHost(saved.hostId).toLong() + draft.image.metadata.bytes > 2L * MAX_IMAGE_BYTES) { issue(ImageIssue.QUOTA); return }
-        val item = OutboxItem(UUID.randomUUID().toString(), saved.hostId, saved.deviceId, reception.target,
+        val intent = batch
+        if (intent != null && intent.session != sessionId) { issue(ImageIssue.NOT_READY); return }
+        val firstId = intent?.id?.takeIf { state.value.imageBatch?.sent == 0 }
+        val item = OutboxItem(firstId ?: UUID.randomUUID().toString(), saved.hostId, saved.deviceId, reception.target,
             store.encrypt(saved.hostId, saved.pairId, JSONObject().put("kind", "image_pending").toString().toByteArray()), 0, "uploading", null, null, System.currentTimeMillis(),
             kind = "image", imageResource = draft.image.resourceId,
             imageReference = store.encrypt(saved.hostId, saved.pairId, draft.image.json().toString().toByteArray()), imageByteCount = draft.image.metadata.bytes)
@@ -501,8 +533,9 @@ internal class ImageInput(
     private suspend fun ready(event: ImageEvent.Ready) {
         val current = event.run
         if (run !== current || !current.active.get() || state.value.receptionScope != current.reception) { failed(current, ImageIssue.NOT_READY); return }
-        val payload = store.encrypt(current.item.hostId, current.item.deviceId,
-            JSONObject().put("kind", "image").put("image", event.image.json()).toString().toByteArray())
+        val operation = JSONObject().put("kind", "image").put("image", event.image.json())
+        batch?.let { operation.put("batch", it.descriptor()) }
+        val payload = store.encrypt(current.item.hostId, current.item.deviceId, operation.toString().toByteArray())
         try { check(dao.imageReady(current.item.id, current.item.hostId, current.item.deviceId, payload) == 1) }
         catch (_: Exception) { storageFailure(); return }
         current.submitted = true
@@ -524,6 +557,16 @@ internal class ImageInput(
         }
     }
     suspend fun status(item: OutboxItem, status: String, terminal: Boolean) {
+        if (item.kind == IMAGE_BATCH_FINISH) {
+            if (item.key != copyRequest || !(terminal || status in setOf("held", "uncertain"))) return
+            val progress = checkNotNull(state.value.imageBatch)
+            val copied = status == IMAGE_CONSUMED_STATE && item.method == IMAGE_PATH_COPY_METHOD &&
+                item.executionStage == "input_submitted"
+            clearBatchIntent()
+            state.update { it.copy(imageBatch = progress.copy(active = false, copyingPaths = false,
+                pathsCopied = copied, stopped = !copied || progress.sent < progress.total)) }
+            return
+        }
         val current = run?.takeIf { it.item.key == item.key }
         if (current != null && (terminal || status in setOf("held", "uncertain", "review"))) {
             current.stop()
@@ -533,39 +576,65 @@ internal class ImageInput(
         if (terminal && status == IMAGE_CONSUMED_STATE) {
             val removedHead = dropFinishedDraft(item)
             if (current != null) {
-                if (removedHead) advanceBatch(current, item.method) else stopBatch(ImageIssue.NOT_READY)
+                if (removedHead) advanceBatch(current, item) else stopBatch(ImageIssue.NOT_READY)
             }
         } else if (current != null && (terminal || status in setOf("held", "uncertain", "review"))) {
-            stopBatch()
+            if (status == "failed" && state.value.imageBatch?.savedPaths?.let { it > 0 } == true) finishBatch()
+            else stopBatch()
         }
     }
 
-    private suspend fun advanceBatch(completed: ImageRun, method: String?) {
-        val progress = state.value.imageBatch ?: run { batchScope = null; return }
-        if (!progress.active || batchScope != completed.reception) return
-        val sent = progress.sent + 1
-        if (sent == progress.total) {
-            batchScope = null
-            state.update { it.copy(imageBatch = progress.copy(sent = sent, active = false)) }
-            return
-        }
-        state.update { it.copy(imageBatch = progress.copy(sent = sent)) }
-        if (method == IMAGE_PATH_COPY_METHOD) {
-            stopBatch(ImageIssue.PATH_COPIED)
+    private suspend fun advanceBatch(completed: ImageRun, item: OutboxItem) {
+        val progress = state.value.imageBatch ?: return
+        val intent = batch ?: return
+        if (!progress.active || intent.reception != completed.reception) return
+        val updated = progress.copy(sent = progress.sent + 1,
+            savedPaths = progress.savedPaths + if (item.method == IMAGE_FILE_METHOD && item.executionStage == "file_saved") 1 else 0)
+        state.update { it.copy(imageBatch = updated) }
+        if (updated.sent == updated.total) {
+            if (updated.savedPaths > 0) finishBatch()
+            else {
+                clearBatchIntent()
+                state.update { it.copy(imageBatch = updated.copy(active = false)) }
+            }
             return
         }
         val saved = host()
-        if (saved == null || batchScope != state.value.receptionScope) {
+        if (saved == null || intent.reception != state.value.receptionScope || intent.session != session()) {
             stopBatch(ImageIssue.NOT_READY)
             return
         }
         val next = checkNotNull(selection.items.firstOrNull())
         val draft = next.draft
-        if (draft == null) prepare(next, saved)
-        else {
-            persistHead(saved, draft)
-            upload(draft, completed.reception, saved)
+        if (draft == null) prepare(next, saved) else upload(draft, completed.reception, saved)
+    }
+
+    private suspend fun finishBatch(issue: ImageIssue? = null) {
+        val intent = batch ?: return
+        val progress = checkNotNull(state.value.imageBatch)
+        val saved = host()
+        if (progress.savedPaths == 0 || saved == null ||
+            state.value.receptionScope != intent.reception || session() != intent.session) {
+            stopBatch(issue)
+            return
         }
+        if (!dao.canEnqueue(saved.hostId, saved.deviceId, 0)) {
+            stopBatch(ImageIssue.QUOTA)
+            return
+        }
+        val operation = JSONObject().put("kind", IMAGE_BATCH_FINISH).put("batch", intent.descriptor())
+        val item = try {
+            val request = OutboxItem(UUID.randomUUID().toString(), saved.hostId, saved.deviceId, intent.reception.target,
+                store.encrypt(saved.hostId, saved.deviceId, operation.toString().toByteArray()), 0, "saved",
+                null, null, System.currentTimeMillis(), kind = IMAGE_BATCH_FINISH, historyHidden = true)
+            cleanup(dao.enqueue(request))
+            request
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { stopBatch(ImageIssue.STORAGE); storageFailure(); return }
+        copyRequest = item.key
+        state.update { it.copy(imageBatch = progress.copy(copyingPaths = true), imageIssue = issue ?: it.imageIssue) }
+        submit(item)
+        copyDeadline = scope.launch { delay(8000); emit(ImageEvent.CopyTimedOut(item.key)) }
     }
 
     /** Removes the single-use input draft once its request can never be uploaded again. */
@@ -613,7 +682,7 @@ internal class ImageInput(
         val saved = host() ?: return@withContext null
         try {
             val bytes = files.read(saved.hostId, saved.deviceId, editor.source)
-            try { decodeImagePixels(bytes, EDITOR_WORK_EDGE) } finally { bytes.fill(0) }
+            try { decodeImagePixels(bytes, ImageBakePipeline.WORK_MAX_EDGE) } finally { bytes.fill(0) }
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { null }
     }

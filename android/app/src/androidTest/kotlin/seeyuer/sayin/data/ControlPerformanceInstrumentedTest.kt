@@ -19,12 +19,12 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
-import seeyuer.sayin.designsystem.VoiceLinkTheme
+import seeyuer.sayin.designsystem.SayInTheme
 import seeyuer.sayin.ui.SpeakInputSource
 import seeyuer.sayin.ui.SpeakPage
 import seeyuer.sayin.ui.SpeakSendMode
 import seeyuer.sayin.ui.SpeakSession
-import seeyuer.sayin.ui.VoiceLinkViewModel
+import seeyuer.sayin.ui.SayInViewModel
 import seeyuer.sayin.ui.rememberTestPhraseLibrary
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -69,7 +69,7 @@ class ControlPerformanceInstrumentedTest {
         val receipts = Channel<ReceiptTiming>(16)
         val textStages = Channel<TextTiming>(16)
         val sessions = ConcurrentHashMap<String, String>()
-        val repository = VoiceLinkRepository(context, HostDiscovery { _, _ -> emptyList() },
+        val repository = SayInRepository(context, HostDiscovery { _, _ -> emptyList() },
             receiptTrace = { key, status, received, processing, persisted ->
                 check(receipts.trySend(ReceiptTiming(key, status, received, processing, persisted)).isSuccess)
             },
@@ -77,7 +77,7 @@ class ControlPerformanceInstrumentedTest {
             textTiming = { id, stage, nanos -> check(textStages.trySend(TextTiming(id, stage, nanos)).isSuccess) })
         val clicks = Channel<Click>(1)
         var activity: ActivityScenario<ComponentActivity>? = null
-        lateinit var model: VoiceLinkViewModel
+        lateinit var model: SayInViewModel
         val owner = Any()
         val warm = JSONArray()
         val cold = JSONArray()
@@ -101,14 +101,14 @@ class ControlPerformanceInstrumentedTest {
                                 it.selectSource(SpeakInputSource.Keyboard)
                                 it.changeSendMode(SpeakSendMode.Manual)
                             }
-                            VoiceLinkViewModel(target.applicationContext as Application, repository, speaking)
+                            SayInViewModel(target.applicationContext as Application, repository, speaking)
                         }
                     }
-                    model = ViewModelProvider(host, factory)[VoiceLinkViewModel::class.java]
+                    model = ViewModelProvider(host, factory)[SayInViewModel::class.java]
                     model.foreground(owner, true)
                     host.setContent {
                         val state by repository.state.collectAsState()
-                        VoiceLinkTheme {
+                        SayInTheme {
                             SpeakPage(state, model.speaking, rememberTestPhraseLibrary(), onSend = {
                                 val started = SystemClock.elapsedRealtimeNanos()
                                 model.send()
@@ -254,8 +254,8 @@ class ControlPerformanceInstrumentedTest {
             activity?.close()
             if (!clickThroughUi || activity == null) repository.close()
             delay(250)
-            target.deleteDatabase(namespace + "outbox.db")
-            target.deleteSharedPreferences(namespace + "paired_host")
+            target.deleteDatabase(namespace + "sayin-outbox.db")
+            target.deleteSharedPreferences(namespace + "sayin_paired_host")
         }
     }
 }

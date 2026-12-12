@@ -1,6 +1,6 @@
 # 106 Android 图片弹窗完整对标执行计划
 
-P0–P4 的实现与自动化回归已完成，P4 日常 Debug 包已覆盖安装到 Redmi K40。交付覆盖参考工程的选图、图片确认、队列管理、全屏查看、全屏编辑和可见动效。Android 主说话页、快捷窗和系统分享进入同一套图片流程。电脑接收、回执与历史的生产契约由现行规范约束。设备数据与人工验收范围见 [P4 整体验收](#7-p4-动效与整体验收)。[对标范围](../refer/sayin-image-sheet-editor-kotlin/README.md) · [图片发送实施](45-image-input-implementation.md) · [生产验证](46-image-input-production-validation.md) · [多设备实施计划](91-multi-device-tdd-implementation-plan.md)
+以下 P0–P4 实施和设备数据记录的是 4c6dee9 及其前序提交。合并后的版本吸收了最新图片编辑器与批量路径回执，前序测量仍归属于对应快照。P0–P4 的实现与自动化回归已完成，P4 日常 Debug 包已覆盖安装到 Redmi K40。交付覆盖参考工程的选图、图片确认、队列管理、全屏查看、全屏编辑和可见动效。Android 主说话页、快捷窗和系统分享进入同一套图片流程。电脑接收、回执与历史的生产契约由现行规范约束。设备数据与人工验收范围见 [P4 整体验收](#7-p4-动效与整体验收)。[对标范围](../refer/sayin-image-sheet-editor-kotlin/README.md) · [图片发送实施](45-image-input-implementation.md) · [生产验证](46-image-input-production-validation.md) · [多设备实施计划](91-multi-device-tdd-implementation-plan.md)
 
 ## 1. 目标与交付范围
 
@@ -32,7 +32,7 @@ P0–P4 的实现与自动化回归已完成，P4 日常 Debug 包已覆盖安�
 | 位置 | 当前项目事实 | 执行中的用途 |
 | --- | --- | --- |
 | [ImageInputSheet.kt](../android/app/src/main/java/seeyuer/sayin/ui/ImageInputSheet.kt) | 来源为等权卡片，截图缩略图会裁切。确认预览已按比例适配，并有全屏查看和多图横滑。标题、内容、反馈、发送键在同一滚动列 | P1 把不同方向的排布应用到选图和确认页，拆出稳定操作区 |
-| [VoiceLinkScreens.kt](../android/app/src/main/java/seeyuer/sayin/ui/VoiceLinkScreens.kt)、[VoiceLinkApp.kt](../android/app/src/main/java/seeyuer/sayin/ui/VoiceLinkApp.kt)、[QuickActivity.kt](../android/app/src/main/java/seeyuer/sayin/quick/QuickActivity.kt) | 系统分享和说话页共用图片弹窗。快捷窗也使用共享 `VoiceLinkApp` | 测三个入口，按实际窗口测量，保持同一个草稿来源 |
+| [SayInScreens.kt](../android/app/src/main/java/seeyuer/sayin/ui/SayInScreens.kt)、[SayInApp.kt](../android/app/src/main/java/seeyuer/sayin/ui/SayInApp.kt)、[QuickActivity.kt](../android/app/src/main/java/seeyuer/sayin/quick/QuickActivity.kt) | 系统分享和说话页共用图片弹窗。快捷窗也使用共享 `SayInApp` | 测三个入口，按实际窗口测量，保持同一个草稿来源 |
 | [ImageInput.kt](../android/app/src/main/java/seeyuer/sayin/data/ImageInput.kt)、[ImageFiles.kt](../android/app/src/main/java/seeyuer/sayin/data/ImageFiles.kt) | 首张准备后成为受保护草稿。余项当前留在进程内，按已确认批次顺序逐张准备并发送 | P1 只读生产状态。P2 在此处替换选择模型并接入现有发送流程 |
 | [参考 Kotlin 与 HTML](../refer/sayin-image-sheet-editor-kotlin/README.md) | 选图按方向布局，预览有固定舞台和操作栏。Kotlin 与 HTML 主预览都会裁掉超出画框的画面。参考目录没有独立 Gradle 工程 | 确定完整交互清单。原生能力与性能以项目设备结果验收 |
 
@@ -105,7 +105,7 @@ P0–P4 的实现与自动化回归已完成，P4 日常 Debug 包已覆盖安�
 
 1. 图片表面只有一个入口，集中持有选图 launcher、当前面板和全屏呈现状态。按选图来源区、确认内容区和操作反馈区拆开。组合函数接收状态和回调，沿用真实回执含义。UI 生命周期、数据任务和图片位图各由明确的所有者管理。
 2. 扩展当前最近截图查询结果，取得用于方向分支的尺寸和受限缩略图。使用后台读取与适当的 `ImageDecoder` 采样；已有草稿走现有预览字节；批次余项按页面加载。避免同一张图同时为预览、模糊背景和缩略图持有多份位图。
-3. 审查 `ImageInputSheet` 的 `ON_STOP`、组合销毁及 `VoiceLinkScreens` 的 `onDismissFinished`。关弹窗取消由同一次用户操作触发，退出动画只保留显示快照。系统相册往返按本次会话和选择意图处理，返回后才接纳有效结果。普通后台停止继续执行生产取消策略。快速关闭重开或切换目标时，旧结果和旧退场回调不得操作新会话。
+3. 审查 `ImageInputSheet` 的 `ON_STOP`、组合销毁及 `SayInScreens` 的 `onDismissFinished`。关弹窗取消由同一次用户操作触发，退出动画只保留显示快照。系统相册往返按本次会话和选择意图处理，返回后才接纳有效结果。普通后台停止继续执行生产取消策略。快速关闭重开或切换目标时，旧结果和旧退场回调不得操作新会话。
 4. 现有发送须显式点击并通过输入、存储、接收状态和图片能力门禁。上传取消和已提交等待回执在 UI 上区分。关闭或停止可阻止尚未提交及后续项，已经提交的请求继续按原 ID 查询回执，待核对状态不会因重新打开弹窗消失。
 5. 更新受布局变动影响的 UI 测试定位。已有测试覆盖的显式发送、滑动不改顺序、关闭不改文字草稿、历史行为继续成立。加入能抓住本轮缺陷的确认图四边、短屏操作可达、系统选图取消及快速重开回归。
 

@@ -37,7 +37,7 @@ class PlatformNetworkInstrumentedTest {
             override fun getSharedPreferences(name: String, mode: Int) = target.getSharedPreferences(namespace + name, mode)
         }
         val discoveries = AtomicInteger()
-        val repository = VoiceLinkRepository(context, HostDiscovery { _, _ -> discoveries.incrementAndGet(); emptyList() })
+        val repository = SayInRepository(context, HostDiscovery { _, _ -> discoveries.incrementAndGet(); emptyList() })
         suspend fun waitFor(predicate: (ClientState) -> Boolean): ClientState = withTimeout(20000) {
             while (!predicate(repository.state.value)) delay(20)
             repository.state.value
@@ -109,8 +109,8 @@ class PlatformNetworkInstrumentedTest {
             repository.close(); delay(200)
             target.deleteSharedPreferences("platform-permission-probe")
             if (revoked) {
-                target.deleteDatabase(namespace + "outbox.db")
-                target.deleteSharedPreferences(namespace + "paired_host")
+                target.deleteDatabase(namespace + "sayin-outbox.db")
+                target.deleteSharedPreferences(namespace + "sayin_paired_host")
                 target.deleteSharedPreferences("platform-network-checkpoint")
             }
         }

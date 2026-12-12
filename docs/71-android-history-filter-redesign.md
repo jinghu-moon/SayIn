@@ -20,8 +20,8 @@
 
 ### 顶部栏与下拉菜单
 
-- 记录页顶部栏从 `VoiceLinkScreens` 移入 `MobileHistoryPage`，使用 Miuix `SmallTopAppBar`。
-- 右侧显示当前结果数，以及 Miuix `WindowIconDropdownMenu`；触发图标为 `VoiceLinkIcon.More`（Tabler `dots-vertical`）。
+- 记录页顶部栏从 `SayInScreens` 移入 `MobileHistoryPage`，使用 Miuix `SmallTopAppBar`。
+- 右侧显示当前结果数，以及 Miuix `WindowIconDropdownMenu`；触发图标为 `SayInIcon.More`（Tabler `dots-vertical`）。
 - 菜单项：批量管理、导出当前结果、清理历史。菜单项使用 `DropdownItem` 的 icon，不再使用带说明文字的长菜单项，避免弹窗高度被摘要撑满后裁切。
 
 ### 搜索框与筛选
@@ -49,7 +49,7 @@
 python scripts/generate_tabler_icons.py
 ```
 
-生成 `TablerVectors.Search` / `TablerVectors.Filter`，并在 `VoiceLinkIcon` 中增加同名语义项。来源与摘要仍由 `android/design/tabler/provenance.json` 固定。
+生成 `TablerVectors.Search` / `TablerVectors.Filter`，并在 `SayInIcon` 中增加同名语义项。来源与摘要仍由 `android/design/tabler/provenance.json` 固定。
 
 ## 3. 最终交互微调
 

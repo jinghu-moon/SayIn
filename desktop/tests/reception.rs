@@ -6,14 +6,14 @@ use std::{
     time::{Duration, Instant},
 };
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
-use voicelink_desktop::reception::{ReceptionPhase, ReceptionState};
+use sayin_desktop::reception::{ReceptionPhase, ReceptionState};
 use yue_component::gpui_kit::{self, AppContext as _, Entity, TestAppContext};
 
 struct Directory(PathBuf);
 impl Directory {
     fn new() -> Self {
         let path = std::env::temp_dir().join(format!(
-            "voicelink-reception-{}-{}-{}",
+            "sayin-reception-{}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -62,7 +62,7 @@ fn startup_failure_preserves_data_and_retry_uses_the_same_directory(cx: &mut Tes
     assert!(state.read_with(cx, |s, _| s.snapshot().unwrap().control.paused));
     state.update(cx, |s, cx| s.stop(cx));
     await_phase(cx, &state, ReceptionPhase::Stopped);
-    drop(voicelink_receiver::windows_input::open_ledger(&target).unwrap());
+    drop(sayin_receiver::windows_input::open_ledger(&target).unwrap());
 }
 
 #[gpui_kit::test]
@@ -75,5 +75,5 @@ fn close_during_startup_waits_for_open_and_releases_the_ledger(cx: &mut TestAppC
     state.update(cx, |s, cx| s.stop(cx));
     assert!(!state.read_with(cx, |s, _| s.is_stopped()));
     await_phase(cx, &state, ReceptionPhase::Stopped);
-    drop(voicelink_receiver::windows_input::open_ledger(&target).unwrap());
+    drop(sayin_receiver::windows_input::open_ledger(&target).unwrap());
 }

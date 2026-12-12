@@ -38,7 +38,7 @@ import seeyuer.sayin.config.updateCore
 import seeyuer.sayin.config.userConfiguration
 import seeyuer.sayin.data.ClientState
 import seeyuer.sayin.data.Connection
-import seeyuer.sayin.ui.VoiceLinkViewModel
+import seeyuer.sayin.ui.SayInViewModel
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -49,7 +49,7 @@ class QuickEntryService : Service() {
     private var edgeLeft = false
     private var expanded = false
     private var latestState: ClientState? = null
-    private var model: VoiceLinkViewModel? = null
+    private var model: SayInViewModel? = null
     private lateinit var windows: WindowManager
     private lateinit var notificationManager: NotificationManager
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)

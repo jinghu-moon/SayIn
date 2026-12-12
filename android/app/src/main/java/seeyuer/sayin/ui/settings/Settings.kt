@@ -105,9 +105,9 @@ import seeyuer.sayin.data.OutboxKey
 import seeyuer.sayin.data.RootClipboardClient
 import seeyuer.sayin.designsystem.Appearance
 import seeyuer.sayin.designsystem.AppearanceMode
-import seeyuer.sayin.designsystem.SettingsSegmentedControl
-import seeyuer.sayin.designsystem.YuePalette
-import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
+import seeyuer.miuix.component.SegmentedControl
+import seeyuer.miuix.theme.YuePalette
+import seeyuer.sayin.designsystem.icon.SayInIcon
 import seeyuer.sayin.quick.QuickActivity
 import seeyuer.sayin.quick.BallGeometry
 import seeyuer.sayin.quick.QuickEntryService
@@ -582,7 +582,7 @@ private fun SettingsTopBar(title: String, onBack: () -> Unit, actions: @Composab
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onBack, modifier = Modifier.size(48.dp).testTag("settings-back")) {
-            Icon(VoiceLinkIcon.ArrowLeft.vector, stringResource(R.string.settings_back), Modifier.size(22.dp))
+            Icon(SayInIcon.ArrowLeft.vector, stringResource(R.string.settings_back), Modifier.size(22.dp))
         }
         Text(
             title,
@@ -644,7 +644,7 @@ private fun SendPolicyPage(
                 } else {
                     Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(MiuixTheme.colorScheme.surfaceContainerHigh),
                         contentAlignment = Alignment.Center) {
-                        Icon(VoiceLinkIcon.Computer.vector, null, Modifier.size(19.dp),
+                        Icon(SayInIcon.Computer.vector, null, Modifier.size(19.dp),
                             tint = MiuixTheme.colorScheme.onSurfaceSecondary)
                     }
                 }
@@ -669,7 +669,6 @@ private fun SendPolicyPage(
                     summary = stringResource(R.string.settings_auto_send_hint),
                     checked = automatic,
                     enabled = canChange,
-                    switchColors = settingsSwitchColors(),
                     modifier = Modifier.testTag("settings-send-policy-default"),
                     onCheckedChange = {
                         if (canChange) session.changeSendMode(if (it) SpeakSendMode.Automatic else SpeakSendMode.Manual)
@@ -757,7 +756,7 @@ private fun PolicyAppIcon(application: ForegroundApplication, size: androidx.com
     } else {
         Box(Modifier.size(size).clip(RoundedCornerShape(if (size >= 36.dp) 10.dp else 9.dp))
             .background(MiuixTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
-            Icon(VoiceLinkIcon.Computer.vector, null, Modifier.size(size * .55f),
+            Icon(SayInIcon.Computer.vector, null, Modifier.size(size * .55f),
                 tint = MiuixTheme.colorScheme.onSurfaceSecondary)
         }
     }
@@ -833,7 +832,7 @@ private fun RootPage(
         item {
             SettingsCard {
                 ArrowPreference(title = stringResource(R.string.settings_voice_recognition), summary = engineText,
-                    startAction = startIcon(VoiceLinkIcon.Microphone), onClick = { onOpen(SettingsRoute.Recognition) })
+                    startAction = startIcon(SayInIcon.Microphone), onClick = { onOpen(SettingsRoute.Recognition) })
                 val defaultMode = stringResource(
                     if (session.sendMode == SpeakSendMode.Automatic) R.string.settings_policy_auto
                     else R.string.settings_policy_manual,
@@ -847,12 +846,12 @@ private fun RootPage(
                         defaultMode,
                         ruleCount,
                     ),
-                    startAction = startIcon(VoiceLinkIcon.Send),
+                    startAction = startIcon(SayInIcon.Send),
                     onClick = { onOpen(SettingsRoute.SendPolicy) },
                 )
                 ArrowPreference(title = stringResource(R.string.settings_translation),
                     summary = translationSummary,
-                    startAction = startIcon(VoiceLinkIcon.Translate), onClick = { onOpen(SettingsRoute.Translation) })
+                    startAction = startIcon(SayInIcon.Translate), onClick = { onOpen(SettingsRoute.Translation) })
                 val polishState = session.polish.state
                 val polishSummary = when (polishState) {
                     PolishConfigState.Missing -> stringResource(R.string.settings_polish_summary_missing)
@@ -866,7 +865,7 @@ private fun RootPage(
                 ArrowPreference(
                     title = stringResource(R.string.settings_polish),
                     summary = polishSummary,
-                    startAction = startIcon(VoiceLinkIcon.Ai),
+                    startAction = startIcon(SayInIcon.Ai),
                     onClick = { onOpen(SettingsRoute.Polish) },
                 )
             }
@@ -877,13 +876,13 @@ private fun RootPage(
                 ArrowPreference(
                     title = stringResource(R.string.settings_floating_ball),
                     summary = stringResource(R.string.settings_floating_ball_settings_summary),
-                    startAction = startIcon(VoiceLinkIcon.Phone),
+                    startAction = startIcon(SayInIcon.Phone),
                     onClick = { onOpen(SettingsRoute.Ball) },
                 )
                 ArrowPreference(
                     title = stringResource(R.string.settings_control_center),
                     summary = stringResource(if (tileHelp) R.string.quick_tile_help else R.string.settings_control_center_summary),
-                    startAction = startIcon(VoiceLinkIcon.Send),
+                    startAction = startIcon(SayInIcon.Send),
                     onClick = {
                         if (Build.VERSION.SDK_INT >= 33) {
                             context.getSystemService(StatusBarManager::class.java).requestAddTileService(
@@ -894,7 +893,7 @@ private fun RootPage(
                 )
                 ArrowPreference(title = stringResource(R.string.settings_background_help),
                     summary = stringResource(R.string.settings_background_help_summary),
-                    startAction = startIcon(VoiceLinkIcon.Settings), onClick = { onOpen(SettingsRoute.Background) })
+                    startAction = startIcon(SayInIcon.Settings), onClick = { onOpen(SettingsRoute.Background) })
             }
         }
         item { GroupHeader(R.string.settings_group_experience) }
@@ -903,7 +902,7 @@ private fun RootPage(
                 ArrowPreference(
                     title = stringResource(R.string.settings_draft),
                     summary = stringResource(R.string.settings_draft_summary),
-                    startAction = startIcon(VoiceLinkIcon.Input),
+                    startAction = startIcon(SayInIcon.Input),
                     modifier = Modifier.testTag("settings-draft"),
                     onClick = { onOpen(SettingsRoute.Draft) },
                 )
@@ -913,7 +912,7 @@ private fun RootPage(
                     title = stringResource(R.string.settings_appearance),
                     items = appearanceModes.map { stringResource(it.labelRes) },
                     selectedIndex = appearanceModes.indexOf(appearance).coerceAtLeast(0),
-                    startAction = startIcon(VoiceLinkIcon.Automatic),
+                    startAction = startIcon(SayInIcon.Automatic),
                     onSelectedIndexChange = { Appearance.set(context, appearanceModes[it]) },
                 )
                 val languages = AppLanguage.entries
@@ -921,13 +920,12 @@ private fun RootPage(
                     title = stringResource(R.string.settings_app_language),
                     items = languages.map { stringResource(it.labelRes) },
                     selectedIndex = languages.indexOfFirst { it == language }.coerceAtLeast(0),
-                    startAction = startIcon(VoiceLinkIcon.Translate),
+                    startAction = startIcon(SayInIcon.Translate),
                     onSelectedIndexChange = { AppLanguages.select(languages[it]) },
                 )
                 SwitchPreference(title = stringResource(R.string.settings_keep_awake),
                     summary = stringResource(R.string.settings_keep_awake_summary),
-                    checked = keepAwake, startAction = startIcon(VoiceLinkIcon.Computer),
-                    switchColors = settingsSwitchColors(),
+                    checked = keepAwake, startAction = startIcon(SayInIcon.Computer),
                     modifier = Modifier.testTag("keep-awake"),
                     onCheckedChange = onKeepAwake)
             }
@@ -938,19 +936,19 @@ private fun RootPage(
                 ArrowPreference(
                     title = stringResource(R.string.configuration_backup),
                     summary = stringResource(R.string.configuration_backup_summary),
-                    startAction = startIcon(VoiceLinkIcon.Download),
+                    startAction = startIcon(SayInIcon.Download),
                     modifier = Modifier.testTag("settings-configuration-backup"),
                     onClick = { context.startActivity(android.content.Intent(context, ConfigurationBackupActivity::class.java)) },
                 )
                 ArrowPreference(title = stringResource(R.string.settings_storage),
                     summary = stringResource(R.string.settings_storage_summary),
-                    startAction = startIcon(VoiceLinkIcon.History), onClick = { onOpen(SettingsRoute.Storage) })
+                    startAction = startIcon(SayInIcon.History), onClick = { onOpen(SettingsRoute.Storage) })
                 ArrowPreference(title = stringResource(R.string.settings_clipboard),
                     summary = stringResource(R.string.settings_clipboard_summary),
-                    startAction = startIcon(VoiceLinkIcon.Clipboard), onClick = { onOpen(SettingsRoute.Clipboard) })
+                    startAction = startIcon(SayInIcon.Clipboard), onClick = { onOpen(SettingsRoute.Clipboard) })
                 ArrowPreference(title = stringResource(R.string.settings_privacy),
                     summary = stringResource(R.string.settings_privacy_summary),
-                    startAction = startIcon(VoiceLinkIcon.Shield), onClick = { onOpen(SettingsRoute.Privacy) })
+                    startAction = startIcon(SayInIcon.Shield), onClick = { onOpen(SettingsRoute.Privacy) })
             }
         }
         item { GroupHeader(R.string.settings_group_about) }
@@ -958,20 +956,12 @@ private fun RootPage(
             SettingsCard {
                 ArrowPreference(title = stringResource(R.string.settings_about),
                     summary = stringResource(R.string.settings_about_summary, BuildConfig.VERSION_NAME),
-                    startAction = startIcon(VoiceLinkIcon.Settings), onClick = { onOpen(SettingsRoute.About) })
+                    startAction = startIcon(SayInIcon.Settings), onClick = { onOpen(SettingsRoute.About) })
             }
         }
         item { Spacer(Modifier.height(16.dp)) }
     }
 }
-
-@Composable
-internal fun settingsSwitchColors() = SwitchDefaults.switchColors(
-    checkedTrackColor = MiuixTheme.colorScheme.primary,
-    checkedThumbColor = MiuixTheme.colorScheme.onPrimary,
-    uncheckedTrackColor = if (MiuixTheme.colorScheme.background.luminance() < .5f) YuePalette.Neutral700 else YuePalette.Neutral300,
-    uncheckedThumbColor = if (MiuixTheme.colorScheme.background.luminance() < .5f) YuePalette.Neutral100 else YuePalette.Neutral0,
-)
 
 @Composable
 private fun GroupHeader(title: Int) {
@@ -987,7 +977,7 @@ internal fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-internal fun startIcon(icon: VoiceLinkIcon): @Composable () -> Unit = {
+internal fun startIcon(icon: SayInIcon): @Composable () -> Unit = {
     Icon(icon.vector, null, Modifier.size(24.dp), tint = MiuixTheme.colorScheme.onSurfaceSecondary)
 }
 
@@ -1061,14 +1051,14 @@ private fun TranslationPage(
     scroll: androidx.compose.foundation.ScrollState,
 ) {
     val cloudScroll = rememberScrollState()
-    SettingsSegmentedControl(
+    SegmentedControl(
         first = false,
         second = true,
         selected = session.cloudTranslationSelected,
         onSelect = session::selectCloudTranslation,
         label = { cloud -> stringResource(if (cloud) R.string.settings_translation_cloud else R.string.settings_translation_local) },
         enabled = session.canChangeModels,
-        icon = { cloud -> if (cloud) VoiceLinkIcon.Cloud else VoiceLinkIcon.Phone },
+        icon = { cloud -> (if (cloud) SayInIcon.Cloud else SayInIcon.Phone).vector },
         modifier = modifier,
         selectorModifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp),
     ) { cloud ->
@@ -1081,7 +1071,7 @@ private fun TranslationPage(
                 CloudTranslationSettingsContent(session, onOpenService)
             } else {
                 TranslationModelSettingsContent(session, onOpenModels)
-                ModelFootnote(VoiceLinkIcon.Shield, stringResource(R.string.settings_translation_private))
+                ModelFootnote(SayInIcon.Shield, stringResource(R.string.settings_translation_private))
             }
         }
     }
@@ -1199,7 +1189,7 @@ private fun BallPage(modifier: Modifier, scroll: androidx.compose.foundation.Scr
                         modifier = Modifier.testTag("ball-reset-position"),
                     ) {
                         Icon(
-                            VoiceLinkIcon.Retry.vector, null, Modifier.size(15.dp),
+                            SayInIcon.Retry.vector, null, Modifier.size(15.dp),
                             tint = if (enabled) MiuixTheme.colorScheme.primary
                             else MiuixTheme.colorScheme.onSurfaceSecondary.copy(alpha = .45f),
                         )
@@ -1260,13 +1250,13 @@ private fun BallPage(modifier: Modifier, scroll: androidx.compose.foundation.Scr
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     BallGestureHint(
-                        VoiceLinkIcon.Move,
+                        SayInIcon.Move,
                         stringResource(R.string.settings_ball_gesture_drag),
                         stringResource(R.string.settings_ball_gesture_move),
                         Modifier.weight(1f).fillMaxHeight(),
                     )
                     BallGestureHint(
-                        VoiceLinkIcon.Tap,
+                        SayInIcon.Tap,
                         stringResource(R.string.settings_ball_gesture_tap),
                         stringResource(R.string.settings_ball_gesture_expand),
                         Modifier.weight(1f).fillMaxHeight(),
@@ -1277,13 +1267,13 @@ private fun BallPage(modifier: Modifier, scroll: androidx.compose.foundation.Scr
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     BallGestureHint(
-                        VoiceLinkIcon.DoubleTap,
+                        SayInIcon.DoubleTap,
                         stringResource(R.string.settings_ball_gesture_double_tap),
                         stringResource(R.string.settings_ball_gesture_execute_action),
                         Modifier.weight(1f).fillMaxHeight(),
                     )
                     BallGestureHint(
-                        VoiceLinkIcon.LongPress,
+                        SayInIcon.LongPress,
                         stringResource(R.string.settings_ball_gesture_long_press),
                         stringResource(R.string.settings_ball_gesture_open_menu),
                         Modifier.weight(1f).fillMaxHeight(),
@@ -1296,7 +1286,6 @@ private fun BallPage(modifier: Modifier, scroll: androidx.compose.foundation.Scr
                 title = stringResource(R.string.settings_floating_ball),
                 summary = stringResource(if (denied) R.string.quick_overlay_denied else R.string.quick_overlay_help),
                 checked = enabled,
-                switchColors = settingsSwitchColors(),
                 modifier = Modifier.testTag("quick-ball"),
                 onCheckedChange = { checked ->
                     if (!checked) {
@@ -1331,7 +1320,7 @@ private fun BallPage(modifier: Modifier, scroll: androidx.compose.foundation.Scr
                     )
                     Spacer(Modifier.width(4.dp))
                     Icon(
-                        VoiceLinkIcon.ChevronRight.vector,
+                        SayInIcon.ChevronRight.vector,
                         null,
                         Modifier.size(17.dp),
                         tint = MiuixTheme.colorScheme.onSurfaceSecondary,
@@ -1462,7 +1451,6 @@ private fun BallPage(modifier: Modifier, scroll: androidx.compose.foundation.Scr
                 title = stringResource(R.string.settings_ball_keep_icon),
                 summary = stringResource(R.string.settings_ball_keep_icon_summary),
                 checked = keepWhole,
-                switchColors = settingsSwitchColors(),
                 modifier = Modifier.testTag("ball-keep-icon"),
                 onCheckedChange = {
                     keepWhole = it
@@ -1565,7 +1553,7 @@ private fun HiddenAppsSheet(
                 title = stringResource(R.string.settings_ball_hidden_apps_sort),
                 items = HiddenAppSort.entries.map { stringResource(it.label) },
                 selectedIndex = HiddenAppSort.entries.indexOf(sort),
-                startAction = startIcon(VoiceLinkIcon.Filter),
+                startAction = startIcon(SayInIcon.Filter),
                 onSelectedIndexChange = { index ->
                     sort = HiddenAppSort.entries[index]
                     direction = sort.defaultDirection
@@ -1657,7 +1645,7 @@ private fun CheckboxMark(checked: Boolean) {
         contentAlignment = Alignment.Center,
     ) {
         if (checked) {
-            Icon(VoiceLinkIcon.Check.vector, null, Modifier.size(13.dp), tint = MiuixTheme.colorScheme.onPrimary)
+            Icon(SayInIcon.Check.vector, null, Modifier.size(13.dp), tint = MiuixTheme.colorScheme.onPrimary)
         }
     }
 }
@@ -1776,7 +1764,7 @@ private fun loadLaunchableApps(context: Context): List<HiddenAppEntry> {
 
 @Composable
 private fun BallGestureHint(
-    icon: VoiceLinkIcon,
+    icon: SayInIcon,
     gesture: String,
     action: String,
     modifier: Modifier = Modifier,
@@ -1849,7 +1837,7 @@ private fun BallColorRow(
                     contentAlignment = Alignment.Center,
                 ) {
                     if (chosen) Icon(
-                        VoiceLinkIcon.Check.vector, null, Modifier.size(15.dp),
+                        SayInIcon.Check.vector, null, Modifier.size(15.dp),
                         tint = if (Color(color).luminance() < .5f) Color.White else Color(0xFF252525),
                     )
                 }
@@ -1869,12 +1857,12 @@ private fun BallColorRow(
             ) {
                 if (customChosen) {
                     Icon(
-                        VoiceLinkIcon.Check.vector, null, Modifier.size(15.dp),
+                        SayInIcon.Check.vector, null, Modifier.size(15.dp),
                         tint = if (Color(selected).luminance() < .5f) Color.White else Color(0xFF252525),
                     )
                 } else {
                     Icon(
-                        VoiceLinkIcon.Plus.vector, null, Modifier.size(16.dp),
+                        SayInIcon.Plus.vector, null, Modifier.size(16.dp),
                         tint = MiuixTheme.colorScheme.onSurfaceSecondary,
                     )
                 }
@@ -1932,7 +1920,7 @@ private fun ClipboardPage(modifier: Modifier, scroll: androidx.compose.foundatio
         SettingsCard {
             ArrowPreference(title = stringResource(R.string.settings_clipboard_control),
                 summary = stringResource(R.string.settings_clipboard_control_summary),
-                startAction = startIcon(VoiceLinkIcon.Shield), enabled = false, onClick = {})
+                startAction = startIcon(SayInIcon.Shield), enabled = false, onClick = {})
         }
     }
 }
@@ -2037,7 +2025,7 @@ private fun LicensesPage(modifier: Modifier) {
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                VoiceLinkIcon.ChevronDown.vector,
+                                SayInIcon.ChevronDown.vector,
                                 null,
                                 Modifier.size(18.dp).rotate(if (expanded) 180f else 0f),
                                 tint = MiuixTheme.colorScheme.onSurfaceSecondary,

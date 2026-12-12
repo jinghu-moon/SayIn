@@ -44,7 +44,7 @@
 | 菜单与确认 | Preference `menu/WindowIconDropdownMenu.kt`，UI `window/WindowDialog.kt`、`basic/Button.kt` | 用量更多参考 `MobileHistoryPage`。删除、清除和既有授权用原生确认。图标按钮与文字按钮的交互尺寸按项目的 48dp 规则核对 |
 | 应用卡、价格表、指标组 | miuix `Card`、`Text`、`BasicComponent`、`HorizontalDivider` 加 Compose 布局 | 卡片容纳真实数据。价格和统计用 `Row`、`Column` 或按宽度换行的布局。仅在数据布局确有需要时组合，不引入额外组件库 |
 
-`VoiceLinkTheme` 与 `YuePalette` 继续提供现有 neutral 色阶和品牌蓝 `#1f75db`。业务图标沿用 `VoiceLinkIcon` 与 Tabler 矢量，厂商 Logo 沿用 `ProviderLogo`，电脑应用图标取自现有连接状态。系统状态栏、手势区和边距由现有宿主处理。Demo 的双手机外壳、模拟应用、主题切换按钮和「演示来源」是评审控件。
+`SayInTheme` 与 `YuePalette` 继续提供现有 neutral 色阶和品牌蓝 `#1f75db`。业务图标沿用 `SayInIcon` 与 Tabler 矢量，厂商 Logo 沿用 `ProviderLogo`，电脑应用图标取自现有连接状态。系统状态栏、手势区和边距由现有宿主处理。Demo 的双手机外壳、模拟应用、主题切换按钮和「演示来源」是评审控件。
 
 ## 3. 实施任务
 
@@ -124,7 +124,7 @@
 
 - [ ] 打开现有 AI 入口后展示当前草稿或选区、默认处理模式和运行按钮。默认按来源，可显式选择语音整理、文本校对或三种改写。只有用户选择 AI 翻译时才进入语言选择，并在草稿操作区显示目标语言和风格。语言选择含常用语种、搜索及自定义合法标签，不增加底部导航入口。
 - [ ] 完整页可把模式与短风格控件并排。快捷卡或文字较大时使用现有面板的下一行或者更多入口。目标语言列表沿用一层 `OverlayBottomSheet` 的内容切换，返回保留已确认选项。翻译风格默认自动，展示有效风格摘要，选择语言、模式或风格本身不执行请求。
-- [ ] 用户显式运行后沿用现有忙碌、取消和结果确认。没有服务时复用 `onConfigurePolish`。完整页直达 `SettingsRoute.Polish`，快捷卡核对 `VoiceLinkScreens` 的展开流程是否到达同一路由，必要时在现有入口传递目的页。保留共享草稿及选区。AI 翻译与本地中译英的既有入口独立。AI 结果保留在草稿等待明确确认，进入 AI 面板继续撤销现有自动发送票据，流式 partial、最终完成及关闭面板都不新建发送票据。
+- [ ] 用户显式运行后沿用现有忙碌、取消和结果确认。没有服务时复用 `onConfigurePolish`。完整页直达 `SettingsRoute.Polish`，快捷卡核对 `SayInScreens` 的展开流程是否到达同一路由，必要时在现有入口传递目的页。保留共享草稿及选区。AI 翻译与本地中译英的既有入口独立。AI 结果保留在草稿等待明确确认，进入 AI 面板继续撤销现有自动发送票据，流式 partial、最终完成及关闭面板都不新建发送票据。
 
 **验收**　完整页和快捷卡的同一草稿只处理一次。覆盖返回、取消、改选范围、源文本变化、服务切换、录音 final 后自动润色和未确认结果不自动发送。用真机验证用户明确发送之后的完整回执链。
 
@@ -158,7 +158,7 @@ adb -s $sayinDeviceSerial install -r android/app/build/outputs/apk/debug/app-deb
 
 ## 5. 代码定位
 
-- 原生路由、发送策略和设置分组见 [Settings.kt](../android/app/src/main/java/seeyuer/sayin/ui/settings/Settings.kt)。主题和图标见 [VoiceLinkTheme.kt](../android/app/src/main/java/seeyuer/sayin/designsystem/VoiceLinkTheme.kt) 与 [VoiceLinkIcon.kt](../android/app/src/main/java/seeyuer/sayin/designsystem/icon/VoiceLinkIcon.kt)。
+- 原生路由、发送策略和设置分组见 [Settings.kt](../android/app/src/main/java/seeyuer/sayin/ui/settings/Settings.kt)。主题和图标见 [SayInTheme.kt](../android/app/src/main/java/seeyuer/sayin/designsystem/SayInTheme.kt) 与 [SayInIcon.kt](../android/app/src/main/java/seeyuer/sayin/designsystem/icon/SayInIcon.kt)。
 - AI 服务、编辑器、模型和统计现有实现见 [PolishSettingsPage.kt](../android/app/src/main/java/seeyuer/sayin/ui/settings/PolishSettingsPage.kt)。分段、更多菜单与过滤样式参考 [MobileHistoryPage.kt](../android/app/src/main/java/seeyuer/sayin/ui/MobileHistoryPage.kt)。
 - 管理、费率和账本见 [PolishManager.kt](../android/app/src/main/java/seeyuer/sayin/polish/PolishManager.kt)、[PolishPricing.kt](../android/app/src/main/java/seeyuer/sayin/polish/PolishPricing.kt) 与 [PolishUsageStore.kt](../android/app/src/main/java/seeyuer/sayin/polish/PolishUsageStore.kt)。
 - 草稿模式和票据入口见 [PolishControls.kt](../android/app/src/main/java/seeyuer/sayin/ui/PolishControls.kt)、[SpeakSession.kt](../android/app/src/main/java/seeyuer/sayin/ui/SpeakSession.kt) 与 [PolishPrompts.kt](../android/app/src/main/java/seeyuer/sayin/polish/PolishPrompts.kt)。

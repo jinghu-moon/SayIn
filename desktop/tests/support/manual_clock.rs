@@ -1,3 +1,4 @@
+use sayin_receiver::ledger::Clock;
 use std::{
     sync::{
         Arc,
@@ -5,7 +6,6 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use voicelink_receiver::ledger::Clock;
 
 pub struct ManualClock {
     origin: Instant,

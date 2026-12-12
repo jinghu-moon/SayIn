@@ -18,7 +18,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import seeyuer.sayin.data.RootClipboardAccess
 import seeyuer.sayin.data.RootClips
-import seeyuer.sayin.designsystem.VoiceLinkTheme
+import seeyuer.sayin.designsystem.SayInTheme
 import seeyuer.sayin.ui.assist.LocalRootClipboardClient
 import seeyuer.sayin.ui.assist.RootClipboardTab
 import top.yukonga.miuix.kmp.basic.Text
@@ -39,9 +39,9 @@ class RootClipboardUiInstrumentedTest {
             override suspend fun clear(snapshot: RootClips) = error("Unexpected CLEAR")
         }
         compose.setContent {
-            VoiceLinkTheme {
+            SayInTheme {
                 CompositionLocalProvider(LocalRootClipboardClient provides client) {
-                    if (mounted.value) RootClipboardTab({}, {}, {}, {}, {}, {}, {}) {
+                    if (mounted.value) RootClipboardTab({}, {}, {}, {}, {}, {}) {
                         Text("SAYIN_TEST_current_clip", Modifier.testTag("ordinary-test-clipboard"))
                     }
                 }
@@ -54,12 +54,17 @@ class RootClipboardUiInstrumentedTest {
     @Test fun resolvingModuleDoesNotFlashCurrentClipboard() {
         val reply = CompletableDeferred<RootClips>()
         mount(reply)
-        compose.onNodeWithTag("root-clipboard-loading").assertExists()
+        compose.onNodeWithTag("clipboard-placeholder").assertIsDisplayed()
         compose.onNodeWithTag("ordinary-test-clipboard").assertDoesNotExist()
-        reply.complete(RootClips("1:1", true, emptyList()))
+        compose.mainClock.autoAdvance = false
+        compose.runOnIdle { reply.complete(RootClips("1:1", true, emptyList())) }
+        compose.mainClock.advanceTimeBy(96)
+        compose.onNodeWithTag("root-clipboard-empty").assertExists()
+        compose.onNodeWithTag("clipboard-placeholder").assertExists()
+        compose.mainClock.autoAdvance = true
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("root-clipboard-empty").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("ordinary-test-clipboard").assertDoesNotExist()
-        compose.onNodeWithTag("root-clipboard-loading").assertDoesNotExist()
+        compose.onNodeWithTag("clipboard-placeholder").assertDoesNotExist()
     }
 
     @RootHelperDeviceTest
@@ -70,6 +75,7 @@ class RootClipboardUiInstrumentedTest {
         reply.completeExceptionally(IOException("SAYIN_TEST_no_module"))
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("ordinary-test-clipboard").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("root-clipboard-list").assertDoesNotExist()
+        compose.onNodeWithTag("clipboard-placeholder").assertDoesNotExist()
     }
 
     @RootHelperDeviceTest

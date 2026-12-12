@@ -41,7 +41,7 @@ class ConnectionPresentationTest {
 
     @Test fun discoveryAndActualDesktopGateHaveDistinctStatus() {
         assertEquals(R.string.discovering_computer, connectionStatusText(ready.copy(connection = Connection.OFFLINE, discovering = true)))
-        assertEquals(R.string.connect_retry_wait, connectionStatusText(ready.copy(connection = Connection.OFFLINE)))
+        assertEquals(R.string.connection_sheet_offline, connectionStatusText(ready.copy(connection = Connection.OFFLINE)))
         assertEquals(R.string.connect_ready, connectionStatusText(ready))
         assertNotEquals(R.string.connect_ready, connectionStatusText(ready.copy(paused = true)))
         assertNotEquals(R.string.connect_ready, connectionStatusText(ready.copy(recovering = true)))

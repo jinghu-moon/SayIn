@@ -36,4 +36,4 @@ adb shell rm /data/local/tmp/voicelink-debug.apk
 
 设备已有Root使本次安装可行；若其他设备没有Root，可将APK复制到下载目录后通过手机文件管理器执行本地安装，按系统提示授予该来源安装权限。普通`adb install`不存在一个通用的`--force`参数能够无条件覆盖厂商或设备管理限制。
 
-此次使用现有Root进行开发安装，不代表[02辅助模块计划](02-voicelink-root-assistant-plan.md)已开始实现。
+此次使用现有Root进行开发安装，不代表[02辅助模块计划](02-sayin-root-assistant-plan.md)已开始实现。

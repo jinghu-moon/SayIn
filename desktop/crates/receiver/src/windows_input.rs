@@ -4,7 +4,9 @@ use crate::{
     gate::InputGate,
     images::{ImageMime, payload::PreparedImage},
     ledger::{Clock, Execution, InputOutcome, InputWindow, Ledger, Protector, SystemClock},
-    protocol::{KeyName, Operation},
+    protocol::{
+        IMAGE_PATH_METHOD, IMAGE_SAVED_METHOD, ImageBatch, MAX_IMAGE_BATCH_SIZE, Operation,
+    },
     windows_delivery::{ImageDeliveryMode, SharedDeliverySettings},
     worker::InputAdapter,
 };
@@ -43,8 +45,8 @@ use windows::{
         UI::{
             Input::KeyboardAndMouse::{
                 GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
-                KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RETURN,
-                VK_RWIN, VK_SHIFT,
+                KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN,
+                VK_SHIFT,
             },
             WindowsAndMessaging::{
                 GUITHREADINFO, GetForegroundWindow, GetGUIThreadInfo, GetWindowTextW,
@@ -203,6 +205,7 @@ pub struct NativeInput {
     application: Option<crate::history::TargetApplication>,
     image_store: Option<crate::images::storage::ImageStore>,
     image: Option<ImageDelivery>,
+    path_batch: Option<SavedPathBatch>,
     delivery: SharedDeliverySettings,
     clipboard_owner: Option<crate::windows_clipboard::ClipboardOwner>,
     paste_focus: Option<usize>,
@@ -253,6 +256,23 @@ struct ImageDelivery {
     paste: Option<PreparedImage>,
 }
 
+struct SavedPathBatch {
+    batch: ImageBatch,
+    device: String,
+    target: String,
+    foreground: (usize, u32, u64, u32),
+    fence: u64,
+    paths: Vec<PathBuf>,
+}
+
+impl SavedPathBatch {
+    fn belongs_to(&self, job: &Execution) -> bool {
+        job.operation().image_batch() == Some(&self.batch)
+            && self.device == job.device()
+            && self.target == job.target()
+    }
+}
+
 impl NativeInput {
     pub fn with_images(
         store: crate::images::storage::ImageStore,
@@ -278,7 +298,7 @@ impl NativeInput {
 
     fn image_timing<'a>(&self, job: &'a Execution) -> Option<InputTiming<'a>> {
         if self.image_timing
-            && let Operation::Image { image } = job.operation()
+            && let Operation::Image { image, .. } = job.operation()
         {
             return Some(InputTiming::start("image_stage", &image.resource_id));
         }
@@ -638,14 +658,11 @@ fn events(operation: &Operation) -> Vec<INPUT> {
             .encode_utf16()
             .flat_map(|code| [keyboard(code, true, false), keyboard(code, true, true)])
             .collect(),
-        Operation::Key {
-            name: KeyName::Enter,
-        } => vec![
-            keyboard(VK_RETURN.0, false, false),
-            keyboard(VK_RETURN.0, false, true),
-        ],
         Operation::Image { .. } => paste_events(),
-        Operation::ClearTarget => Vec::new(),
+        Operation::Key { .. }
+        | Operation::ClearTarget
+        | Operation::SubmitTarget
+        | Operation::ImageBatchFinish { .. } => Vec::new(),
     }
 }
 
@@ -698,7 +715,13 @@ impl InputAdapter for NativeInput {
         self.application = None;
         self.image = None;
         self.paste_focus = None;
-        let image = if let Operation::Image { image } = job.operation() {
+        if matches!(
+            job.operation(),
+            Operation::Key { .. } | Operation::ClearTarget | Operation::SubmitTarget
+        ) {
+            return Err("unsupported");
+        }
+        let image = if let Operation::Image { image, .. } = job.operation() {
             let store = self.image_store.as_ref().ok_or("image_unavailable")?;
             let bytes = store
                 .read(job.device(), image, &Dpapi)
@@ -728,6 +751,22 @@ impl InputAdapter for NativeInput {
                     settings.mode_for(&application.executable),
                 )
             };
+            if let Some(batch) = job.operation().image_batch()
+                && batch.id != job.id()
+            {
+                let pending = self
+                    .path_batch
+                    .as_ref()
+                    .filter(|pending| pending.belongs_to(job));
+                if pending.is_some_and(|pending| {
+                    pending.foreground != identity
+                        || pending.paths.len() == MAX_IMAGE_BATCH_SIZE
+                        || mode != ImageDeliveryMode::CopyPath
+                }) || pending.is_none() && mode == ImageDeliveryMode::CopyPath
+                {
+                    return Err("image_batch_paths_unavailable");
+                }
+            }
             InputTiming::mark(&mut timing, "foreground_and_settings");
             let paste = match mode {
                 ImageDeliveryMode::CopyPath => None,
@@ -751,6 +790,15 @@ impl InputAdapter for NativeInput {
                 bytes,
                 paste,
             });
+        }
+        if matches!(job.operation(), Operation::ImageBatchFinish { .. })
+            && !self.path_batch.as_ref().is_some_and(|pending| {
+                pending.belongs_to(job)
+                    && pending.foreground == identity
+                    && !pending.paths.is_empty()
+            })
+        {
+            return Err("image_batch_paths_unavailable");
         }
         if let (Ok(application), Some(text)) = (&application, job.operation().text())
             && self
@@ -793,8 +841,38 @@ impl InputAdapter for NativeInput {
                 reason: "foreground_guard_failed",
             };
         }
+        let batch = job.operation().image_batch();
+        if prepared_image.is_some() && batch.is_none_or(|batch| batch.id == job.id()) {
+            self.path_batch = None;
+        }
         let allowed = || self.check(job).is_ok() && !gate.is_paused() && gate.snapshot() == fence;
         InputTiming::mark(&mut timing, "execution_guard");
+        if matches!(job.operation(), Operation::ImageBatchFinish { .. }) {
+            let Some(batch) = self
+                .path_batch
+                .as_ref()
+                .filter(|batch| batch.belongs_to(job) && batch.fence == fence)
+            else {
+                return InputOutcome::Failed {
+                    reason: "image_batch_paths_unavailable",
+                };
+            };
+            let owner = self
+                .clipboard_owner
+                .as_ref()
+                .expect("prepared clipboard owner")
+                .window();
+            let result = crate::windows_clipboard::publish_paths(owner, &batch.paths, allowed);
+            self.path_batch = None;
+            return match result {
+                Ok(_) => InputOutcome::Injected {
+                    method: IMAGE_PATH_METHOD,
+                },
+                Err(_) => InputOutcome::Failed {
+                    reason: "image_saved_path_unavailable",
+                },
+            };
+        }
         let fast_paste = self.paste_focus.is_some();
         let published = match prepared_image {
             Some(ImageDelivery {
@@ -803,6 +881,17 @@ impl InputAdapter for NativeInput {
                 bytes,
                 paste,
             }) => {
+                if paste.is_none()
+                    && batch.is_some_and(|batch| batch.id != job.id())
+                    && !self
+                        .path_batch
+                        .as_ref()
+                        .is_some_and(|pending| pending.belongs_to(job) && pending.fence == fence)
+                {
+                    return InputOutcome::Failed {
+                        reason: "image_batch_paths_unavailable",
+                    };
+                }
                 let Some(directory) = directory else {
                     return InputOutcome::Failed {
                         reason: "image_export_failed",
@@ -822,6 +911,27 @@ impl InputAdapter for NativeInput {
                     }
                 };
                 InputTiming::mark(&mut timing, "export");
+                if paste.is_none()
+                    && let Some(batch) = batch
+                {
+                    let foreground = self
+                        .prepared
+                        .as_ref()
+                        .expect("prepared foreground")
+                        .foreground;
+                    let pending = self.path_batch.get_or_insert_with(|| SavedPathBatch {
+                        batch: batch.clone(),
+                        device: job.device().into(),
+                        target: job.target().into(),
+                        foreground,
+                        fence,
+                        paths: Vec::new(),
+                    });
+                    pending.paths.push(path);
+                    return InputOutcome::Injected {
+                        method: IMAGE_SAVED_METHOD,
+                    };
+                }
                 let owner = self
                     .clipboard_owner
                     .as_ref()
@@ -830,7 +940,7 @@ impl InputAdapter for NativeInput {
                 let Some(image) = paste else {
                     return match crate::windows_clipboard::publish_path(owner, &path, allowed) {
                         Ok(_) => InputOutcome::Injected {
-                            method: "clipboard_image_path",
+                            method: IMAGE_PATH_METHOD,
                         },
                         Err(_) => InputOutcome::Failed {
                             reason: "image_saved_path_unavailable",
@@ -960,7 +1070,9 @@ fn preflight_reason(error: Error) -> &'static str {
     }
 }
 
-fn application_at(identity: (usize, u32, u64, u32)) -> Result<crate::history::TargetApplication> {
+pub(crate) fn application_at(
+    identity: (usize, u32, u64, u32),
+) -> Result<crate::history::TargetApplication> {
     // SAFETY: Bounded query buffers, owned process handle, no cross-process text
     // messaging. Metadata is accepted only while the validated identity matches.
     unsafe {

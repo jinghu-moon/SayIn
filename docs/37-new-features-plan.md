@@ -124,7 +124,7 @@ ASR 负责把声音变成文字；自然语言修改由识别后的文本处理�
 ### 6.1 目标流程
 
 1. 前台优先使用记住的已认证端点；连接失败或收到网络变化时启动有界的局域网发现。
-2. Windows 在当前有效、精确绑定的监听接口发布 DNS-SD/mDNS 服务；沿用协议已有的 `_voicelink._tcp` 规划，不因品牌改名另建第二套服务。
+2. Windows 在当前有效、精确绑定的监听接口发布 DNS-SD/mDNS 服务；沿用协议已有的 `_sayin._tcp` 规划，不因品牌改名另建第二套服务。
 3. Android NSD 解析少量候选 IPv4/端口；发现记录中的 host ID、名称和版本都只是可伪造线索。
 4. 按已保存的 `tls_name`、完整固定证书和 host/device 凭据进行 TLS 与令牌认证。认证成功后才更新同一主机的路由信息。
 5. 查询旧收据并恢复当前会话，保持草稿。主动暂停、存储阻断及 `uncertain` 不被发现或重连解除。
@@ -162,7 +162,7 @@ ASR 负责把声音变成文字；自然语言修改由识别后的文本处理�
 python scripts/check_i18n.py
 ./scripts/desktop.ps1 test --workspace --all-targets --locked
 ./scripts/desktop.ps1 clippy --workspace --all-targets --locked -- -D warnings
-./scripts/desktop.ps1 fmt -p voicelink-desktop -p voicelink-receiver -p voicelink-pairing -p voicelink-transport -- --check
+./scripts/desktop.ps1 fmt -p sayin-desktop -p sayin-receiver -p sayin-pairing -p sayin-transport -- --check
 ./scripts/desktop.ps1 build --workspace --locked
 python scripts/check_desktop_dependencies.py
 ```

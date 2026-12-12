@@ -4,6 +4,16 @@
 #[path = "../../../tests/support/manual_clock.rs"]
 mod manual_clock;
 
+use sayin_receiver::{
+    gate::InputGate,
+    ledger::{Execution, InputOutcome, InputWindow},
+    protocol::Operation,
+    windows_input::{
+        NativeInput, open_ledger_with_clock_and_retention, open_ledger_with_retention,
+    },
+    worker::{InputAdapter, Receiver},
+};
+use sayin_transport::{HostIdentity, server::NetworkService, storage::secure_directory};
 use std::{
     path::PathBuf,
     sync::{
@@ -13,16 +23,6 @@ use std::{
     time::Duration,
 };
 use uuid::Uuid;
-use voicelink_receiver::{
-    gate::InputGate,
-    ledger::{Execution, InputOutcome, InputWindow},
-    protocol::Operation,
-    windows_input::{
-        NativeInput, open_ledger_with_clock_and_retention, open_ledger_with_retention,
-    },
-    worker::{InputAdapter, Receiver},
-};
-use voicelink_transport::{HostIdentity, server::NetworkService, storage::secure_directory};
 
 const SHORT_TEXT: &str = "中文 😀 literal {ENTER}";
 const LONG_TEXT: &str = "中文 😀 literal {ENTER} 一段用于验证快速粘贴的文本。";
@@ -65,7 +65,7 @@ struct FakeInput {
     receipt_budget: Option<ReceiptBudget>,
 }
 struct ReceiptBudget {
-    application: voicelink_receiver::application_icon::ApplicationDisplay,
+    application: sayin_receiver::application_icon::ApplicationDisplay,
     reasons: [&'static str; 2],
 }
 
@@ -95,8 +95,8 @@ impl InputAdapter for FakeInput {
         self.receipt_budget.as_ref().map(|_| "unicode")
     }
 
-    fn prepared_application(&self) -> Option<voicelink_receiver::history::TargetApplication> {
-        let mut target = voicelink_receiver::history::TargetApplication::new(
+    fn prepared_application(&self) -> Option<sayin_receiver::history::TargetApplication> {
+        let mut target = sayin_receiver::history::TargetApplication::new(
             "C:\\fixture\\Editor.exe".into(),
             "fixture".into(),
             1,
@@ -106,9 +106,9 @@ impl InputAdapter for FakeInput {
             target.display = Some(budget.application.clone());
             return Some(target);
         }
-        target.display = Some(voicelink_receiver::application_icon::ApplicationDisplay {
+        target.display = Some(sayin_receiver::application_icon::ApplicationDisplay {
             name: "Fixture Editor".into(),
-            icon_webp: voicelink_receiver::application_icon::webp(
+            icon_webp: sayin_receiver::application_icon::webp(
                 &std::path::PathBuf::from(std::env::var("WINDIR").ok()?).join("explorer.exe"),
             ),
         });
@@ -125,7 +125,7 @@ impl InputAdapter for FakeInput {
             }
         }
         if let Some(pause) = &self.pause
-            && matches!(job.operation(), voicelink_receiver::protocol::Operation::Text { text, .. } if text == "fixture: pause upload")
+            && matches!(job.operation(), sayin_receiver::protocol::Operation::Text { text, .. } if text == "fixture: pause upload")
         {
             pause
                 .try_send(job.id().into())
@@ -134,7 +134,7 @@ impl InputAdapter for FakeInput {
         }
         // Test-only stimulus for checking pushed held/expired receipts all the
         // way through Android's actor and Room. Never linked into the product.
-        if matches!(job.operation(), voicelink_receiver::protocol::Operation::Text { text, .. }
+        if matches!(job.operation(), sayin_receiver::protocol::Operation::Text { text, .. }
             if text == "fixture: hold without input")
         {
             return Err("receiver_focused");
@@ -164,7 +164,7 @@ impl InputAdapter for FakeInput {
             };
         }
         // Test-only uncertain result exercises the real pushed desktop pause reason.
-        if matches!(job.operation(), voicelink_receiver::protocol::Operation::Text { text, .. }
+        if matches!(job.operation(), sayin_receiver::protocol::Operation::Text { text, .. }
             if text == "fixture: uncertain")
         {
             return InputOutcome::Uncertain {
@@ -172,12 +172,14 @@ impl InputAdapter for FakeInput {
             };
         }
         InputOutcome::Injected {
-            method: if self.image_path_receipt
-                && matches!(
-                    job.operation(),
-                    voicelink_receiver::protocol::Operation::Image { .. }
-                ) {
-                "clipboard_image_path"
+            method: if self.image_path_receipt {
+                match job.operation() {
+                    Operation::Image { batch: Some(_), .. } => "image_file",
+                    Operation::Image { batch: None, .. } | Operation::ImageBatchFinish { .. } => {
+                        "clipboard_image_path"
+                    }
+                    _ => "android_test_fake",
+                }
             } else {
                 "android_test_fake"
             },
@@ -195,6 +197,7 @@ struct NativeFixture {
     expected_text: Option<&'static str>,
     fast_paste: bool,
     image_then_text: bool,
+    path_receipt: bool,
     two_phones: bool,
 }
 impl NativeFixture {
@@ -233,7 +236,7 @@ impl InputAdapter for NativeFixture {
             eprintln!("text_preflight {} {}", job.id(), start.elapsed().as_nanos());
         }
         if self.benchmark
-            && let voicelink_receiver::protocol::Operation::Image { image } = job.operation()
+            && let sayin_receiver::protocol::Operation::Image { image, .. } = job.operation()
         {
             eprintln!(
                 "image_preflight {} {}",
@@ -243,7 +246,7 @@ impl InputAdapter for NativeFixture {
         }
         result
     }
-    fn prepared_application(&self) -> Option<voicelink_receiver::history::TargetApplication> {
+    fn prepared_application(&self) -> Option<sayin_receiver::history::TargetApplication> {
         self.native.prepared_application()
     }
     fn prepared_window(&self) -> Option<InputWindow> {
@@ -258,15 +261,27 @@ impl InputAdapter for NativeFixture {
                 reason: "fixture_not_foreground",
             };
         }
-        if (self.fast_paste || self.image_then_text) && !fixture_clipboard(false).unwrap_or(false) {
+        if (self.fast_paste || self.image_then_text || self.path_receipt)
+            && !fixture_clipboard(false).unwrap_or(false)
+        {
             return InputOutcome::Failed {
                 reason: "fixture_clipboard_in_use",
             };
         }
         let start = std::time::Instant::now();
+        let clipboard_sequence =
+            || unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() };
+        let before_copy = self.path_receipt.then(clipboard_sequence);
         let outcome = self.native.execute(job, gate);
         let submitted = std::time::Instant::now();
         let expected = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+        if let (Some(before), InputOutcome::Injected { method }) = (before_copy, &outcome)
+            && (clipboard_sequence() != before) != (*method == "clipboard_image_path")
+        {
+            return InputOutcome::Uncertain {
+                reason: "fixture_path_clipboard_sequence",
+            };
+        }
         let image = matches!(
             outcome,
             InputOutcome::Injected {
@@ -314,7 +329,7 @@ impl InputAdapter for NativeFixture {
                 );
             }
             if self.benchmark
-                && let voicelink_receiver::protocol::Operation::Image { image } = job.operation()
+                && let sayin_receiver::protocol::Operation::Image { image, .. } = job.operation()
             {
                 eprintln!(
                     "image_native {} {} {}",
@@ -436,7 +451,7 @@ impl InputAdapter for FixtureInput {
             Self::Manual(v, _) => v.preflight(job),
         }
     }
-    fn prepared_application(&self) -> Option<voicelink_receiver::history::TargetApplication> {
+    fn prepared_application(&self) -> Option<sayin_receiver::history::TargetApplication> {
         match self {
             Self::Fake(v) => v.prepared_application(),
             Self::Native(v) => v.prepared_application(),
@@ -496,7 +511,7 @@ impl log::Log for RegistrationLog {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().any(|argument| argument == "--check-network-profile") {
-        let interfaces = voicelink_transport::interfaces::available_interfaces()?;
+        let interfaces = sayin_transport::interfaces::available_interfaces()?;
         println!(
             "Windows Network List Manager queried; available IPv4 count: {}",
             interfaces.len()
@@ -526,7 +541,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .transpose()?
         .map(Duration::from_secs)
-        .unwrap_or(voicelink_receiver::ledger::DEFAULT_HOLD_RETENTION);
+        .unwrap_or(sayin_receiver::ledger::DEFAULT_HOLD_RETENTION);
     let expiry_probe = std::env::args().any(|arg| arg == "--pair-replacement-expiry");
     let paused_queue = std::env::args().any(|arg| arg == "--paused-queue");
     let two_phones = std::env::args().any(|arg| arg == "--two-phones");
@@ -554,7 +569,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().any(|arg| arg == "--image-commit-timing") {
         assert!(text_commits.is_none(), "one commit timing mode per fixture");
         ledger.observe_requests(|op, id, stage, _| {
-            if let Operation::Image { image } = op
+            if let Operation::Image { image, .. } = op
                 && matches!(stage, "accepted" | "executing" | "injected")
             {
                 let mut ticks = 0;
@@ -572,8 +587,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let image_store = if std::env::args().any(|arg| arg == "--images") {
         let images = output.join("images");
         secure_directory(&images)?;
-        let store =
-            voicelink_receiver::images::storage::ImageStore::open(&images, identity.host_id())?;
+        let store = sayin_receiver::images::storage::ImageStore::open(&images, identity.host_id())?;
         ledger.attach_images(store.clone())?;
         Some(store)
     } else {
@@ -644,10 +658,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .to_str()
                 .ok_or("non-Unicode fixture path")?
                 .to_owned(),
-            voicelink_receiver::windows_delivery::ImageDeliveryMode::CopyPath,
+            sayin_receiver::windows_delivery::ImageDeliveryMode::CopyPath,
         );
     }
-    let mut delivery = voicelink_receiver::windows_delivery::DeliverySettings::new(
+    let mut delivery = sayin_receiver::windows_delivery::DeliverySettings::new(
         Some(output.join("exports")),
         application_modes,
     );
@@ -676,6 +690,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             expected_text,
             fast_paste,
             image_then_text,
+            path_receipt,
             two_phones,
         }))
     } else if manual {
@@ -706,7 +721,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .transpose()?
         .unwrap_or(17888);
     let service = if std::env::args().any(|arg| arg == "--lan") {
-        let binding = voicelink_transport::interfaces::available_interfaces()?
+        let binding = sayin_transport::interfaces::available_interfaces()?
             .into_iter()
             .find(|interface| interface.is_physical() && interface.binding().is_ok())
             .ok_or("no valid physical LAN interface")?
@@ -785,10 +800,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let code = code.clone().ok_or("pairing code missing")?;
         let address = snapshot.address;
         let invitation = tokio::task::spawn_blocking(move || {
-            voicelink_pairing::pair_code(address.ip(), address.port(), &code)
+            sayin_pairing::pair_code(address.ip(), address.port(), &code)
         })
         .await??;
-        Some(voicelink_pairing::encode(invitation.qr()?.as_bytes()))
+        Some(sayin_pairing::encode(invitation.qr()?.as_bytes()))
     } else {
         None
     };
@@ -898,7 +913,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let page = receiver.history(Default::default()).await?;
                 if page.entries.iter().any(|entry| {
                     entry.receipt.id == *request
-                        && entry.receipt.st == voicelink_receiver::protocol::State::Cancelled
+                        && entry.receipt.st == sayin_receiver::protocol::State::Cancelled
                 }) {
                     receiver
                         .resume(receiver.state().await?.state_rev, false)
@@ -925,7 +940,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let [entry] = page.entries.as_slice() else {
                 return Err("Interrupted batch must have exactly one desktop history entry".into());
             };
-            if entry.receipt.st != voicelink_receiver::protocol::State::Injected {
+            if entry.receipt.st != sayin_receiver::protocol::State::Injected {
                 return Err("Interrupted batch did not persist its first input outcome".into());
             }
         } else {
@@ -934,7 +949,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     service.shutdown().await?;
-    let clipboard_cleanup = if fast_paste || image_then_text {
+    let clipboard_cleanup = if fast_paste || image_then_text || disposable && path_receipt {
         fixture_clipboard(true).map(|_| ())
     } else {
         Ok(())

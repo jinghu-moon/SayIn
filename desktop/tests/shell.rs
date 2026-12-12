@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use std::{fs, path::PathBuf};
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
-use voicelink_desktop::{
+use sayin_desktop::{
     localization::LanguagePreference,
     preferences::{AppearancePreference, Preferences, PreferencesFile, PreferencesState},
     reception::ReceptionState,
@@ -23,7 +23,7 @@ struct Directory(PathBuf);
 impl Directory {
     fn new() -> Self {
         let path = std::env::temp_dir().join(format!(
-            "voicelink-ui-{}-{}-{}",
+            "sayin-ui-{}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -241,12 +241,11 @@ fn navigation_supports_pointer_keyboard_and_ready_pairing(cx: &mut TestAppContex
 fn local_device_revocation_requires_confirmation_and_persists(cx: &mut TestAppContext) {
     let directory = Directory::new();
     let receiver_directory = directory.0.join("receiver");
-    voicelink_transport::storage::secure_directory(&receiver_directory).unwrap();
+    sayin_transport::storage::secure_directory(&receiver_directory).unwrap();
     let device = "12345678-1234-4234-8234-123456789012";
     {
-        let mut ledger =
-            voicelink_receiver::windows_input::open_ledger(&receiver_directory).unwrap();
-        voicelink_transport::HostIdentity::open(&receiver_directory, 0).unwrap();
+        let mut ledger = sayin_receiver::windows_input::open_ledger(&receiver_directory).unwrap();
+        sayin_transport::HostIdentity::open(&receiver_directory, 0).unwrap();
         ledger
             .provision_device(device, &[9; 32], String::new())
             .unwrap();
@@ -276,7 +275,7 @@ fn local_device_revocation_requires_confirmation_and_persists(cx: &mut TestAppCo
     assert!(receiver.read_with(cx, |s, _| s.snapshot().unwrap().control.paused));
     receiver.update(cx, |s, cx| s.stop(cx));
     await_receiver(cx, &receiver, |s| s.is_stopped());
-    let mut ledger = voicelink_receiver::windows_input::open_ledger(&receiver_directory).unwrap();
+    let mut ledger = sayin_receiver::windows_input::open_ledger(&receiver_directory).unwrap();
     assert!(ledger.authenticate(device, &[9; 32]).is_err());
 }
 
@@ -379,7 +378,7 @@ fn failed_write_keeps_ui_choice_and_retry_persists_it(cx: &mut TestAppContext) {
     choose(cx, "Appearance", "Dark");
     assert_eq!(
         state.read_with(cx, |state, _| state.issue()),
-        Some(voicelink_desktop::preferences::StorageIssue::Save)
+        Some(sayin_desktop::preferences::StorageIssue::Save)
     );
     assert_eq!(node(cx, "Appearance", Role::ComboBox).value(), Some("Dark"));
     assert_ne!(node(cx, "Retry", Role::Button).disabled(), Some(true));
@@ -468,11 +467,10 @@ fn paired_phone_can_enable_pause_and_reenable_without_capturing_app_window(
 ) {
     let directory = Directory::new();
     let receiver_directory = directory.0.join("receiver");
-    voicelink_transport::storage::secure_directory(&receiver_directory).unwrap();
+    sayin_transport::storage::secure_directory(&receiver_directory).unwrap();
     {
-        let mut ledger =
-            voicelink_receiver::windows_input::open_ledger(&receiver_directory).unwrap();
-        voicelink_transport::HostIdentity::open(&receiver_directory, 0).unwrap();
+        let mut ledger = sayin_receiver::windows_input::open_ledger(&receiver_directory).unwrap();
+        sayin_transport::HostIdentity::open(&receiver_directory, 0).unwrap();
         ledger
             .provision_device(
                 "12345678-1234-4234-8234-123456789012",
@@ -510,19 +508,18 @@ fn paired_phone_can_enable_pause_and_reenable_without_capturing_app_window(
 
 #[gpui_kit::test]
 fn history_search_copy_filter_and_locale_preserve_original_text(cx: &mut TestAppContext) {
-    use voicelink_receiver::{
+    use sayin_receiver::{
         history::TargetApplication,
         ledger::InputOutcome,
         protocol::{Operation, State, Submit, TextSource},
     };
     let directory = Directory::new();
     let receiver_directory = directory.0.join("receiver");
-    voicelink_transport::storage::secure_directory(&receiver_directory).unwrap();
+    sayin_transport::storage::secure_directory(&receiver_directory).unwrap();
     let original = "原文 Mixed English — must remain unchanged";
     {
-        let mut ledger =
-            voicelink_receiver::windows_input::open_ledger(&receiver_directory).unwrap();
-        voicelink_transport::HostIdentity::open(&receiver_directory, 0).unwrap();
+        let mut ledger = sayin_receiver::windows_input::open_ledger(&receiver_directory).unwrap();
+        sayin_transport::HostIdentity::open(&receiver_directory, 0).unwrap();
         let device = "12345678-1234-4234-8234-123456789012";
         ledger
             .provision_device(device, &[9; 32], String::new())
@@ -612,17 +609,16 @@ fn history_search_copy_filter_and_locale_preserve_original_text(cx: &mut TestApp
 
 #[gpui_kit::test]
 fn uncertain_input_requires_local_checkbox_and_does_not_release_held_text(cx: &mut TestAppContext) {
-    use voicelink_receiver::{
+    use sayin_receiver::{
         ledger::InputOutcome,
         protocol::{Operation, State, Submit, TextSource},
     };
     let directory = Directory::new();
     let receiver_directory = directory.0.join("receiver");
-    voicelink_transport::storage::secure_directory(&receiver_directory).unwrap();
+    sayin_transport::storage::secure_directory(&receiver_directory).unwrap();
     {
-        let mut ledger =
-            voicelink_receiver::windows_input::open_ledger(&receiver_directory).unwrap();
-        voicelink_transport::HostIdentity::open(&receiver_directory, 0).unwrap();
+        let mut ledger = sayin_receiver::windows_input::open_ledger(&receiver_directory).unwrap();
+        sayin_transport::HostIdentity::open(&receiver_directory, 0).unwrap();
         let device = "12345678-1234-4234-8234-123456789012";
         ledger
             .provision_device(device, &[9; 32], String::new())
@@ -744,7 +740,7 @@ fn uncertain_input_requires_local_checkbox_and_does_not_release_held_text(cx: &m
 
 #[gpui_kit::test]
 fn native_close_asks_and_settings_persist_each_close_choice(cx: &mut TestAppContext) {
-    use voicelink_desktop::preferences::CloseBehavior;
+    use sayin_desktop::preferences::CloseBehavior;
     let directory = Directory::new();
     let file = PreferencesFile::in_directory(&directory.0);
     let (_, receiver, cx) = open(cx, file.clone());
@@ -793,18 +789,17 @@ fn native_close_asks_and_settings_persist_each_close_choice(cx: &mut TestAppCont
 fn history_cards_reflow_and_menu_privacy_delete_undo_work_through_controls(
     cx: &mut TestAppContext,
 ) {
-    use voicelink_receiver::{
+    use sayin_receiver::{
         history::TargetApplication,
         ledger::InputOutcome,
         protocol::{Operation, Submit, TextSource},
     };
     let directory = Directory::new();
     let receiver_directory = directory.0.join("receiver");
-    voicelink_transport::storage::secure_directory(&receiver_directory).unwrap();
+    sayin_transport::storage::secure_directory(&receiver_directory).unwrap();
     {
-        let mut ledger =
-            voicelink_receiver::windows_input::open_ledger(&receiver_directory).unwrap();
-        voicelink_transport::HostIdentity::open(&receiver_directory, 0).unwrap();
+        let mut ledger = sayin_receiver::windows_input::open_ledger(&receiver_directory).unwrap();
+        sayin_transport::HostIdentity::open(&receiver_directory, 0).unwrap();
         let device = "12345678-1234-4234-8234-123456789012";
         ledger
             .provision_device(device, &[9; 32], "Test phone".into())

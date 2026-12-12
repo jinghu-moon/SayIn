@@ -1,7 +1,7 @@
 //! Display-only, bounded sampling. No ledger writes or input authorization.
 use super::*;
 use base64::engine::general_purpose::STANDARD;
-use voicelink_receiver::application_icon::ApplicationDisplay;
+use sayin_receiver::application_icon::ApplicationDisplay;
 
 #[derive(Clone, Debug)]
 pub(super) struct Sample {
@@ -31,7 +31,7 @@ pub(super) async fn monitor(shared: Arc<Shared>, mut stop: watch::Receiver<bool>
     let mut clock = tokio::time::interval(Duration::from_millis(500));
     clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     #[cfg(windows)]
-    let mut native = voicelink_receiver::windows_input::ForegroundApplication::default();
+    let mut native = sayin_receiver::windows_input::ForegroundApplication::default();
     loop {
         tokio::select! {
             _ = stop.changed() => return,
@@ -120,7 +120,7 @@ impl Display {
             .filter(|app| app.name.chars().count() <= 96);
         let icon_webp = visible
             .and_then(|app| app.icon_webp.as_ref())
-            .filter(|bytes| bytes.len() <= voicelink_receiver::application_icon::MAX_ICON_BYTES)
+            .filter(|bytes| bytes.len() <= sayin_receiver::application_icon::MAX_ICON_BYTES)
             .map(|bytes| STANDARD.encode(bytes));
         let mut frame = json!({
             "v": 3,

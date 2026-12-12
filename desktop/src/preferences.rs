@@ -1,16 +1,16 @@
 //! One application-owned preferences entity; disk I/O runs off the UI thread.
 use crate::localization::{Catalogs, LanguagePreference, Locale, Message, system_languages};
 use atomic_write_file::AtomicWriteFile;
+use sayin_receiver::windows_delivery::{
+    DeliverySettings, ImageDeliveryMode, SharedDeliverySettings, is_executable_path,
+    same_executable,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
-};
-use voicelink_receiver::windows_delivery::{
-    DeliverySettings, ImageDeliveryMode, SharedDeliverySettings, is_executable_path,
-    same_executable,
 };
 use yue_component::gpui_kit::{AppContext as _, Context, PathPromptOptions, Task};
 
@@ -407,10 +407,10 @@ impl PreferencesState {
     pub fn version(&self) -> String {
         self.catalogs.version(self.locale())
     }
-    pub fn receipt_summary(&self, receipt: &voicelink_receiver::protocol::Receipt) -> String {
+    pub fn receipt_summary(&self, receipt: &sayin_receiver::protocol::Receipt) -> String {
         self.catalogs.receipt_summary(self.locale(), receipt)
     }
-    pub fn receipt_help(&self, receipt: &voicelink_receiver::protocol::Receipt) -> String {
+    pub fn receipt_help(&self, receipt: &sayin_receiver::protocol::Receipt) -> String {
         self.catalogs.receipt_help(self.locale(), receipt)
     }
     pub(crate) fn connected_phone_count(&self, count: usize) -> String {
@@ -519,7 +519,7 @@ mod tests {
     impl Directory {
         fn new() -> Self {
             let path = std::env::temp_dir().join(format!(
-                "voicelink-settings-{}-{}-{}",
+                "sayin-settings-{}-{}-{}",
                 std::process::id(),
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)

@@ -25,7 +25,7 @@ std::string app_reply(const std::string& request, History& history, bool ready, 
     const std::string token = std::to_string(history.generation)+":"+std::to_string(history.next_id);
     const auto base = "{\"protocol\":1,\"revision\":" + json_string(token);
     if (args[0] == "LIST" && args.size() == 1) {
-        std::string out = base + ",\"capture_ready\":" + (ready ? "true" : "false") + ",\"entries\":[";
+        std::string out = base + ",\"entry_actions\":true,\"capture_ready\":" + (ready ? "true" : "false") + ",\"entries\":[";
         bool first = true;
         for (const auto& entry : history.entries()) {
             if (!first) out += ',';
@@ -44,6 +44,13 @@ std::string app_reply(const std::string& request, History& history, bool ready, 
         history.clear();
         persist();
         return "{\"protocol\":1,\"cleared\":true}";
+    }
+    if ((args[0] == "DELETE" || args[0] == "UNDO") && args.size() == 3) {
+        const auto id = number(args[2]);
+        if (args[0] == "DELETE") history.remove(id);
+        else history.undo(id);
+        persist();
+        return app_reply("LIST", history, ready, persist);
     }
     throw Failure("invalid_request");
 }

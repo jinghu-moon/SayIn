@@ -26,7 +26,7 @@ import org.junit.Test
 import org.junit.rules.ExternalResource
 import seeyuer.sayin.asr.*
 import seeyuer.sayin.data.*
-import seeyuer.sayin.designsystem.VoiceLinkTheme
+import seeyuer.sayin.designsystem.SayInTheme
 
 /** Explicit fixture only: native Windows foreground → authenticated TLS → real phone Compose. */
 class ForegroundLiveInstrumentedTest {
@@ -58,7 +58,7 @@ class ForegroundLiveInstrumentedTest {
             override fun getDatabasePath(name: String) = target.getDatabasePath(namespace + name)
             override fun getSharedPreferences(name: String, mode: Int) = target.getSharedPreferences(namespace + name, mode)
         }
-        val repository = VoiceLinkRepository(context, HostDiscovery { _, _ -> emptyList() })
+        val repository = SayInRepository(context, HostDiscovery { _, _ -> emptyList() })
         var session: SpeakSession? = null
         val output = File(target.filesDir, "ui-verification/54-foreground-live.json")
         val ready = File(target.filesDir, "ui-verification/54-foreground-ready")
@@ -71,7 +71,7 @@ class ForegroundLiveInstrumentedTest {
                     SpeakSession(context, TextFieldValue("Foreground display verification"), recognition = Recognition()).also { session = it }
                 }
                 SideEffect { retained.updateReceiver(state) }
-                VoiceLinkTheme { SpeakPage(state, retained, rememberTestPhraseLibrary(), {}, {}) }
+                SayInTheme { SpeakPage(state, retained, rememberTestPhraseLibrary(), {}, {}) }
                 LaunchedEffect(state.foregroundApplication, state.connection, state.paused) {
                     withFrameNanos { }; withFrameNanos { }
                     val pixels = state.foregroundApplication?.icon?.let { bitmap ->
@@ -122,8 +122,8 @@ class ForegroundLiveInstrumentedTest {
         } finally {
             compose.runOnIdle { session?.close() }
             repository.close(); Thread.sleep(200)
-            target.deleteDatabase(namespace + "outbox.db")
-            target.getSharedPreferences(namespace + "paired_host", 0).edit().clear().commit()
+            target.deleteDatabase(namespace + "sayin-outbox.db")
+            target.getSharedPreferences(namespace + "sayin_paired_host", 0).edit().clear().commit()
             ready.delete()
         }
     }

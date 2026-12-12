@@ -1,14 +1,14 @@
 //! Native D3D readback of the production QR element, for scanner regression checks.
 //! Loopback only; no phone approval, no input, disposable identity and invitation.
-use std::{path::PathBuf, sync::Arc, time::Duration};
-use voicelink_desktop::{shell::pairing_qr, theme};
-use voicelink_receiver::{
+use sayin_desktop::{shell::pairing_qr, theme};
+use sayin_receiver::{
     gate::InputGate,
     ledger::{Execution, InputOutcome},
     windows_input::open_ledger,
     worker::{InputAdapter, Receiver},
 };
-use voicelink_transport::{HostIdentity, server::NetworkService, storage::secure_directory};
+use sayin_transport::{HostIdentity, server::NetworkService, storage::secure_directory};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 use yue_component::{
     ThemeMode, current_theme,
     gpui_kit::{
@@ -77,7 +77,7 @@ fn main() {
                     service.open_pairing().await.unwrap();
                     let snapshot = service.snapshot().unwrap();
                     let window = snapshot.window.unwrap();
-                    let invitation = voicelink_pairing::pair_code(
+                    let invitation = sayin_pairing::pair_code(
                         snapshot.address.ip(),
                         snapshot.address.port(),
                         &window.code,

@@ -24,7 +24,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.io.FileInputStream
 import org.junit.Assert.*
 import kotlinx.coroutines.*
-import seeyuer.sayin.data.VoiceLinkRepository
+import seeyuer.sayin.data.SayInRepository
 import seeyuer.sayin.data.HostDiscovery
 import java.util.UUID
 import org.junit.Rule
@@ -37,7 +37,7 @@ import seeyuer.sayin.data.ClientState
 import seeyuer.sayin.data.Connection
 import seeyuer.sayin.data.ComputerKind
 import seeyuer.sayin.data.PairedTarget
-import seeyuer.sayin.designsystem.VoiceLinkTheme
+import seeyuer.sayin.designsystem.SayInTheme
 import top.yukonga.miuix.kmp.basic.Scaffold
 
 /** Production composables, semantic/bounds assertions; no screenshots or real transport/input. */
@@ -65,7 +65,7 @@ class ConnectionPageInstrumentedTest {
         var renamed: Pair<String, String>? = null
         var selected: String? = null
         var keyboard: SoftwareKeyboardController? = null
-        compose.setContent { VoiceLinkTheme { Scaffold {
+        compose.setContent { SayInTheme { Scaffold {
             val controller = LocalSoftwareKeyboardController.current
             SideEffect { keyboard = controller }
             MobileConnectionPage(state,
@@ -115,16 +115,15 @@ class ConnectionPageInstrumentedTest {
         }
     }
 
-    @Test fun firstConnectionShowsThreeStepsAndOnlyExplicitPairClickSubmits() {
+    @Test fun firstConnectionShowsPairingCardAndOnlyExplicitPairClickSubmits() {
         var requests = 0
-        compose.setContent { VoiceLinkTheme { Column {
+        compose.setContent { SayInTheme { Column {
             val state = ClientState(connection = Connection.OFFLINE)
             ConnectionDetails(state, {}, {
                 ConnectionActions(state, {}, { _, _, _ -> requests++ }, {}, { _, _ -> }, {})
             })
         } } }
-        compose.onNodeWithText(text(R.string.connect_step_open)).assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.connect_step_approve)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.connection_first_help)).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.scan_qr)).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.use_pair_code)).performClick()
         compose.onNodeWithTag("computer-address").performTextInput("192.168.1.20:7788")
@@ -137,7 +136,7 @@ class ConnectionPageInstrumentedTest {
     @Test fun approvalHasCancelAndNeverPromisesReadiness() {
         var cancels = 0
         val state = ClientState(connection = Connection.APPROVAL)
-        compose.setContent { VoiceLinkTheme {
+        compose.setContent { SayInTheme {
             ConnectionDetails(state, {}, {
                 ConnectionActions(state, {}, { _, _, _ -> }, { cancels++ }, { _, _ -> }, {})
             })
@@ -152,7 +151,7 @@ class ConnectionPageInstrumentedTest {
     @Test fun desktopStateDrivesSameCardAndCannotBeResumedFromPhone() {
         var state by mutableStateOf(ready())
         var reconnects = 0
-        compose.setContent { VoiceLinkTheme { ConnectionDetails(state, { reconnects++ }, {}) } }
+        compose.setContent { SayInTheme { ConnectionDetails(state, { reconnects++ }) } }
         val cases = listOf(
             ready() to R.string.connect_ready,
             ready().copy(paused = true, pauseReason = "paused") to R.string.receiver_paused,
@@ -172,7 +171,7 @@ class ConnectionPageInstrumentedTest {
     @Test fun automaticReconnectOnlyOffersRetryDuringBackoff() {
         var state by mutableStateOf(ready().copy(connection = Connection.CONNECTING))
         var reconnects = 0
-        compose.setContent { VoiceLinkTheme { ConnectionDetails(state, { reconnects++ }, {}) } }
+        compose.setContent { SayInTheme { ConnectionDetails(state, { reconnects++ }) } }
         compose.onNodeWithTag("connection-retry").assertDoesNotExist()
         compose.runOnIdle { state = state.copy(connection = Connection.OFFLINE, discovering = true) }
         compose.onNodeWithTag("connection-retry").assertDoesNotExist()
@@ -187,13 +186,14 @@ class ConnectionPageInstrumentedTest {
         val state = ready().copy(connection = Connection.OFFLINE)
         var updated: Pair<String, String>? = null
         var forgotten = 0
-        compose.setContent { VoiceLinkTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
-            ConnectionDetails(state, {}, {
+        compose.setContent { SayInTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
+            ConnectionDetails(state, {}, { pairedHelp ->
                 ConnectionActions(state, {}, { _, _, _ -> error("Must not pair") }, {},
-                    { address, port -> updated = address to port }, { forgotten++ })
+                    { address, port -> updated = address to port }, { forgotten++ }, pairedHelp = pairedHelp)
             })
         } } }
-        compose.onNodeWithText(text(R.string.connection_update_address)).performClick()
+        compose.onNodeWithTag("computer-address").assertDoesNotExist()
+        compose.onNodeWithTag("connection-address-row").performClick()
         compose.onNodeWithTag("computer-address").performTextReplacement("192.168.1.21:8899")
         assertNull(updated)
         compose.onNodeWithText(text(R.string.connection_save_address)).performScrollTo().performClick()
@@ -211,7 +211,7 @@ class ConnectionPageInstrumentedTest {
         var permanent by mutableStateOf(false)
         var requests = 0
         var settings = 0
-        compose.setContent { VoiceLinkTheme { PermissionRecovery(R.string.network_permission_denied, R.string.connect_allow_network,
+        compose.setContent { SayInTheme { PermissionRecovery(R.string.network_permission_denied, R.string.connect_allow_network,
             permanent, { requests++ }, { settings++ }) } }
         compose.onNodeWithText(text(R.string.connect_allow_network)).performClick()
         assertEquals(1, requests)
@@ -229,7 +229,7 @@ class ConnectionPageInstrumentedTest {
             CompositionLocalProvider(LocalContext provides isolated) {
                 val session = remember { SpeakSession(isolated, TextFieldValue("Keep this draft"), {}).also { it.selectSource(SpeakInputSource.Keyboard) } }
                 DisposableEffect(session) { onDispose { session.close() } }
-                VoiceLinkTheme { VoiceLinkContent(ready(), session, rememberTestPhraseLibrary(), {}, { _, _ -> }, {}) }
+                SayInTheme { SayInContent(ready(), session, rememberTestPhraseLibrary(), {}, { _, _ -> }, { help, _ -> help() }) }
             }
         }
         compose.onNodeWithTag("nav-Connection").performClick()
@@ -254,7 +254,7 @@ class ConnectionPageInstrumentedTest {
             override fun getSharedPreferences(name: String, mode: Int) = target.getSharedPreferences(namespace + name, mode)
         }
         val permitted = java.util.concurrent.atomic.AtomicBoolean(false)
-        val repo = VoiceLinkRepository(isolated, HostDiscovery { _, _ -> error("Unpaired discovery is forbidden") }, { permitted.get() })
+        val repo = SayInRepository(isolated, HostDiscovery { _, _ -> error("Unpaired discovery is forbidden") }, { permitted.get() })
         suspend fun waitFor(check: (ClientState) -> Boolean) = withTimeout(5000) {
             while (!check(repo.state.value)) delay(20)
         }
@@ -277,11 +277,11 @@ class ConnectionPageInstrumentedTest {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalContext provides english, LocalConfiguration provides configuration,
                 LocalDensity provides Density(density.density, 1.5f)) {
-                VoiceLinkTheme { Box(Modifier.width(320.dp).fillMaxHeight()) {
+                SayInTheme { Box(Modifier.width(320.dp).fillMaxHeight()) {
                     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                         val state = ready().copy(connection = Connection.OFFLINE)
-                        Panel { ConnectionDetails(state, {}, {
-                            ConnectionActions(state, {}, { _, _, _ -> }, {}, { _, _ -> }, {})
+                        Panel { ConnectionDetails(state, {}, { pairedHelp ->
+                            ConnectionActions(state, {}, { _, _, _ -> }, {}, { _, _ -> }, {}, pairedHelp = pairedHelp)
                         }) }
                     }
                 } }

@@ -47,9 +47,11 @@ class LocalAsrReplayInstrumentedTest {
             var source: ReplayAudio? = null
             var raw: String? = null
             var normalized: String? = null
+            var normalizedAt = 0L
             val engine = SpeechRecognition(context, openAudio = { checkNotNull(source) }) { before, after ->
                 raw = before
                 normalized = after
+                normalizedAt = SystemClock.elapsedRealtime()
             }
             engine.localArtifact = { artifact }
             try {
@@ -70,6 +72,7 @@ class LocalAsrReplayInstrumentedTest {
                     source = audio
                     raw = null
                     normalized = null
+                    normalizedAt = 0L
                     val oldSession = engine.state.value.session
                     var firstTextAt = 0L
                     val observe = launch {
@@ -87,10 +90,12 @@ class LocalAsrReplayInstrumentedTest {
                     } finally {
                         observe.cancelAndJoin()
                     }
+                    val finalizedAt = SystemClock.elapsedRealtime()
                     val json = JSONObject()
                         .put("id", id).put("model", modelId).put("model_load_ms", modelLoadMs)
                         .put("first_text_ms", if (firstTextAt > 0) firstTextAt - audio.startMs else JSONObject.NULL)
-                        .put("final_after_stop_ms", if (audio.stopMs.get() > 0) SystemClock.elapsedRealtime() - audio.stopMs.get() else JSONObject.NULL)
+                        .put("final_after_stop_ms", if (audio.stopMs.get() > 0) finalizedAt - audio.stopMs.get() else JSONObject.NULL)
+                        .put("final_after_normalization_ms", if (normalizedAt > 0) finalizedAt - normalizedAt else JSONObject.NULL)
                         .put("captured_ms", audio.capturedMs).put("end", outcome.end?.name ?: JSONObject.NULL)
                         .put("issue", outcome.issue?.name ?: JSONObject.NULL).put("finished", outcome.finished)
                         .put("raw", raw ?: JSONObject.NULL).put("normalized", normalized ?: JSONObject.NULL)

@@ -165,7 +165,7 @@ class ImageInputInstrumentedTest {
                 target.getSharedPreferences(namespace + name, mode)
         }
         val source = File(target.filesDir, "test-images/$namespace").apply { mkdirs() }
-        val repository = VoiceLinkRepository(context, HostDiscovery { _, _ -> emptyList() })
+        val repository = SayInRepository(context, HostDiscovery { _, _ -> emptyList() })
         try {
             suspend fun await(predicate: (ClientState) -> Boolean): ClientState = withTimeout(15_000) {
                 repository.state.first { check(it.storageHealthy); predicate(it) }
@@ -200,11 +200,24 @@ class ImageInputInstrumentedTest {
                 repository.changeImageSelection(selection.revision, action)
 
             if (arguments.getString("fixtureBatchPathReceipt") == "true") {
-                send(pick(listOf(first, second)))
-                val copied = await { it.imageBatch?.stopped == true && it.history.any { row -> row.state == "injected" } }
-                assertEquals(ImageBatchProgress(total = 2, sent = 1, stopped = true), copied.imageBatch)
-                assertEquals(ImageIssue.PATH_COPIED, copied.imageIssue)
-                assertEquals(IMAGE_PATH_COPY_METHOD, copied.history.single().method)
+                send(pick(listOf(first, invalid, third)))
+                val partial = await { it.imageBatch?.pathsCopied == true }
+                assertEquals(ImageBatchProgress(total = 3, sent = 1, stopped = true, savedPaths = 1, pathsCopied = true),
+                    partial.imageBatch)
+                assertEquals(ImageIssue.INVALID, partial.imageIssue)
+
+                send(pick((41..50).map { photo("batch-$it", it) }))
+                val copied = await {
+                    it.imageBatch?.let { progress -> progress.total == 10 && progress.pathsCopied } == true &&
+                        it.history.count { row -> row.kind == "image" && row.state == "injected" } == 11 &&
+                        it.history.count { row -> row.kind == IMAGE_BATCH_FINISH && row.state == "injected" } == 2
+                }
+                assertEquals(ImageBatchProgress(total = 10, sent = 10, savedPaths = 10, pathsCopied = true),
+                    copied.imageBatch)
+                val images = copied.history.filter { it.kind == "image" }.sortedBy { it.order?.toLong() }
+                assertTrue(images.all { it.method == IMAGE_FILE_METHOD && it.executionStage == "file_saved" })
+                assertEquals(listOf(31) + (41..50), images.map { copied.historyImages[it.key]?.width })
+                assertTrue(copied.history.filter { it.kind == IMAGE_BATCH_FINISH }.all { it.historyHidden })
                 return@runBlocking
             }
             val initial = pick(listOf(first, second, third)).imageSelection
@@ -224,7 +237,7 @@ class ImageInputInstrumentedTest {
 
             val beforeAdd = repository.state.value.imageSelection
             change(beforeAdd, ImageSelectionChange.Add(List(8) { first }))
-            assertEquals(beforeAdd, await { it.imageIssue == ImageIssue.INVALID }.imageSelection)
+            assertEquals(beforeAdd, await { it.imageIssue == ImageIssue.SELECTION_LIMIT }.imageSelection)
             change(beforeAdd, ImageSelectionChange.Add(List(7) { first }))
             val full = await { it.imageSelection.items.size == MAX_IMAGE_BATCH_SIZE }.imageSelection
             assertEquals(MAX_IMAGE_BATCH_SIZE, full.items.map { it.id }.distinct().size)
@@ -331,7 +344,7 @@ class ImageInputInstrumentedTest {
                 target.getSharedPreferences(namespace + name, mode)
         }
         val source = File(target.filesDir, "test-images/$namespace").apply { mkdirs() }
-        val repository = VoiceLinkRepository(context, HostDiscovery { _, _ -> emptyList() })
+        val repository = SayInRepository(context, HostDiscovery { _, _ -> emptyList() })
         try {
             suspend fun await(step: String, predicate: (ClientState) -> Boolean): ClientState =
                 kotlinx.coroutines.withTimeoutOrNull(15_000) {
@@ -432,7 +445,7 @@ class ImageInputInstrumentedTest {
             override fun getSharedPreferences(name:String,mode:Int)=target.getSharedPreferences(namespace+name,mode)
         }
         val source=File(target.filesDir,"test-images/${UUID.randomUUID()}.png").apply { parentFile!!.mkdirs();writeBytes(png()) }
-        var repository=VoiceLinkRepository(context,HostDiscovery{_,_->emptyList()})
+        var repository=SayInRepository(context,HostDiscovery{_,_->emptyList()})
         suspend fun waitFor(predicate:(ClientState)->Boolean):ClientState=withTimeout(15000) {
             while(!predicate(repository.state.value)) { check(repository.state.value.storageHealthy);delay(20) }
             repository.state.value
@@ -501,7 +514,7 @@ class ImageInputInstrumentedTest {
                     imageReference=ProtectedStore(context).encrypt(paired.hostId,paired.pairId,
                         pendingDraft.json().toString().toByteArray()),imageByteCount=pendingDraft.metadata.bytes))
             } finally {database.close()}
-            repository=VoiceLinkRepository(context,HostDiscovery{_,_->emptyList()})
+            repository=SayInRepository(context,HostDiscovery{_,_->emptyList()})
             waitFor{it.connection==Connection.OFFLINE};repository.foreground(true)
             val restored=waitFor{it.ready&&!it.recovering&&it.history.any{row->row.id==pendingId&&row.state=="review"}}
             assertEquals(pendingDraft,restored.imageDraft!!.image)
@@ -517,4 +530,4 @@ class ImageInputInstrumentedTest {
     }
 }
 
-internal fun VoiceLinkRepository.selectImage(uri: android.net.Uri) = selectImages(listOf(uri))
+internal fun SayInRepository.selectImage(uri: android.net.Uri) = selectImages(listOf(uri))

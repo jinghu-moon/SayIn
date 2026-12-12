@@ -1,17 +1,17 @@
 # Kotlin 图片通道对照
 
-独立 Kotlin 2.4.21 客户端，实际运行在手机 Android ART 上。WSS/HTTPS 使用项目相同的 OkHttp 5.5.1（实验解析到 Okio 3.18.1），双 raw TLS 使用 Android SSLSocket，原始 QUIC 使用 Kwik 0.12.2 / Agent15 4.0。所有实验编排及发送代码都是 Kotlin；没有 Java 源码客户端。不安装 APK，不读取正式应用、配对、草稿、账本或云服务配置。不是生产图片功能。
+独立 Kotlin 客户端。历史基准记录使用 Kotlin 2.4.21，在手机 Android ART 上运行。WSS/HTTPS 使用项目相同的 OkHttp 5.5.1（实验解析到 Okio 3.18.1），双 raw TLS 使用 Android SSLSocket，原始 QUIC 使用 Kwik 0.12.2 / Agent15 4.0。所有实验编排及发送代码都是 Kotlin；没有 Java 源码客户端。不安装 APK，不读取正式应用、配对、草稿、账本或云服务配置。不是生产图片功能。
 
 ## 构建
 
-在本目录使用项目 Gradle 9.7.0 Wrapper 与 Temurin 25.0.5+8：
+在本目录使用项目 Gradle 9.8.1 Wrapper 与 Temurin 25.0.5+8：
 
 ```powershell
 $env:JAVA_HOME = 'C:/Program Files/Eclipse Adoptium/jdk-25.0.5.8-hotspot'
 & ../../android/gradlew.bat -p . clean dex --console=plain
 ```
 
-`sdkRoot` 默认当前电脑的 Android SDK 路径，可通过 `-PsdkRoot=...` 指定。编译使用 Android 37 API、JVM 17 字节码和 D8；实验实跑 API33。依赖由 `gradle.lockfile` 固定，Kotlin 插件精确指定 2.4.21。仅在明确更新依赖时增加 `--write-locks`。
+`sdkRoot` 默认当前电脑的 Android SDK 路径，可通过 `-PsdkRoot=...` 指定。编译使用 Android 37 API、JVM 17 字节码和 D8 9.4.24，D8 与主工程 AGP 9.4.1 内置版本一致。依赖由 `gradle.lockfile` 固定，Kotlin 插件精确指定 2.5.0。仅在更新依赖时增加 `--write-locks`。
 
 D8 不会自动打包依赖资源；dex 任务合并 `META-INF/services`，保留 Agent15 密钥交换 SPI 描述。不能通过跳过 TLS 或证书校验绕过缺失实现。Kwik/Agent15 属 LGPL-3.0 依赖，仅用于本隔离实验，未加入正式 App；[Kwik 官方仓库及许可证](https://github.com/ptrd/kwik/tree/v0.12.2)。
 

@@ -78,7 +78,7 @@ python scripts/check_desktop_dependencies.py
 ```powershell
 cargo test --workspace --all-targets --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo fmt -p voicelink-desktop -p voicelink-receiver -p voicelink-pairing -p voicelink-transport -- --check
+cargo fmt -p sayin-desktop -p sayin-receiver -p sayin-pairing -p sayin-transport -- --check
 cargo build --workspace --all-targets --locked
 ```
 
@@ -92,7 +92,7 @@ cargo build --workspace --all-targets --locked
 
 ## 2026-11-16：发送预览仅保留在更多菜单
 
-用户反馈草稿卡底部工具栏偶尔出现键盘图标。实际是 `normalization-toggle` 发送预览入口复用了 `VoiceLinkIcon.Input`（键盘图标）：草稿含换行/制表符、发送规范化结果与草稿不同时，宽度达到 360dp 且非忙碌/译文切换状态就动态插入按钮，并影响工具栏分行。这与真正打开键盘的操作无关，图标含义和出现方式均有误导。
+用户反馈草稿卡底部工具栏偶尔出现键盘图标。实际是 `normalization-toggle` 发送预览入口复用了 `SayInIcon.Input`（键盘图标）：草稿含换行/制表符、发送规范化结果与草稿不同时，宽度达到 360dp 且非忙碌/译文切换状态就动态插入按钮，并影响工具栏分行。这与真正打开键盘的操作无关，图标含义和出现方式均有误导。
 
 移除底部预览按钮及其宽度/分行判断，只保留原有「更多」菜单中的预览切换，中文标为「发送预览」，英文为「Preview before sending」；预览状态可从同一菜单返回编辑。语音栏左侧仍负责打开键盘。发送规范化、草稿原文、配对和接收流程不变，完整页与快捷卡共用此修改。
 

@@ -5474,6 +5474,98 @@ dependencies = [
 ]
 
 [[package]]
+name = "sayin-desktop"
+version = "0.1.0"
+dependencies = [
+ "atomic-write-file",
+ "chrono",
+ "directories",
+ "embed-resource",
+ "fluent-bundle",
+ "futures-util",
+ "gpui-base",
+ "gpui-kit",
+ "gpui-pre-windows",
+ "raw-window-handle",
+ "sayin-pairing",
+ "sayin-receiver",
+ "sayin-transport",
+ "serde",
+ "serde_json",
+ "unic-langid",
+ "windows 0.62.2",
+ "yue-component",
+ "zeroize",
+]
+
+[[package]]
+name = "sayin-pairing"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chacha20poly1305",
+ "getrandom 0.4.3",
+ "hkdf 0.13.0",
+ "jni",
+ "pake-cpace",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "sayin-receiver"
+version = "0.1.0"
+dependencies = [
+ "atomic-write-file",
+ "base64 0.22.1",
+ "futures-channel",
+ "getrandom 0.4.3",
+ "hmac 0.13.0",
+ "image",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "uuid",
+ "win-icon-extractor",
+ "windows 0.62.2",
+ "zeroize",
+]
+
+[[package]]
+name = "sayin-transport"
+version = "0.1.0"
+dependencies = [
+ "atomic-write-file",
+ "base64 0.23.1",
+ "futures-channel",
+ "futures-util",
+ "if-addrs",
+ "log",
+ "qrcode",
+ "rcgen",
+ "rustls",
+ "sayin-pairing",
+ "sayin-receiver",
+ "serde",
+ "serde_json",
+ "subtle",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "uuid",
+ "windows 0.62.2",
+ "zeroize",
+]
+
+[[package]]
 name = "schemars"
 version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6696,98 +6788,6 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
-
-[[package]]
-name = "voicelink-desktop"
-version = "0.1.0"
-dependencies = [
- "atomic-write-file",
- "chrono",
- "directories",
- "embed-resource",
- "fluent-bundle",
- "futures-util",
- "gpui-base",
- "gpui-kit",
- "gpui-pre-windows",
- "raw-window-handle",
- "serde",
- "serde_json",
- "unic-langid",
- "voicelink-pairing",
- "voicelink-receiver",
- "voicelink-transport",
- "windows 0.62.2",
- "yue-component",
- "zeroize",
-]
-
-[[package]]
-name = "voicelink-pairing"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "chacha20poly1305",
- "getrandom 0.4.3",
- "hkdf 0.13.0",
- "jni",
- "pake-cpace",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "thiserror 2.0.21",
- "uuid",
- "zeroize",
-]
-
-[[package]]
-name = "voicelink-receiver"
-version = "0.1.0"
-dependencies = [
- "atomic-write-file",
- "base64 0.22.1",
- "futures-channel",
- "getrandom 0.4.3",
- "hmac 0.13.0",
- "image",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "thiserror 2.0.21",
- "uuid",
- "win-icon-extractor",
- "windows 0.62.2",
- "zeroize",
-]
-
-[[package]]
-name = "voicelink-transport"
-version = "0.1.0"
-dependencies = [
- "atomic-write-file",
- "base64 0.23.1",
- "futures-channel",
- "futures-util",
- "if-addrs",
- "log",
- "qrcode",
- "rcgen",
- "rustls",
- "serde",
- "serde_json",
- "subtle",
- "thiserror 2.0.21",
- "time",
- "tokio",
- "tokio-rustls",
- "tokio-tungstenite",
- "uuid",
- "voicelink-pairing",
- "voicelink-receiver",
- "windows 0.62.2",
- "zeroize",
-]
 
 [[package]]
 name = "vswhom"

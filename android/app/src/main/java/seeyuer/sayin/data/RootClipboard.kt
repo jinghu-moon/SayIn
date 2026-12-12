@@ -18,13 +18,20 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 internal data class RootClip(val id: Long, val timestamp: Long, val preview: String)
-internal data class RootClips(val revision: String, val captureReady: Boolean, val entries: List<RootClip>)
+internal data class RootClips(
+    val revision: String,
+    val captureReady: Boolean,
+    val entries: List<RootClip>,
+    val entryActions: Boolean = false,
+)
 internal class RootClipboardFailure(val code: String) : IOException(code)
 
 internal interface RootClipboardAccess {
     suspend fun list(): RootClips
     suspend fun get(snapshot: RootClips, id: Long): String
     suspend fun clear(snapshot: RootClips)
+    suspend fun delete(snapshot: RootClips, id: Long): RootClips = throw RootClipboardFailure("invalid_request")
+    suspend fun undo(snapshot: RootClips, id: Long): RootClips = throw RootClipboardFailure("invalid_request")
 }
 
 /** No Root grant, shell, background service, disk cache, or clipboard reads in the App. */
@@ -44,6 +51,11 @@ internal class RootClipboardClient internal constructor(private val endpoint: St
         val reply = exchange("CLEAR ${snapshot.revision}")
         if (!reply.getBoolean("cleared")) throw RootClipboardFailure("invalid_response")
     }
+    override suspend fun delete(snapshot: RootClips, id: Long): RootClips =
+        RootClipboardProtocol.list(exchange("DELETE ${snapshot.revision} $id"))
+
+    override suspend fun undo(snapshot: RootClips, id: Long): RootClips =
+        RootClipboardProtocol.list(exchange("UNDO ${snapshot.revision} $id"))
 
     private suspend fun exchange(request: String): JSONObject = withTimeout(4_000L) { exchangeFrame(request) }
 
@@ -102,6 +114,6 @@ internal object RootClipboardProtocol {
             RootClip(id, timestamp, preview)
         }
         if (entries.map { it.id }.distinct().size != entries.size || entries.zipWithNext().any { (a,b) -> a.id <= b.id }) throw RootClipboardFailure("invalid_response")
-        return RootClips(revision, json.getBoolean("capture_ready"), entries)
+        return RootClips(revision, json.getBoolean("capture_ready"), entries, json.optBoolean("entry_actions"))
     }
 }

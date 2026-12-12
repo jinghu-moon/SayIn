@@ -34,8 +34,8 @@
 复现命令（从 `desktop/`）：
 
 ```powershell
-cargo test -p voicelink-desktop --lib image_history_previews --locked
-cargo run -p voicelink-desktop --example verify_history_images --locked -- <全新绝对输出目录>
+cargo test -p sayin-desktop --lib image_history_previews --locked
+cargo run -p sayin-desktop --example verify_history_images --locked -- <全新绝对输出目录>
 ```
 
 该例程不启动网络监听、不配对、不写系统剪贴板、不模拟输入，运行后自行退出。其收据为合成测试数据，不代表实际上屏证据。

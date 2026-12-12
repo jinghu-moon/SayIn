@@ -31,7 +31,7 @@
 本地原型已实际验证：
 
 - 7 项纯测试通过，含透明 PNG、JPEG、EXIF 旋转、APNG、畸形与预算前置拒绝。
-- `cargo run -p voicelink-receiver --example image_input_fixture -- --run` 通过。程序只向自己的临时 RichEdit 窗口提交两次真实 Ctrl+V；RTF 中图片从 0 → 1 → 2，文本长度仅增加图片占位符，没有额外 Enter。
+- `cargo run -p sayin-receiver --example image_input_fixture -- --run` 通过。程序只向自己的临时 RichEdit 窗口提交两次真实 Ctrl+V；RTF 中图片从 0 → 1 → 2，文本长度仅增加图片占位符，没有额外 Enter。
 - PNG/DIBV5 实际剪贴板字节一致；Windows 历史/云排除标记存在。拒绝授权、剪贴板忙的有界超时、重试时取消和内容序列替换均不触发额外粘贴。
 
 RichEdit 将图片存为轻量图形，不能用 OLE `GetObjectCount()` 判断是否插入。本原型以导出的 RTF `pict` 数量和文本长度验证实际文档内容，未用 SendInput 返回值代替结果。无需因此增加 CF_DIB 回退。
@@ -118,7 +118,7 @@ Android 新增纯 Kotlin 元数据/块编码及私有资源文件基础。图片
 
 ### 解锁后的阶段 3 验收
 
-用户确认解锁后，实际重跑 `cargo run -p voicelink-receiver --example native_input_fixture --locked -- --image`，生产 DPAPI 资源读取 → 持久收据 → NativeInput → 真实系统剪贴板/一次 Ctrl+V 全链路通过。独立临时 RichEdit 最终恰有一张图片、保留原有前缀、无额外 Enter；同 ID 再次 submit 返回旧终态，退出时再次检查仍只有一张。执行目标 PID 与历史一致。
+用户确认解锁后，实际重跑 `cargo run -p sayin-receiver --example native_input_fixture --locked -- --image`，生产 DPAPI 资源读取 → 持久收据 → NativeInput → 真实系统剪贴板/一次 Ctrl+V 全链路通过。独立临时 RichEdit 最终恰有一张图片、保留原有前缀、无额外 Enter；同 ID 再次 submit 返回旧终态，退出时再次检查仍只有一张。执行目标 PID 与历史一致。
 
 随后不带 `--image` 重跑同一个 example，真实 EDIT 精确收到中文、emoji 和字面 `{ENTER}`，前缀保留、无追加回车、同 ID 不再输入。未访问正式身份、配对、历史或日常目标应用。与前述最终 135 项桌面自动测试、Clippy、包限定格式、构建、i18n/依赖检查共同满足阶段 3 门槛。
 

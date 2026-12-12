@@ -22,7 +22,7 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import seeyuer.sayin.R
-import seeyuer.sayin.designsystem.VoiceLinkTheme
+import seeyuer.sayin.designsystem.SayInTheme
 import seeyuer.sayin.ui.MobileHistoryPage
 import top.yukonga.miuix.kmp.basic.Scaffold
 import java.io.File
@@ -156,10 +156,10 @@ class LanOrderingInstrumentedTest {
                 target.getSharedPreferences(namespace + name, mode)
         }
         val queried = Channel<String>(4)
-        val repository = VoiceLinkRepository(context, HostDiscovery { _, _ -> emptyList() },
+        val repository = SayInRepository(context, HostDiscovery { _, _ -> emptyList() },
             queryCompleted = { check(queried.trySend(it).isSuccess) })
         fun persisted(id: String): List<String?> =
-            SQLiteDatabase.openDatabase(context.getDatabasePath("outbox.db").path, null,
+            SQLiteDatabase.openDatabase(context.getDatabasePath("sayin-outbox.db").path, null,
                 SQLiteDatabase.OPEN_READONLY).use { database ->
                 database.rawQuery(
                     "SELECT state, requestRev, `order`, method, executionStage, confirmed, reason FROM outbox WHERE id=?",
@@ -174,7 +174,7 @@ class LanOrderingInstrumentedTest {
         try {
             compose.setContent {
                 val state by repository.state.collectAsState()
-                VoiceLinkTheme {
+                SayInTheme {
                     Scaffold { MobileHistoryPage(state, action = repository::action) }
                 }
             }
@@ -237,17 +237,17 @@ class LanOrderingInstrumentedTest {
             )
         } finally {
             repository.close()
-            target.deleteDatabase(namespace + "outbox.db")
-            target.deleteSharedPreferences(namespace + "paired_host")
+            target.deleteDatabase(namespace + "sayin-outbox.db")
+            target.deleteSharedPreferences(namespace + "sayin_paired_host")
             File(target.noBackupFilesDir, "images/${namespace}outbox").deleteRecursively()
         }
     }
 }
 
-private suspend fun VoiceLinkRepository.awaitLan(condition: (ClientState) -> Boolean) =
+private suspend fun SayInRepository.awaitLan(condition: (ClientState) -> Boolean) =
     withTimeout(18_000) { state.first { check(it.storageHealthy) { "LAN repository storage failed (connection=${it.connection}, paired=${it.paired})" }; condition(it) } }
 
-private fun runLanCase(name: String, exercise: suspend (VoiceLinkRepository, Channel<String>) -> JSONObject) = runBlocking {
+private fun runLanCase(name: String, exercise: suspend (SayInRepository, Channel<String>) -> JSONObject) = runBlocking {
     val args = InstrumentationRegistry.getArguments()
     check(args.getString("lanScenario") == name)
     val target = InstrumentationRegistry.getInstrumentation().targetContext
@@ -262,7 +262,7 @@ private fun runLanCase(name: String, exercise: suspend (VoiceLinkRepository, Cha
             target.getSharedPreferences(namespace + name, mode)
     }
     val queried = Channel<String>(8)
-    val repository = VoiceLinkRepository(context, HostDiscovery { _, _ -> emptyList() },
+    val repository = SayInRepository(context, HostDiscovery { _, _ -> emptyList() },
         draftStore = SpeakingDraftStore(context, namespace),
         textTiming = { _, stage, _ -> android.util.Log.i("SayInLanTest", "$name text $stage") },
         queryCompleted = { check(queried.trySend(it).isSuccess) })
@@ -281,8 +281,8 @@ private fun runLanCase(name: String, exercise: suspend (VoiceLinkRepository, Cha
         File(target.getExternalFilesDir(null), checkNotNull(args.getString("resultFile"))).writeText(report.toString(2))
     } finally {
         repository.close()
-        target.deleteDatabase(namespace + "outbox.db")
-        target.deleteSharedPreferences(namespace + "paired_host")
+        target.deleteDatabase(namespace + "sayin-outbox.db")
+        target.deleteSharedPreferences(namespace + "sayin_paired_host")
         java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
             .deleteEntry("sayin.speaking.v1$namespace")
     }

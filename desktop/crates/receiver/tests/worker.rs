@@ -2,6 +2,13 @@
 mod manual_clock;
 
 use manual_clock::ManualClock;
+use sayin_receiver::{
+    Error, Result,
+    gate::InputGate,
+    ledger::{Execution, InputOutcome, Ledger, Protector, Session},
+    protocol::{Operation, State, Submit, TextSource},
+    worker::{InputAdapter, Receiver},
+};
 use std::{
     fs,
     future::Future,
@@ -13,13 +20,6 @@ use std::{
     time::{Duration, Instant},
 };
 use uuid::Uuid;
-use voicelink_receiver::{
-    Error, Result,
-    gate::InputGate,
-    ledger::{Execution, InputOutcome, Ledger, Protector, Session},
-    protocol::{Operation, State, Submit, TextSource},
-    worker::{InputAdapter, Receiver},
-};
 use zeroize::Zeroizing;
 
 struct WakeThread(thread::Thread);
@@ -72,7 +72,7 @@ impl Protector for BlockingProtector {
 struct Directory(PathBuf);
 impl Directory {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("voicelink-worker-{}", Uuid::new_v4()));
+        let path = std::env::temp_dir().join(format!("sayin-worker-{}", Uuid::new_v4()));
         fs::create_dir(&path).unwrap();
         Self(path)
     }
@@ -274,7 +274,7 @@ fn network_loss_cannot_erase_uncertainty_or_authorize_review() {
 
 #[test]
 fn prepared_application_is_durable_before_native_execution() {
-    use voicelink_receiver::history::{HistoryQuery, TargetApplication};
+    use sayin_receiver::history::{HistoryQuery, TargetApplication};
     struct ObservedAdapter {
         path: PathBuf,
         target: TargetApplication,
@@ -323,7 +323,7 @@ fn prepared_application_is_durable_before_native_execution() {
 
 #[test]
 fn automatic_text_executes_only_in_the_requested_application() {
-    use voicelink_receiver::{application_icon::ApplicationDisplay, history::TargetApplication};
+    use sayin_receiver::{application_icon::ApplicationDisplay, history::TargetApplication};
 
     struct Editor;
     impl InputAdapter for Editor {
@@ -453,8 +453,7 @@ fn held_head_expires_without_control_traffic_then_fresh_text_executes() {
     assert_eq!(receipt.st, State::Expired);
     assert_eq!(receipt.reason.as_deref(), Some("hold_expired"));
     assert_eq!(*calls.lock().unwrap(), [second.id]);
-    let history =
-        wait(receiver.history(voicelink_receiver::history::HistoryQuery::default())).unwrap();
+    let history = wait(receiver.history(sayin_receiver::history::HistoryQuery::default())).unwrap();
     let expired = history
         .entries
         .iter()

@@ -26,7 +26,7 @@ import org.junit.rules.ExternalResource
 import seeyuer.sayin.R
 import seeyuer.sayin.asr.*
 import seeyuer.sayin.data.*
-import seeyuer.sayin.designsystem.VoiceLinkTheme
+import seeyuer.sayin.designsystem.SayInTheme
 import seeyuer.sayin.translation.*
 import seeyuer.sayin.ui.settings.TranslationModelSettingsContent
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -68,7 +68,7 @@ class TranslationUiInstrumentedTest {
                     }
                     SpeakSession(isolated, recognition = Recognition(), translator = Engine()).also { session = it }
                 }
-                VoiceLinkTheme { Scaffold { TranslationModelSettingsContent(retained) {} } }
+                SayInTheme { Scaffold { TranslationModelSettingsContent(retained) {} } }
             }
             compose.onNodeWithTag("translation-swap").assertIsNotEnabled()
             compose.onNodeWithTag("translation-source").performClick()
@@ -124,7 +124,7 @@ class TranslationUiInstrumentedTest {
                         it.updateReceiver(ClientState(connection = Connection.ONLINE, address = "127.0.0.1", paired = true, active = true, paused = false, target = "target"))
                     }
                 }
-                VoiceLinkTheme {
+                SayInTheme {
                     Box(Modifier.size(360.dp, if (quick) 400.dp else 680.dp)) {
                         SpeakPage(retained.receiver, retained, rememberTestPhraseLibrary(),
                             { if (retained.markSubmitted()) sends++ }, {},

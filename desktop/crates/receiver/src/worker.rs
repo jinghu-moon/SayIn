@@ -58,21 +58,35 @@ enum Work {
     Prepare(Execution),
     Execute(Execution),
     #[cfg(windows)]
-    Clear(
+    TargetAction(
         Execution,
-        crate::windows_clear::PreparedClear,
+        Box<PreparedTargetAction>,
+        Instant,
         u64,
         [Arc<AtomicBool>; 2],
     ),
 }
 
 #[cfg(windows)]
-struct ClearTicket {
+enum PreparedTargetAction {
+    Clear(crate::windows_clear::PreparedClear),
+    Submit(crate::windows_submit::PreparedSubmit),
+}
+
+/// Lifetime of one desktop input-action ticket, measured from preflight.
+#[cfg(windows)]
+const TARGET_TICKET_TTL: Duration = Duration::from_secs(15);
+
+#[cfg(windows)]
+struct TargetActionTicket {
     session: String,
+    id: String,
+    action: crate::protocol::TargetAction,
     revision: String,
     token: String,
     generation: u64,
-    prepared: crate::windows_clear::PreparedClear,
+    expires: Instant,
+    prepared: PreparedTargetAction,
 }
 
 impl Work {
@@ -80,7 +94,7 @@ impl Work {
         match self {
             Work::Prepare(job) | Work::Execute(job) => job,
             #[cfg(windows)]
-            Work::Clear(job, ..) => job,
+            Work::TargetAction(job, ..) => job,
         }
     }
 }
@@ -93,7 +107,7 @@ struct Coordinator {
     shutting_down: bool,
     observers: Vec<notifications::Sender<()>>,
     #[cfg(windows)]
-    clear_ticket: Option<ClearTicket>,
+    target_ticket: Option<TargetActionTicket>,
 }
 
 impl Coordinator {
@@ -156,7 +170,7 @@ impl Drop for Handle {
         }
         let sender = self.sender.clone();
         let _ = thread::Builder::new()
-            .name("voicelink-stop".into())
+            .name("sayin-stop".into())
             .spawn(move || {
                 let _ = sender.send(Command::Shutdown(None));
             });
@@ -180,7 +194,7 @@ impl Receiver {
         let input_paused = paused.clone();
         let results = sender.clone();
         thread::Builder::new()
-            .name("voicelink-input".into())
+            .name("sayin-input".into())
             .spawn(move || {
                 while let Ok(work) = jobs.recv() {
                     let job = match work {
@@ -217,9 +231,24 @@ impl Receiver {
                         }
                         Work::Execute(job) => job,
                         #[cfg(windows)]
-                        Work::Clear(job, prepared, generation, ended) => {
-                            let outcome =
-                                prepared.execute(job.id(), &input_paused, generation, &ended);
+                        Work::TargetAction(job, prepared, expires, generation, ended) => {
+                            let outcome = match *prepared {
+                                PreparedTargetAction::Clear(clear) => clear.execute(
+                                    job.id(),
+                                    expires,
+                                    &input_paused,
+                                    generation,
+                                    &ended,
+                                ),
+                                PreparedTargetAction::Submit(submit) => {
+                                    submit.execute(expires, || {
+                                        input_paused.snapshot() == generation
+                                            && ended
+                                                .iter()
+                                                .all(|flag| !flag.load(Ordering::Acquire))
+                                    })
+                                }
+                            };
                             if results.send(Command::Finished(job, outcome)).is_err() {
                                 break;
                             }
@@ -259,10 +288,10 @@ impl Receiver {
                 }
             })?;
         let coordinator_paused = paused.clone();
-        thread::Builder::new().name("voicelink-ledger".into()).spawn(move || {
+        thread::Builder::new().name("sayin-ledger".into()).spawn(move || {
             let mut owner = Coordinator { ledger, paused: coordinator_paused, input, in_flight:false, shutting_down:false, observers:Vec::new(),
                 #[cfg(windows)]
-                clear_ticket: None,
+                target_ticket: None,
             };
             let mut pending = None;
             let mut shutdown_reply=None;
@@ -439,7 +468,7 @@ impl Receiver {
                 .into_iter()
                 .find(|e| e.receipt.order == order.to_string())
                 .and_then(|e| {
-                    if let Some(crate::protocol::Operation::Image { image }) = e.operation {
+                    if let Some(crate::protocol::Operation::Image { image, .. }) = e.operation {
                         Some((e.device, image))
                     } else {
                         None
@@ -493,11 +522,12 @@ impl Receiver {
             match error {
                 mpsc::TrySendError::Full(command) => {
                     let queue = self.handle.sender.clone();
-                    if let Err(error) = thread::Builder::new()
-                        .name("voicelink-shutdown".into())
-                        .spawn(move || {
-                            let _ = queue.send(command);
-                        })
+                    if let Err(error) =
+                        thread::Builder::new()
+                            .name("sayin-shutdown".into())
+                            .spawn(move || {
+                                let _ = queue.send(command);
+                            })
                     {
                         self.handle.closed.store(false, Ordering::Release);
                         return Err(error.into());
@@ -575,7 +605,12 @@ impl Receiver {
     }
 
     #[cfg(windows)]
-    pub async fn prepare_clear(&self, session: Session) -> Result<(String, String)> {
+    pub async fn prepare_target_action(
+        &self,
+        action: crate::protocol::TargetAction,
+        session: Session,
+        id: String,
+    ) -> Result<(String, String)> {
         if !self.supports_clear_target() {
             return Err(Error::Protocol("CLEAR_UNSUPPORTED"));
         }
@@ -585,7 +620,7 @@ impl Receiver {
                 if owner.paused.is_paused() || owner.shutting_down {
                     return Err(Error::Protocol("CLEAR_PAUSED"));
                 }
-                owner.clear_ticket = None;
+                owner.target_ticket = None;
                 Ok((
                     owner.ledger.clear_scope(&owner_session)?.state_rev,
                     owner.paused.snapshot(),
@@ -594,11 +629,25 @@ impl Receiver {
             .await?;
         let (response, wait) = oneshot::channel();
         thread::Builder::new()
-            .name("sayin-clear-prepare".into())
+            .name("sayin-target-action-prepare".into())
             .spawn(move || {
-                let _ = response.send(crate::windows_clear::prepare());
+                use crate::protocol::TargetAction;
+                let prepared = match action {
+                    TargetAction::Clear => crate::windows_clear::prepare().map(|clear| {
+                        let application = clear.application.clone();
+                        (PreparedTargetAction::Clear(clear), application)
+                    }),
+                    TargetAction::Submit => crate::windows_submit::prepare().map(|submit| {
+                        let application = submit.application.clone();
+                        (PreparedTargetAction::Submit(submit), application)
+                    }),
+                };
+                let _ =
+                    response.send(prepared.map(|(prepared, name)| {
+                        (prepared, name, Instant::now() + TARGET_TICKET_TTL)
+                    }));
             })?;
-        let prepared = wait.await.map_err(|_| Error::Unavailable)??;
+        let (prepared, application, expires) = wait.await.map_err(|_| Error::Unavailable)??;
         self.call(move |owner| {
             if owner.paused.snapshot() != generation
                 || owner.ledger.clear_scope(&session)?.state_rev != revision
@@ -606,12 +655,14 @@ impl Receiver {
                 return Err(Error::Protocol("CLEAR_CHANGED"));
             }
             let token = uuid::Uuid::new_v4().to_string();
-            let application = prepared.application.clone();
-            owner.clear_ticket = Some(ClearTicket {
+            owner.target_ticket = Some(TargetActionTicket {
                 session: session.id().into(),
+                id,
+                action,
                 revision,
                 token: token.clone(),
                 generation,
+                expires,
                 prepared,
             });
             Ok((token, application))
@@ -620,8 +671,9 @@ impl Receiver {
     }
 
     #[cfg(windows)]
-    pub async fn commit_clear(
+    pub async fn commit_target_action(
         &self,
+        action: crate::protocol::TargetAction,
         session: Session,
         id: String,
         token: String,
@@ -629,32 +681,49 @@ impl Receiver {
     ) -> Result<Receipt> {
         crate::protocol::validate_uuid(&token)?;
         self.mutate(move |owner| {
-            if let Some(receipt) = owner.ledger.previous_clear(&session, &id, Some(&token))? {
+            if let Some(receipt) =
+                owner
+                    .ledger
+                    .previous_target_action(action, &session, &id, Some(&token))?
+            {
                 return Ok(receipt);
             }
             if owner.in_flight {
                 return Err(Error::Protocol("CLEAR_BUSY"));
             }
             let ticket = owner
-                .clear_ticket
+                .target_ticket
                 .as_ref()
-                .filter(|ticket| ticket.session == session.id() && ticket.token == token)
+                .filter(|ticket| {
+                    ticket.session == session.id()
+                        && ticket.token == token
+                        && ticket.id == id
+                        && ticket.action == action
+                })
                 .ok_or(Error::Protocol("CLEAR_CHANGED"))?;
             if ticket.generation != owner.paused.snapshot()
-                || ticket.prepared.expired()
+                || Instant::now() >= ticket.expires
                 || disconnected.load(Ordering::Acquire)
                 || owner.shutting_down
             {
                 return Err(Error::Protocol("CLEAR_CHANGED"));
             }
-            let ticket = owner.clear_ticket.take().expect("matched clear ticket");
-            let job = owner
-                .ledger
-                .begin_clear(&session, id.clone(), &token, &ticket.revision)?;
+            let ticket = owner
+                .target_ticket
+                .take()
+                .expect("matched target action ticket");
+            let job = owner.ledger.begin_target_action(
+                action,
+                &session,
+                id.clone(),
+                &token,
+                &ticket.revision,
+            )?;
             owner.in_flight = true;
-            if let Err(error) = owner.input.try_send(Work::Clear(
+            if let Err(error) = owner.input.try_send(Work::TargetAction(
                 job,
-                ticket.prepared,
+                Box::new(ticket.prepared),
+                ticket.expires,
                 ticket.generation,
                 [disconnected, session.ended()],
             )) {
@@ -673,16 +742,25 @@ impl Receiver {
             }
             owner
                 .ledger
-                .previous_clear(&session, &id, None)?
+                .previous_target_action(action, &session, &id, None)?
                 .ok_or(Error::Unavailable)
         })
         .await
     }
 
     #[cfg(windows)]
-    pub async fn query_clear(&self, session: Session, id: String) -> Result<Option<Receipt>> {
-        self.call(move |owner| owner.ledger.previous_clear(&session, &id, None))
-            .await
+    pub async fn query_target_action(
+        &self,
+        action: crate::protocol::TargetAction,
+        session: Session,
+        id: String,
+    ) -> Result<Option<Receipt>> {
+        self.call(move |owner| {
+            owner
+                .ledger
+                .previous_target_action(action, &session, &id, None)
+        })
+        .await
     }
     pub fn image_store(&self) -> Option<crate::images::storage::ImageStore> {
         self.handle.image_store.clone()

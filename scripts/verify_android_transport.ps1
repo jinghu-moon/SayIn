@@ -36,9 +36,9 @@ if (!$SkipBuild) {
     Invoke-Checked { & (Join-Path $PSScriptRoot 'gradle.ps1') '-Psayin.instrumentationBuildType=imageTest' :app:assembleImageTest :app:assembleImageTestAndroidTest }
     Push-Location (Join-Path $projectRoot 'desktop')
     try {
-        if ($NativeBatch -or $NativeText) { Invoke-Checked { cargo build --release -p voicelink-receiver --example native_input_fixture -p voicelink-transport --example android_fixture --locked } }
-        elseif ($ControlPerformance) { Invoke-Checked { cargo build --release -p voicelink-transport --example android_fixture --locked } }
-        else { Invoke-Checked { cargo build -p voicelink-transport --example android_fixture --locked } }
+        if ($NativeBatch -or $NativeText) { Invoke-Checked { cargo build --release -p sayin-receiver --example native_input_fixture -p sayin-transport --example android_fixture --locked } }
+        elseif ($ControlPerformance) { Invoke-Checked { cargo build --release -p sayin-transport --example android_fixture --locked } }
+        else { Invoke-Checked { cargo build -p sayin-transport --example android_fixture --locked } }
     } finally { Pop-Location }
 }
 $metadata = Get-Content (Join-Path $projectRoot 'android/app/build/outputs/apk/imageTest/output-metadata.json') -Raw | ConvertFrom-Json
@@ -66,10 +66,10 @@ $testClass = if ($ControlPerformance) { 'seeyuer.sayin.data.ControlPerformanceIn
     elseif ($ImageBatch) { 'seeyuer.sayin.data.ImageInputInstrumentedTest#batchSubmitsInOrderAndStopsAtInvalidSecondImage' }
     else { 'seeyuer.sayin.data.ImageInputInstrumentedTest' }
 $suiteName = if ($FullSuite) { 'text-and-ui' } else { $testClass }
-$expectedTextUiTests = 221
+$expectedTextUiTests = 219
 $expectedImageTests = 7
 $expectedTests = if ($FullSuite) { $expectedTextUiTests } elseif ($TransportOnly -or $HotTargets -or $ImageBatch -or $ControlPerformance -or $MissingReceipt -or $PairReplacement -or $PairReplacementExpiry) { 1 } else { $expectedImageTests }
-$expectedCalls = if ($HotTargets -or $ControlPerformance) { 0 } elseif ($PairReplacement -or $PairReplacementExpiry -or $BatchPathReceipt -or $BatchInterruption) { 1 } elseif ($ImageBatch) { 3 } elseif ($FullSuite -or $TransportOnly) { 2 } else { 1 }
+$expectedCalls = if ($HotTargets -or $ControlPerformance) { 0 } elseif ($BatchPathReceipt) { 13 } elseif ($PairReplacement -or $PairReplacementExpiry -or $BatchInterruption) { 1 } elseif ($ImageBatch) { 3 } elseif ($FullSuite -or $TransportOnly) { 2 } else { 1 }
 try {
     $leaseAcquired = $lease.WaitOne(0)
     if (!$leaseAcquired) { throw 'Another SayIn device verification is active; run serially.' }
@@ -188,7 +188,7 @@ try {
     if ($FullSuite) { $arguments += @('-e', 'notAnnotation', 'seeyuer.sayin.ui.RootHelperDeviceTest') }
     # Pairing invitations and active-device gates are single-use state. The
     # image data suite gets its own fresh desktop identity, not a reset gate.
-    if ($FullSuite) { $arguments += @('-e', 'notClass', 'seeyuer.sayin.asr.LocalAsrReplayInstrumentedTest,seeyuer.sayin.asr.DoubaoLiveInstrumentedTest,seeyuer.sayin.asr.QwenLiveInstrumentedTest,seeyuer.sayin.data.DiscoveryInstrumentedTest,seeyuer.sayin.data.ImageInputInstrumentedTest,seeyuer.sayin.data.ImagePerformanceInstrumentedTest,seeyuer.sayin.data.ImagePauseInstrumentedTest,seeyuer.sayin.data.ControlPerformanceInstrumentedTest,seeyuer.sayin.data.LanOrderingInstrumentedTest,seeyuer.sayin.data.LanReceiptInstrumentedTest,seeyuer.sayin.data.TwoPhonesInstrumentedTest,seeyuer.sayin.data.PlatformNetworkInstrumentedTest,seeyuer.sayin.data.UpgradeInstrumentedTest,seeyuer.sayin.data.ConfigurationUpgradeInstrumentedTest,seeyuer.sayin.ui.TranslationNativeInstrumentedTest,seeyuer.sayin.ui.ForegroundLiveInstrumentedTest') }
+    if ($FullSuite) { $arguments += @('-e', 'notClass', 'seeyuer.sayin.asr.LocalAsrReplayInstrumentedTest,seeyuer.sayin.asr.PunctuationBenchmarkInstrumentedTest,seeyuer.sayin.asr.DoubaoLiveInstrumentedTest,seeyuer.sayin.asr.QwenLiveInstrumentedTest,seeyuer.sayin.data.DiscoveryInstrumentedTest,seeyuer.sayin.data.ImageInputInstrumentedTest,seeyuer.sayin.data.ImagePerformanceInstrumentedTest,seeyuer.sayin.data.ImagePauseInstrumentedTest,seeyuer.sayin.data.ControlPerformanceInstrumentedTest,seeyuer.sayin.data.LanOrderingInstrumentedTest,seeyuer.sayin.data.LanReceiptInstrumentedTest,seeyuer.sayin.data.TwoPhonesInstrumentedTest,seeyuer.sayin.data.PlatformNetworkInstrumentedTest,seeyuer.sayin.data.UpgradeInstrumentedTest,seeyuer.sayin.data.ConfigurationUpgradeInstrumentedTest,seeyuer.sayin.ui.TranslationNativeInstrumentedTest,seeyuer.sayin.ui.ForegroundLiveInstrumentedTest') }
     else { $arguments += @('-e', 'class', $testClass) }
     if ($ImageBatch) { $arguments += @('-e', 'fixtureImageBatch', 'true') }
     if ($MissingReceipt) { $arguments += @('-e', 'fixtureMissingReceipt', 'true') }
@@ -264,8 +264,19 @@ try {
         if ($calls.native_input_calls -ne $expectedCalls -or $calls.fake_input_calls -ne 0) { throw 'Unexpected native input call count.' }
         if ($BatchPathReceipt) {
             $exports = @(Get-ChildItem -LiteralPath (Join-Path $fixtureDirectory 'exports') -File)
-            if ($exports.Count -ne 1 -or $exports[0].Length -le 0 -or (Get-Clipboard -Raw) -cne $exports[0].FullName) {
-                throw 'Expected exactly one exported image and its path on the Windows clipboard.'
+            $byWidth = @{}
+            if ($exports.Count -ne 11) { throw 'Expected one partial export and ten full batch exports.' }
+            Add-Type -AssemblyName System.Drawing
+            foreach ($export in $exports) {
+                $bitmap = [System.Drawing.Image]::FromFile($export.FullName)
+                try {
+                    if ($bitmap.Height -ne 32 -or $byWidth.ContainsKey($bitmap.Width)) { throw 'Unexpected exported image dimensions.' }
+                    $byWidth[$bitmap.Width] = $export.FullName
+                } finally { $bitmap.Dispose() }
+            }
+            $expectedPaths = (41..50 | ForEach-Object { '"' + $byWidth[$_] + '"' }) -join ' '
+            if (!$byWidth.ContainsKey(31) -or (Get-Clipboard -Raw) -cne $expectedPaths) {
+                throw 'The clipboard did not contain the ten full batch paths in selection order.'
             }
             $window = Get-Content (Join-Path $fixtureDirectory 'target/window.json') -Raw | ConvertFrom-Json
             $target = Get-Process -Id $window.pid

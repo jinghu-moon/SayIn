@@ -27,7 +27,7 @@ import org.junit.rules.ExternalResource
 import seeyuer.sayin.R
 import seeyuer.sayin.asr.*
 import seeyuer.sayin.data.*
-import seeyuer.sayin.designsystem.VoiceLinkTheme
+import seeyuer.sayin.designsystem.SayInTheme
 
 class SpeakInformationInstrumentedTest {
     private lateinit var session: SpeakSession
@@ -82,7 +82,7 @@ class SpeakInformationInstrumentedTest {
                 }
                 val density = LocalDensity.current
                 CompositionLocalProvider(LocalDensity provides Density(density.density, scale)) {
-                    VoiceLinkTheme(dark = dark) {
+                    SayInTheme(dark = dark) {
                         Box(Modifier.size(width.dp, height.dp)) {
                             SpeakPage(receiver, session, rememberTestPhraseLibrary(), {}, {}, quick = quick)
                         }

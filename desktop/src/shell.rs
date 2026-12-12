@@ -5,7 +5,7 @@ use crate::{
     reception::{ReceptionPhase, ReceptionState, ReviewScope},
     theme,
 };
-use voicelink_receiver::windows_delivery::ImageDeliveryMode;
+use sayin_receiver::windows_delivery::ImageDeliveryMode;
 use yue_component::gpui_kit::base::{
     Tab, TabDescriptor, TabPanel, Tabs, TabsController, TabsSnapshot, TestSupportExt as _,
 };

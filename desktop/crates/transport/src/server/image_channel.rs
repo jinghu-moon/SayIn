@@ -1,13 +1,13 @@
 //! On-demand image WSS. A separate TLS connection cannot create a session.
 use super::*;
-use std::sync::atomic::{AtomicBool, Ordering};
-use voicelink_receiver::{
+use sayin_receiver::{
     images::{
         ImageMetadata, ImageReference,
         wire::{Upload, UploadScope},
     },
     windows_input::Dpapi,
 };
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(super) struct Binding {
     session: Session,
@@ -209,7 +209,7 @@ async fn transfer(
                                 let device=binding.session.device().to_owned();
                                 let resource=tokio::task::spawn_blocking(move || {let _permit=permit;store.prepare(&device,metadata,&bytes,&Dpapi)}).await.map_err(|_|Error::Protocol("IMAGE_PREPARE"))??;
                                 let valid=scope(shared,binding).await.is_ok_and(|scope|scope==*initial);
-                                let registered=if valid {shared.receiver.register_image(binding.session.clone(),initial.clone(),resource.clone(),Arc::new(voicelink_receiver::images::ImageAuthorization::new(binding.alive.clone()))).await} else {Err(voicelink_receiver::Error::Protocol("IMAGE_SCOPE"))};
+                                let registered=if valid {shared.receiver.register_image(binding.session.clone(),initial.clone(),resource.clone(),Arc::new(sayin_receiver::images::ImageAuthorization::new(binding.alive.clone()))).await} else {Err(sayin_receiver::Error::Protocol("IMAGE_SCOPE"))};
                                 registered?;
                                 #[cfg(windows)]
                                 if log::log_enabled!(target: "sayin_image_registration", log::Level::Trace) {

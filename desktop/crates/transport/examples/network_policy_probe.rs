@@ -1,17 +1,17 @@
 //! Local policy diagnostic: closed pairing window, refusing input, ephemeral storage/ports.
 //! Does not change network profiles or firewall rules, and never approves a phone.
-use std::time::{Duration, Instant};
-use uuid::Uuid;
-use voicelink_receiver::{
+use sayin_receiver::{
     gate::InputGate,
     ledger::{Execution, InputOutcome},
     windows_input::open_ledger,
     worker::{InputAdapter, Receiver},
 };
-use voicelink_transport::{
+use sayin_transport::{
     HostIdentity, interfaces::available_interfaces, server::NetworkService,
     storage::secure_directory,
 };
+use std::time::{Duration, Instant};
+use uuid::Uuid;
 
 struct RefuseInput;
 impl InputAdapter for RefuseInput {
@@ -33,8 +33,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         assert!(default_permitted);
         let binding = interface.binding()?;
         binding.validate()?;
-        let directory =
-            std::env::temp_dir().join(format!("voicelink-policy-probe-{}", Uuid::new_v4()));
+        let directory = std::env::temp_dir().join(format!("sayin-policy-probe-{}", Uuid::new_v4()));
         secure_directory(&directory)?;
         let receiver = Receiver::start(open_ledger(&directory)?, RefuseInput)?;
         let identity = HostIdentity::open(&directory, 0)?;

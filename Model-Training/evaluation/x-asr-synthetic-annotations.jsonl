@@ -1,0 +1,24 @@
+{"id":"Q-D01","focus":"clauses","text":"唯一推迟到四点，我3点半再联系你，现在先把资料看一遍","expected":"唯一推迟到四点，我3点半再联系你，现在先把资料看一遍。"}
+{"id":"Q-D02","focus":"clauses","text":"我先去取快递，去玩顺路买点晚饭","expected":"我先去取快递，去玩顺路买点晚饭。"}
+{"id":"Q-D03","focus":"clauses","text":"方才那般车没赶上，我坐下一班，可能要晚10分钟","expected":"方才那般车没赶上，我坐下一班，可能要晚10分钟。"}
+{"id":"Q-D04","focus":"clauses","text":"王冠那条消息发错了，我们还是周五下午见","expected":"王冠那条消息发错了，我们还是周五下午见。"}
+{"id":"Q-D05","focus":"clauses","text":"物件已经完成，在安装失败了。我先查设备日志","expected":"物件已经完成，在安装失败了。我先查设备日志。"}
+{"id":"Q-D06","focus":"clauses","text":"玉兰也打开始有点卡，窗口缩小后右边的按钮也不见了","expected":"玉兰也打开始有点卡，窗口缩小后右边的按钮也不见了。","alternatives":["玉兰也打开始有点卡，窗口缩小后，右边的按钮也不见了。"]}
+{"id":"Q-D07","focus":"clauses","text":"先把标题放到左边，再把间距调小，如果文字被截断，又把间距改回来","expected":"先把标题放到左边，再把间距调小，如果文字被截断，又把间距改回来。"}
+{"id":"Q-D08","focus":"clauses","text":"打开D盘的S Y N目录，检查里面的配置文件","expected":"打开D盘的S Y N目录，检查里面的配置文件。"}
+{"id":"Q-D09","focus":"question","text":"这张截图应该放到哪里","expected":"这张截图应该放到哪里？"}
+{"id":"Q-D10","focus":"question","text":"我们先打包还是先提交","expected":"我们先打包还是先提交？","alternatives":["我们先打包，还是先提交？"]}
+{"id":"Q-D11","focus":"question","text":"你今天准备关电脑吗","expected":"你今天准备关电脑吗？"}
+{"id":"Q-D12","focus":"question","text":"王才更新的是哪个g l d案例版本","expected":"王才更新的是哪个g l d案例版本？"}
+{"id":"Q-D13","focus":"question","text":"设备已经重新连上了吗？连上以后把这段话发过去","expected":"设备已经重新连上了吗？连上以后把这段话发过去。"}
+{"id":"Q-D14","focus":"technical","text":"我用的是P Y T U R C H二点十五点零，这台机器支持四月","expected":"我用的是P Y T U R C H二点十五点零，这台机器支持四月。"}
+{"id":"Q-D15","focus":"technical","text":"你只用一九二点0.2点八，端口是8080，连上之后看状态蓝","expected":"你只用一九二点0.2点八，端口是8080，连上之后看状态蓝。"}
+{"id":"Q-D16","focus":"technical","text":"KTP显示timeout，切换网络之后容易出现","expected":"KTP显示timeout，切换网络之后容易出现。"}
+{"id":"Q-D17","focus":"technical","text":"Android上能看到连接状态，Windows上还没有收到消息","expected":"Android上能看到连接状态，Windows上还没有收到消息。"}
+{"id":"Q-D18","focus":"technical","text":"卡片间距塑到八D P，诊断器高度保留四十八T P","expected":"卡片间距塑到八D P，诊断器高度保留四十八T P。"}
+{"id":"Q-D19","focus":"fragment","text":"手机连接超时日志","expected":"手机连接超时日志"}
+{"id":"Q-D20","focus":"fragment","text":"我太人过历史","expected":"我太人过历史"}
+{"id":"Q-D21","focus":"fragment","text":"R E D M i k四实测试版","expected":"R E D M i k四实测试版"}
+{"id":"Q-D22","focus":"unfinished","text":"如果中午之前还是没有","expected":"如果中午之前还是没有"}
+{"id":"Q-D23","focus":"unfinished","text":"我这边准备先把拿个","expected":"我这边准备先把拿个"}
+{"id":"Q-D24","focus":"prosody","text":"你今天去公司","expected":"你今天去公司"}

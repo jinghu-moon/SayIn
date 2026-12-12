@@ -24,7 +24,31 @@ bool History::add(const Clip& clip) {
 }
 void History::clear() {
     if (generation == UINT64_MAX) throw Failure("generation_exhausted");
-    ++generation; entries_.clear(); // Keep the source timestamp barrier across restart.
+    ++generation; entries_.clear(); removed_.reset(); // Keep the source timestamp barrier across restart.
+}
+void History::remove(uint64_t id) {
+    const auto entry = std::find_if(entries_.begin(), entries_.end(), [&](const Entry& e) { return e.id == id; });
+    if (entry == entries_.end()) throw Failure("entry_missing");
+    if (generation == UINT64_MAX) throw Failure("generation_exhausted");
+    removed_ = std::move(*entry);
+    entries_.erase(entry);
+    undo_until_ = std::chrono::steady_clock::now() + std::chrono::seconds(6);
+    ++generation;
+}
+void History::undo(uint64_t id) {
+    if (!removed_ || removed_->id != id || std::chrono::steady_clock::now() >= undo_until_)
+        throw Failure("entry_missing");
+    const auto& entry = *removed_;
+    if (std::any_of(entries_.begin(), entries_.end(), [&](const Entry& e) { return e.text == entry.text; }))
+        throw Failure("entry_missing");
+    size_t bytes = entry.text.size();
+    for (const auto& existing : entries_) bytes += existing.text.size();
+    if (entries_.size() == kMaxEntries || bytes > kMaxBytes) throw Failure("history_full");
+    if (generation == UINT64_MAX) throw Failure("generation_exhausted");
+    const auto position = std::find_if(entries_.begin(), entries_.end(), [&](const Entry& e) { return e.id < id; });
+    entries_.insert(position, std::move(*removed_));
+    removed_.reset();
+    ++generation;
 }
 std::vector<uint8_t> History::encode() const {
     std::vector<uint8_t> bytes{'S','I','H','1'};

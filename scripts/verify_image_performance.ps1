@@ -50,7 +50,7 @@ function Measure-PhoneClock {
 if (!$SkipBuild) {
     Checked { & (Join-Path $PSScriptRoot 'gradle.ps1') '-Psayin.instrumentationBuildType=imageTest' :app:assembleImageTest :app:assembleImageTestAndroidTest }
     Push-Location (Join-Path $projectRoot 'desktop')
-    try { Checked { cargo build --release -p voicelink-receiver --example native_input_fixture -p voicelink-transport --example android_fixture --locked } } finally { Pop-Location }
+    try { Checked { cargo build --release -p sayin-receiver --example native_input_fixture -p sayin-transport --example android_fixture --locked } } finally { Pop-Location }
 }
 $metadata = Get-Content (Join-Path $projectRoot 'android/app/build/outputs/apk/imageTest/output-metadata.json') -Raw | ConvertFrom-Json
 if ($metadata.applicationId -ne 'seeyuer.sayin.imagetest') { throw 'Refusing the daily application' }

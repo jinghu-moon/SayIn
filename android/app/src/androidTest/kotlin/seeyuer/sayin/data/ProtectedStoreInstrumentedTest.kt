@@ -28,7 +28,7 @@ class ProtectedStoreInstrumentedTest {
         val rejected = UUID.randomUUID().toString()
         val value = JSONObject().put("host_id", host).put("pair_id", pair)
             .put("token", UUID.randomUUID().toString())
-        val preferences = context.getSharedPreferences("paired_host", Context.MODE_PRIVATE)
+        val preferences = context.getSharedPreferences("sayin_paired_host", Context.MODE_PRIVATE)
         try {
             ProtectedStore(context).saveCandidate(value)
             val reopened = ProtectedStore(context)
@@ -50,7 +50,7 @@ class ProtectedStoreInstrumentedTest {
                 assertEquals(pair, ProtectedStore(context).load()!!.getString("pair_id"))
             } finally {
                 val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-                keys.deleteEntry("voicelink.private.v3.${otherHost.replace('-', '_')}.${rejected.replace('-', '_')}")
+                keys.deleteEntry("sayin.private.v3.${otherHost.replace('-', '_')}.${rejected.replace('-', '_')}")
             }
 
             val originalHistory = byteArrayOf(3, 2, 1)
@@ -67,12 +67,12 @@ class ProtectedStoreInstrumentedTest {
                 assertArrayEquals(originalHistory, reopened.decrypt(host, pair, encryptedHistory))
             } finally {
                 val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-                keys.deleteEntry("voicelink.private.v3.${host.replace('-', '_')}.${replacement.replace('-', '_')}")
+                keys.deleteEntry("sayin.private.v3.${host.replace('-', '_')}.${replacement.replace('-', '_')}")
             }
         } finally {
             val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-            keys.deleteEntry("voicelink.private.v3.${host.replace('-', '_')}.${pair.replace('-', '_')}")
-            target.deleteSharedPreferences(namespace + "paired_host")
+            keys.deleteEntry("sayin.private.v3.${host.replace('-', '_')}.${pair.replace('-', '_')}")
+            target.deleteSharedPreferences(namespace + "sayin_paired_host")
         }
     }
 
@@ -84,9 +84,9 @@ class ProtectedStoreInstrumentedTest {
             override fun getSharedPreferences(name: String, mode: Int) =
                 target.getSharedPreferences(namespace + name, mode)
         }
-        val preferences = context.getSharedPreferences("paired_host", Context.MODE_PRIVATE)
+        val preferences = context.getSharedPreferences("sayin_paired_host", Context.MODE_PRIVATE)
         val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        val legacyAlias = "voicelink.private.v1"
+        val legacyAlias = "sayin.private.v1"
         val hadLegacyKey = keys.containsAlias(legacyAlias)
         val legacyKey = keys.getKey(legacyAlias, null) as? SecretKey ?: KeyGenerator.getInstance("AES", "AndroidKeyStore").run {
             init(KeyGenParameterSpec.Builder(legacyAlias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
@@ -105,14 +105,14 @@ class ProtectedStoreInstrumentedTest {
         val secondHost = UUID.randomUUID().toString()
         val secondPair = UUID.randomUUID().toString()
         fun alias(hostId: String, pairId: String) =
-            "voicelink.private.v3.${hostId.replace('-', '_')}.${pairId.replace('-', '_')}"
+            "sayin.private.v3.${hostId.replace('-', '_')}.${pairId.replace('-', '_')}"
         try {
             val identity = JSONObject().put("host_id", host).put("device_id", pair)
             val original = byteArrayOf(1, 2, 3)
-            val oldText = sealLegacy("VoiceLink/private/v1", original)
+            val oldText = sealLegacy("SayIn/private/v1", original)
             val oldImage = sealLegacy("SayIn/image/v1", original)
             assertTrue(preferences.edit().putString("identity",
-                encode(sealLegacy("VoiceLink/private/v1", identity.toString().toByteArray()))).commit())
+                encode(sealLegacy("SayIn/private/v1", identity.toString().toByteArray()))).commit())
             val store = ProtectedStore(context)
             assertEquals(pair, store.load()!!.getString("device_id"))
             val second = JSONObject().put("host_id", secondHost).put("pair_id", secondPair)
@@ -131,7 +131,7 @@ class ProtectedStoreInstrumentedTest {
             keys.deleteEntry(alias(host, pair))
             keys.deleteEntry(alias(secondHost, secondPair))
             if (!hadLegacyKey) keys.deleteEntry(legacyAlias)
-            target.deleteSharedPreferences(namespace + "paired_host")
+            target.deleteSharedPreferences(namespace + "sayin_paired_host")
         }
     }
 }

@@ -1,5 +1,13 @@
 //! Opt-in verification with disposable EDIT, RichEdit or Windows Terminal windows.
 //! Image and fast-paste modes use the system clipboard. No production data or network is used.
+use sayin_receiver::{
+    gate::InputGate,
+    ledger::{Execution, InputOutcome, InputWindow},
+    protocol::{Operation, State, Submit, TextSource},
+    windows_delivery::{DeliverySettings, ImageDeliveryMode},
+    windows_input::{NativeInput, open_ledger},
+    worker::{InputAdapter, Receiver},
+};
 use std::{
     future::Future,
     path::Path,
@@ -9,14 +17,6 @@ use std::{
     time::{Duration, Instant},
 };
 use uuid::Uuid;
-use voicelink_receiver::{
-    gate::InputGate,
-    ledger::{Execution, InputOutcome, InputWindow},
-    protocol::{Operation, State, Submit, TextSource},
-    windows_delivery::{DeliverySettings, ImageDeliveryMode},
-    windows_input::{NativeInput, open_ledger},
-    worker::{InputAdapter, Receiver},
-};
 use windows::{
     Win32::{
         Foundation::{HGLOBAL, LPARAM, WPARAM},
@@ -481,7 +481,7 @@ impl InputAdapter for FixtureInput {
         );
         result
     }
-    fn prepared_application(&self) -> Option<voicelink_receiver::history::TargetApplication> {
+    fn prepared_application(&self) -> Option<sayin_receiver::history::TargetApplication> {
         self.native.prepared_application()
     }
     fn prepared_window(&self) -> Option<InputWindow> {
@@ -521,7 +521,7 @@ fn verify(
         serde_json::from_slice(&std::fs::read(directory.join("window.json"))?)?;
     assert_eq!(window["pid"], child_pid);
     let mut ledger = open_ledger(&directory.join("ledger"))?;
-    let store = voicelink_receiver::images::storage::ImageStore::open(
+    let store = sayin_receiver::images::storage::ImageStore::open(
         &directory.join("images"),
         &Uuid::new_v4().to_string(),
     )?;
@@ -567,14 +567,14 @@ fn verify(
             .target
             .unwrap();
         let op = if is_image {
-            use voicelink_receiver::images::{
+            use sayin_receiver::images::{
                 ImageAuthorization, ImageMetadata, ImageMime, digest, wire::UploadScope,
             };
             let bytes = if let Some(path) = image_path {
                 use std::io::Read as _;
                 let mut bytes = Vec::new();
                 std::fs::File::open(path)?
-                    .take(voicelink_receiver::images::MAX_IMAGE_BYTES as u64 + 1)
+                    .take(sayin_receiver::images::MAX_IMAGE_BYTES as u64 + 1)
                     .read_to_end(&mut bytes)?;
                 bytes
             } else {
@@ -583,7 +583,7 @@ fn verify(
                     .write_to(&mut bytes, image::ImageFormat::Png)?;
                 bytes.into_inner()
             };
-            let decoded = voicelink_receiver::images::payload::prepare(&bytes)?;
+            let decoded = sayin_receiver::images::payload::prepare(&bytes)?;
             let (width, height) = (decoded.width, decoded.height);
             drop(decoded);
             let mime = if bytes.starts_with(&[137, 80, 78, 71]) {
@@ -601,7 +601,7 @@ fn verify(
                     sha256: digest(&bytes),
                 },
                 &bytes,
-                &voicelink_receiver::windows_input::Dpapi,
+                &sayin_receiver::windows_input::Dpapi,
             )?;
             let image = resource.image().clone();
             let state = wait(receiver.state())?;
@@ -618,7 +618,7 @@ fn verify(
                     std::sync::atomic::AtomicBool::new(true),
                 ))),
             ))?;
-            Operation::Image { image }
+            Operation::Image { image, batch: None }
         } else {
             Operation::Text {
                 text: text_mode.text().into(),
@@ -659,7 +659,7 @@ fn verify(
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        if let Operation::Image { image } = &operation.op {
+        if let Operation::Image { image, .. } = &operation.op {
             let paths = std::fs::read_dir(directory.join("exports"))?
                 .collect::<std::io::Result<Vec<_>>>()?;
             assert_eq!(paths.len(), 1);
@@ -857,7 +857,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if is_image || text_mode == TextMode::FastPaste {
         require_empty_clipboard()?;
     }
-    let directory = std::env::temp_dir().join(format!("voicelink-real-edit-{}", Uuid::new_v4()));
+    let directory = std::env::temp_dir().join(format!("sayin-real-edit-{}", Uuid::new_v4()));
     std::fs::create_dir_all(directory.join("ledger"))?;
     if arguments.get(1).is_some_and(|arg| arg == "--terminal") {
         let result = verify_terminal(&directory);

@@ -50,7 +50,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import seeyuer.sayin.R
-import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
+import seeyuer.sayin.designsystem.icon.SayInIcon
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -226,11 +226,11 @@ internal fun ImageLightbox(
                     }
                 }.semantics { this[ImageZoomSemantics] = zoom }.testTag("image-lightbox-gestures"))
             IconButton(::close, Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp).size(48.dp), enabled = !closing) {
-                Icon(VoiceLinkIcon.Close.vector, stringResource(R.string.image_close), Modifier.size(24.dp), tint = Color.White)
+                Icon(SayInIcon.Close.vector, stringResource(R.string.image_close), Modifier.size(24.dp), tint = Color.White)
             }
             if (onEdit != null && image != null) IconButton({ onEdit(PhotoFrame(image, shownRect())) },
                 Modifier.align(Alignment.TopStart).statusBarsPadding().padding(12.dp).size(48.dp), enabled = !closing) {
-                Icon(VoiceLinkIcon.PhotoEdit.vector, stringResource(R.string.image_editor_edit), Modifier.size(24.dp), tint = Color.White)
+                Icon(SayInIcon.Pencil.vector, stringResource(R.string.image_editor_edit), Modifier.size(24.dp), tint = Color.White)
             }
         }
     }

@@ -24,7 +24,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import seeyuer.sayin.asr.*
 import seeyuer.sayin.data.*
-import seeyuer.sayin.designsystem.VoiceLinkTheme
+import seeyuer.sayin.designsystem.SayInTheme
 import seeyuer.sayin.ui.assist.*
 import java.io.IOException
 import java.util.UUID
@@ -60,7 +60,7 @@ class AssistPanelLayoutInstrumentedTest {
             CompositionLocalProvider(LocalContext provides context,
                 LocalDensity provides Density(density.density * densityMultiplier, scale),
                 LocalRootClipboardClient provides client) {
-                VoiceLinkTheme {
+                SayInTheme {
                     val session = remember { SpeakSession(context, recognition = LayoutRecognition()) }
                     DisposableEffect(session) { onDispose { session.close() } }
                     val storage = remember { MemoryPhraseStorage(PhraseLibraryState(1,
@@ -76,60 +76,57 @@ class AssistPanelLayoutInstrumentedTest {
         }
     }
 
-    private fun footer(tag: String): androidx.compose.ui.geometry.Rect {
+    private fun toolbarAction(tag: String): androidx.compose.ui.geometry.Rect {
         compose.waitUntil(10_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
         val node = compose.onNodeWithTag(tag).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         val bounds = node.fetchSemanticsNode().boundsInRoot
         val panel = compose.onNodeWithTag("assist-panel").fetchSemanticsNode().boundsInRoot
-        val density = compose.activity.resources.displayMetrics.density
-        val nav = ViewCompat.getRootWindowInsets(compose.activity.window.decorView)
-            ?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
-        val displayHeight = compose.activity.window.decorView.height
-        assertTrue("Footer must fit entirely inside the panel", bounds.bottom <= panel.bottom + 1)
-        assertTrue("Footer must clear navigation and its 12dp gap",
-            bounds.bottom <= displayHeight - nav - 12 * density + 1)
+        assertTrue("Toolbar must fit entirely inside the panel", bounds.top >= panel.top && bounds.bottom <= panel.bottom)
+        assertTrue("Clear action belongs to the header", bounds.bottom <= panel.top + panel.height / 2)
+        assertEquals(0f, panel.left, 1f)
+        assertEquals(compose.activity.window.decorView.width.toFloat(), panel.right, 1f)
         return bounds
     }
 
     @RootHelperDeviceTest
-    @Test fun moduleFooterStaysAboveNavigationWhileListScrolls() {
+    @Test fun moduleToolbarStaysFixedWhileListScrolls() {
         mount()
-        val before = footer("root-clipboard-clear")
+        val before = toolbarAction("root-clipboard-clear")
         compose.onNodeWithTag("root-clipboard-list").performScrollToIndex(49)
-        val after = footer("root-clipboard-clear")
+        val after = toolbarAction("root-clipboard-clear")
         assertEquals(before.bottom, after.bottom, 1f)
         assertEquals(before.height, after.height, 1f)
     }
 
     @RootHelperDeviceTest
-    @Test fun moduleAndPhraseFootersSharePositionAtLargeFont() {
+    @Test fun moduleAndPhraseToolbarsSharePositionAtLargeFont() {
         paused = true
         mount(scale = 2f)
-        val module = footer("root-clipboard-clear")
+        val module = toolbarAction("root-clipboard-clear")
         compose.onNodeWithTag("assist-tab-phrases").performClick()
-        val phrase = footer("assist-clear")
+        val phrase = toolbarAction("assist-clear")
         assertEquals(module.bottom, phrase.bottom, 1f)
         assertEquals(module.height, phrase.height, 1f)
         compose.onNodeWithTag("assist-phrase-list").performScrollToIndex(49)
-        assertEquals(phrase.bottom, footer("assist-clear").bottom, 1f)
+        assertEquals(phrase.bottom, toolbarAction("assist-clear").bottom, 1f)
     }
 
     @RootHelperDeviceTest
-    @Test fun ordinaryAndPhraseFootersStayInsideSafeArea() {
+    @Test fun ordinaryAndPhraseToolbarsStayInsidePanel() {
         mount(module = false, scale = 2f)
-        val ordinary = footer("assist-clear")
+        val ordinary = toolbarAction("assist-clear")
         compose.onNodeWithTag("assist-tab-phrases").performClick()
-        assertEquals(ordinary.bottom, footer("assist-clear").bottom, 1f)
+        assertEquals(ordinary.bottom, toolbarAction("assist-clear").bottom, 1f)
     }
 
     @RootHelperDeviceTest
-    @Test fun narrowPanelKeepsBothFootersFullyVisible() {
+    @Test fun narrowPanelKeepsBothToolbarsFullyVisible() {
         // K40's 360dp viewport becomes 320dp without changing system density.
         paused = true
         mount(scale = 1.5f, densityMultiplier = 1.125f)
-        val module = footer("root-clipboard-clear")
+        val module = toolbarAction("root-clipboard-clear")
         compose.onNodeWithTag("assist-tab-phrases").performClick()
-        assertEquals(module.bottom, footer("assist-clear").bottom, 1f)
+        assertEquals(module.bottom, toolbarAction("assist-clear").bottom, 1f)
     }
 }
 

@@ -9,7 +9,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerInputScope
-import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.positionChanged
 import seeyuer.sayin.imageeditor.math.RotationMath
 import seeyuer.sayin.imageeditor.math.ViewportTransform
@@ -27,7 +26,7 @@ import kotlin.math.hypot
 enum class ResizeHandle {
     TopLeft, TopRight, BottomLeft, BottomRight,
     Top, Bottom, Left, Right,
-    Body,
+    Body, ArrowStart, ArrowEnd,
 }
 
 interface EditorGestureHost {
@@ -42,20 +41,24 @@ interface EditorGestureHost {
     val interaction: ActiveInteractionState
     val layerCache: EditorLayerCache
     val handleHitRadiusPx: Float
+    val selectionSlopPx: Float
     val minStrokeSamplePx: Float
 
     fun nextOpId(): Long
     fun onCommitSpec(next: ImageEditSpec)
     fun onTransformChanged(scale: Float, pan: Offset)
+    fun onTextRequested(position: Offset, original: EditOp.Text? = null)
+    fun onEffectSelected(op: EditOp?)
     fun onHapticFeedback()
 }
 
 private enum class GesturePhase {
+    ArrowDrawing,
+    TextPlacement,
     BrushDrawing,
     MosaicDrawing,
     RectCreating,
-    RedactMoving,
-    RedactResizing,
+    EffectDragging,
     CropDragging,
     PinchZooming,
     Ignored,
@@ -75,14 +78,28 @@ suspend fun PointerInputScope.handleEditorGestures(host: EditorGestureHost) {
         var activeHandle: ResizeHandle? = null
         val dragOriginScreen = downPos
         var initialRectInRot = NormalizedRect.Full
-        var initialRedactOp: EditOp.RedactRect? = null
         var lastSampleScreen = downPos
+        var moved = false
+        val inside = transform.cropScreenRect.contains(downPos) && transform.viewportRect.contains(downPos)
+        val selected = spec.ops.firstOrNull { it.id == interaction.selectedEffectId }
+        val selectedHandle = selected?.takeIf { tool != EditorTool.Crop && inside }
+            ?.let { transform.effectHandle(it, downPos, host.handleHitRadiusPx) }
+        val hit = if (tool != EditorTool.Crop && inside) {
+            transform.hitEffect(spec.ops, downPos, host.selectionSlopPx, host.mosaicMode == MosaicMode.Eraser && tool == EditorTool.Mosaic)
+        } else null
+        val editing = selected?.takeIf { selectedHandle != null || (hit?.id == it.id && it.strokePoints == null) }
 
-        when (tool) {
+
+        if (editing != null) {
+            phase = GesturePhase.EffectDragging
+            activeHandle = selectedHandle ?: ResizeHandle.Body
+        } else when (tool) {
+            EditorTool.Arrow -> if (inside) phase = GesturePhase.ArrowDrawing
+            EditorTool.Text -> if (inside) phase = GesturePhase.TextPlacement
+
             EditorTool.Brush -> {
-                if (transform.cropScreenRect.contains(downPos)) {
+                if (inside) {
                     phase = GesturePhase.BrushDrawing
-                    interaction.selectedRedactId = null
                     interaction.activeBrushColorArgb = host.activeColorArgb
                     interaction.activeBrushWidthRatio = host.brushWidthRatio
                     interaction.isDrawingBrush = true
@@ -92,8 +109,7 @@ suspend fun PointerInputScope.handleEditorGestures(host: EditorGestureHost) {
             }
 
             EditorTool.Mosaic -> {
-                if (transform.cropScreenRect.contains(downPos)) {
-                    interaction.selectedRedactId = null
+                if (inside) {
                     when (host.mosaicMode) {
                         MosaicMode.Brush, MosaicMode.Eraser -> {
                             phase = GesturePhase.MosaicDrawing
@@ -119,25 +135,13 @@ suspend fun PointerInputScope.handleEditorGestures(host: EditorGestureHost) {
             }
 
             EditorTool.RedactRect -> {
-                val hitResult = hitTestRedactRects(spec, interaction.selectedRedactId, downPos, transform, host.handleHitRadiusPx)
-                if (hitResult != null) {
-                    val (op, handle) = hitResult
-                    interaction.selectedRedactId = op.id
-                    initialRedactOp = op
-                    initialRectInRot = RotationMath.srcRectToRotRect(op.rect, transform.turns)
-                    activeHandle = handle
-                    phase = if (handle == ResizeHandle.Body) GesturePhase.RedactMoving else GesturePhase.RedactResizing
-                    host.onHapticFeedback()
-                } else {
-                    interaction.selectedRedactId = null
-                    if (transform.cropScreenRect.contains(downPos)) {
-                        phase = GesturePhase.RectCreating
-                        interaction.draftRectIsMosaic = false
-                        interaction.draftRectColorArgb = host.activeColorArgb
-                        val p = transform.screenToSrcNorm(downPos, clampToCrop = true)
-                        interaction.draftRectInSrc = NormalizedRect(p.x, p.y, p.x, p.y)
-                        interaction.invalidateDraw()
-                    }
+                if (inside) {
+                    phase = GesturePhase.RectCreating
+                    interaction.draftRectIsMosaic = false
+                    interaction.draftRectColorArgb = host.activeColorArgb
+                    val p = transform.screenToSrcNorm(downPos, clampToCrop = true)
+                    interaction.draftRectInSrc = NormalizedRect(p.x, p.y, p.x, p.y)
+                    interaction.invalidateDraw()
                 }
             }
 
@@ -152,237 +156,230 @@ suspend fun PointerInputScope.handleEditorGestures(host: EditorGestureHost) {
             }
         }
 
-        try {
-            if (phase != GesturePhase.Ignored) {
-                interaction.isInteracting = true
+        if (phase != GesturePhase.Ignored) {
+            interaction.isInteracting = true
+        }
+
+        while (true) {
+            val event: PointerEvent = awaitPointerEvent()
+            val pressedChanges = event.changes.filter { it.pressed }
+
+            if (pressedChanges.size >= 2 && tool != EditorTool.Crop) {
+                if (phase != GesturePhase.PinchZooming) {
+                    if (phase == GesturePhase.MosaicDrawing || interaction.effectOverride is EditOp.MosaicOp.Rect) {
+                        host.layerCache.rebuildMosaic(spec.ops)
+                    }
+                    interaction.cancelActiveStroke()
+                    phase = GesturePhase.PinchZooming
+                    interaction.isInteracting = true
+                }
+                val zoom = event.calculateZoom()
+                val pan = event.calculatePan()
+                val centroid = event.calculateCentroid(useCurrent = true)
+                if (zoom != 1f || pan != Offset.Zero) {
+                    val (nextScale, nextPan) = host.transform.applyZoomAndPan(centroid, zoom, pan)
+                    host.onTransformChanged(nextScale, nextPan)
+                }
+                pressedChanges.forEach { if (it.positionChanged()) it.consume() }
+                continue
             }
 
-            while (true) {
-                val event: PointerEvent = awaitPointerEvent()
-                val pressedChanges = event.changes.filter { it.pressed }
+            if (pressedChanges.isEmpty()) break
 
-                if (pressedChanges.size >= 2) {
-                    if (phase != GesturePhase.PinchZooming) {
-                        if (phase == GesturePhase.MosaicDrawing) {
-                            host.layerCache.rebuildMosaic(spec)
-                        }
-                        interaction.cancelActiveStroke()
-                        phase = GesturePhase.PinchZooming
-                        interaction.isInteracting = true
-                    }
-                    val zoom = event.calculateZoom()
-                    val pan = event.calculatePan()
-                    val centroid = event.calculateCentroid(useCurrent = true)
-                    if (zoom != 1f || pan != Offset.Zero) {
-                        val (nextScale, nextPan) = host.transform.applyZoomAndPan(centroid, zoom, pan)
-                        host.onTransformChanged(nextScale, nextPan)
-                    }
-                    pressedChanges.forEach { if (it.positionChanged()) it.consume() }
-                    continue
-                }
-
-                if (pressedChanges.isEmpty()) {
-                    if (event.changes.none { it.changedToUpIgnoreConsumed() }) return@awaitEachGesture
-                    break
-                }
-
-                val change = pressedChanges.first()
-                if (!change.positionChanged()) continue
-                change.consume()
-
-                when (phase) {
-                    GesturePhase.BrushDrawing -> {
-                        for (hist in change.historical) {
-                            if (distance(hist.position, lastSampleScreen) >= host.minStrokeSamplePx) {
-                                val p = host.transform.screenToSrcNorm(hist.position, clampToCrop = true)
-                                interaction.appendStrokePoint(p.x, p.y, host.layerCache.workWidth.toFloat(), host.layerCache.workHeight.toFloat())
-                                lastSampleScreen = hist.position
-                            }
-                        }
-                        if (distance(change.position, lastSampleScreen) >= host.minStrokeSamplePx) {
-                            val p = host.transform.screenToSrcNorm(change.position, clampToCrop = true)
-                            interaction.appendStrokePoint(p.x, p.y, host.layerCache.workWidth.toFloat(), host.layerCache.workHeight.toFloat())
-                            lastSampleScreen = change.position
-                        }
-                    }
-
-                    GesturePhase.MosaicDrawing -> {
-                        val isEraser = host.mosaicMode == MosaicMode.Eraser
-                        val sampleStep = host.minStrokeSamplePx
-                        for (hist in change.historical) {
-                            if (distance(hist.position, lastSampleScreen) >= sampleStep) {
-                                val p = host.transform.screenToSrcNorm(hist.position, clampToCrop = true)
-                                interaction.appendStrokePoint(p.x, p.y, host.layerCache.mosaicWidth.toFloat(), host.layerCache.mosaicHeight.toFloat())
-                                host.layerCache.appendRealtimeMosaicStroke(p.x, p.y, host.mosaicWidthRatio, isEraser)
-                                lastSampleScreen = hist.position
-                            }
-                        }
-                        if (distance(change.position, lastSampleScreen) >= sampleStep) {
-                            val p = host.transform.screenToSrcNorm(change.position, clampToCrop = true)
-                            interaction.appendStrokePoint(p.x, p.y, host.layerCache.mosaicWidth.toFloat(), host.layerCache.mosaicHeight.toFloat())
-                            host.layerCache.appendRealtimeMosaicStroke(p.x, p.y, host.mosaicWidthRatio, isEraser)
-                            lastSampleScreen = change.position
-                        }
-                    }
-
-                    GesturePhase.RectCreating -> {
-                        val startSrc = host.transform.screenToSrcNorm(dragOriginScreen, clampToCrop = true)
-                        val curSrc = host.transform.screenToSrcNorm(change.position, clampToCrop = true)
-                        interaction.draftRectInSrc = NormalizedRect(startSrc.x, startSrc.y, curSrc.x, curSrc.y).normalized()
-                        interaction.invalidateDraw()
-                    }
-
-                    GesturePhase.RedactMoving, GesturePhase.RedactResizing -> {
-                        val dxRot = (change.position.x - dragOriginScreen.x) / (host.transform.effectiveScale * host.transform.rotWidth)
-                        val dyRot = (change.position.y - dragOriginScreen.y) / (host.transform.effectiveScale * host.transform.rotHeight)
-                        val updatedRot = applyHandleDelta(
-                            base = initialRectInRot,
-                            handle = activeHandle ?: ResizeHandle.Body,
-                            dx = dxRot,
-                            dy = dyRot,
-                            bounds = host.transform.cropRectInRot,
-                            minNormW = 24f / (host.transform.effectiveScale * host.transform.rotWidth),
-                            minNormH = 24f / (host.transform.effectiveScale * host.transform.rotHeight),
-                            aspectRatioPx = null,
-                            rotW = host.transform.rotWidth,
-                            rotH = host.transform.rotHeight,
-                        )
-                        interaction.draggingRedactOverride = RotationMath.rotRectToSrcRect(updatedRot, host.transform.turns)
-                        interaction.invalidateDraw()
-                    }
-
-                    GesturePhase.CropDragging -> {
-                        val dxRot = (change.position.x - dragOriginScreen.x) / (host.transform.effectiveScale * host.transform.rotWidth)
-                        val dyRot = (change.position.y - dragOriginScreen.y) / (host.transform.effectiveScale * host.transform.rotHeight)
-                        val minCropPx = 64f
-                        val updatedRot = applyHandleDelta(
-                            base = initialRectInRot,
-                            handle = activeHandle ?: ResizeHandle.Body,
-                            dx = dxRot,
-                            dy = dyRot,
-                            bounds = NormalizedRect.Full,
-                            minNormW = (minCropPx / host.transform.rotWidth).coerceAtMost(0.5f),
-                            minNormH = (minCropPx / host.transform.rotHeight).coerceAtMost(0.5f),
-                            aspectRatioPx = host.cropAspectRatio.ratio,
-                            rotW = host.transform.rotWidth,
-                            rotH = host.transform.rotHeight,
-                        )
-                        interaction.draggingCropOverride = RotationMath.rotRectToSrcRect(updatedRot, host.transform.turns)
-                        interaction.invalidateDraw()
-                    }
-
-                    GesturePhase.PinchZooming, GesturePhase.Ignored -> Unit
-                }
+            val change = pressedChanges.first()
+            if (!change.positionChanged()) continue
+            change.consume()
+            if (!moved && distance(downPos, change.position) >= viewConfiguration.touchSlop) {
+                moved = true
+                if (phase != GesturePhase.EffectDragging && tool != EditorTool.Crop) host.onEffectSelected(null)
             }
 
             when (phase) {
+                GesturePhase.ArrowDrawing -> {
+                    val start = host.transform.screenToSrcNorm(dragOriginScreen, clampToCrop = true)
+                    val end = host.transform.screenToSrcNorm(change.position, clampToCrop = true)
+                    lastSampleScreen = change.position
+                    interaction.draftArrow = EditOp.Arrow(0, start.x, start.y, end.x, end.y, host.activeColorArgb, host.brushWidthRatio)
+                    interaction.invalidateDraw()
+                }
+                GesturePhase.TextPlacement -> Unit
                 GesturePhase.BrushDrawing -> {
-                    val points = interaction.finishAndExtractPoints()
-                    if (points.size >= 2) {
-                        val op = EditOp.BrushStroke(
-                            id = host.nextOpId(),
-                            colorArgb = interaction.activeBrushColorArgb,
-                            widthRatio = interaction.activeBrushWidthRatio,
-                            points = points,
-                        )
-                        host.layerCache.commitBrushStroke(op)
-                        host.onCommitSpec(spec.copy(ops = spec.ops + op))
+                    for (hist in change.historical) {
+                        if (distance(hist.position, lastSampleScreen) >= host.minStrokeSamplePx) {
+                            val p = host.transform.screenToSrcNorm(hist.position, clampToCrop = true)
+                            interaction.appendStrokePoint(p.x, p.y, host.layerCache.workWidth.toFloat(), host.layerCache.workHeight.toFloat())
+                            lastSampleScreen = hist.position
+                        }
+                    }
+                    if (distance(change.position, lastSampleScreen) >= host.minStrokeSamplePx) {
+                        val p = host.transform.screenToSrcNorm(change.position, clampToCrop = true)
+                        interaction.appendStrokePoint(p.x, p.y, host.layerCache.workWidth.toFloat(), host.layerCache.workHeight.toFloat())
+                        lastSampleScreen = change.position
                     }
                 }
 
                 GesturePhase.MosaicDrawing -> {
-                    val points = interaction.finishAndExtractPoints()
-                    if (points.size >= 2) {
-                        val op = EditOp.MosaicOp.Stroke(
-                            id = host.nextOpId(),
-                            widthRatio = host.mosaicWidthRatio,
-                            points = points,
-                            isEraser = host.mosaicMode == MosaicMode.Eraser,
-                        )
-                        host.onCommitSpec(spec.copy(ops = spec.ops + op))
+                    val isEraser = host.mosaicMode == MosaicMode.Eraser
+                    val sampleStep = host.minStrokeSamplePx
+                    for (hist in change.historical) {
+                        if (distance(hist.position, lastSampleScreen) >= sampleStep) {
+                            val p = host.transform.screenToSrcNorm(hist.position, clampToCrop = true)
+                            interaction.appendStrokePoint(p.x, p.y, host.layerCache.mosaicWidth.toFloat(), host.layerCache.mosaicHeight.toFloat())
+                            host.layerCache.appendRealtimeMosaicStroke(p.x, p.y, host.mosaicWidthRatio, isEraser)
+                            lastSampleScreen = hist.position
+                        }
+                    }
+                    if (distance(change.position, lastSampleScreen) >= sampleStep) {
+                        val p = host.transform.screenToSrcNorm(change.position, clampToCrop = true)
+                        interaction.appendStrokePoint(p.x, p.y, host.layerCache.mosaicWidth.toFloat(), host.layerCache.mosaicHeight.toFloat())
+                        host.layerCache.appendRealtimeMosaicStroke(p.x, p.y, host.mosaicWidthRatio, isEraser)
+                        lastSampleScreen = change.position
                     }
                 }
 
                 GesturePhase.RectCreating -> {
-                    val draft = interaction.draftRectInSrc
-                    interaction.draftRectInSrc = null
+                    val startSrc = host.transform.screenToSrcNorm(dragOriginScreen, clampToCrop = true)
+                    val curSrc = host.transform.screenToSrcNorm(change.position, clampToCrop = true)
+                    interaction.draftRectInSrc = NormalizedRect(startSrc.x, startSrc.y, curSrc.x, curSrc.y).normalized()
                     interaction.invalidateDraw()
-                    if (draft != null) {
-                        val screenRect = host.transform.srcRectToScreenRect(draft)
-                        if (screenRect.width >= 10f && screenRect.height >= 10f) {
-                            if (interaction.draftRectIsMosaic) {
-                                val op = EditOp.MosaicOp.Rect(host.nextOpId(), draft)
-                                host.layerCache.drawMosaicRect(draft)
-                                host.onCommitSpec(spec.copy(ops = spec.ops + op))
-                            } else {
-                                val op = EditOp.RedactRect(host.nextOpId(), interaction.draftRectColorArgb, draft)
-                                interaction.selectedRedactId = op.id
-                                host.onCommitSpec(spec.copy(ops = spec.ops + op))
-                            }
-                        }
-                    }
                 }
 
-                GesturePhase.RedactMoving, GesturePhase.RedactResizing -> {
-                    val op = initialRedactOp
-                    val overrideRect = interaction.draggingRedactOverride
-                    interaction.draggingRedactOverride = null
-                    interaction.invalidateDraw()
-                    if (op != null && overrideRect != null && overrideRect != op.rect) {
-                        val updatedOps = spec.ops.map { if (it.id == op.id) op.copy(rect = overrideRect) else it }
-                        host.onCommitSpec(spec.copy(ops = updatedOps))
+                GesturePhase.EffectDragging -> {
+                    if (editing != null && moved) {
+                        val updated = transform.dragEffect(
+                            editing, checkNotNull(activeHandle), dragOriginScreen, change.position, host.handleHitRadiusPx,
+                        )
+                        interaction.effectOverride = updated
+                        if (updated is EditOp.MosaicOp.Rect) {
+                            host.layerCache.rebuildMosaic(spec.ops, updated)
+                        }
+                        interaction.invalidateDraw()
                     }
                 }
 
                 GesturePhase.CropDragging -> {
-                    val nextCrop = interaction.draggingCropOverride
-                    interaction.draggingCropOverride = null
+                    val dxRot = (change.position.x - dragOriginScreen.x) / (host.transform.effectiveScale * host.transform.rotWidth)
+                    val dyRot = (change.position.y - dragOriginScreen.y) / (host.transform.effectiveScale * host.transform.rotHeight)
+                    val minCropPx = 64f
+                    val updatedRot = applyHandleDelta(
+                        base = initialRectInRot,
+                        handle = activeHandle ?: ResizeHandle.Body,
+                        dx = dxRot,
+                        dy = dyRot,
+                        bounds = NormalizedRect.Full,
+                        minNormW = (minCropPx / host.transform.rotWidth).coerceAtMost(0.5f),
+                        minNormH = (minCropPx / host.transform.rotHeight).coerceAtMost(0.5f),
+                        aspectRatioPx = host.cropAspectRatio.ratio,
+                        rotW = host.transform.rotWidth,
+                        rotH = host.transform.rotHeight,
+                    )
+                    interaction.draggingCropOverride = RotationMath.rotRectToSrcRect(updatedRot, host.transform.turns)
                     interaction.invalidateDraw()
-                    if (nextCrop != null && nextCrop != spec.cropRect) {
-                        host.onCommitSpec(spec.copy(cropRect = nextCrop))
-                    }
                 }
 
                 GesturePhase.PinchZooming, GesturePhase.Ignored -> Unit
             }
+        }
 
+        if (!moved && phase != GesturePhase.PinchZooming && tool != EditorTool.Crop &&
+            (hit != null || selectedHandle != null || (selected != null && phase != GesturePhase.TextPlacement))
+        ) {
+            if (phase == GesturePhase.MosaicDrawing) host.layerCache.rebuildMosaic(spec.ops)
+            interaction.cancelActiveStroke()
             interaction.isInteracting = false
-        } finally {
-            if (interaction.isInteracting) {
-                if (phase == GesturePhase.MosaicDrawing) host.layerCache.rebuildMosaic(spec)
-                interaction.cancelActiveStroke()
-                interaction.isInteracting = false
+            if (tool == EditorTool.Text && hit is EditOp.Text) {
+                host.onTextRequested(Offset(hit.x, hit.y), hit)
+            } else {
+                host.onEffectSelected(if (selectedHandle != null) selected else hit)
             }
+            return@awaitEachGesture
         }
+
+        when (phase) {
+            GesturePhase.ArrowDrawing -> {
+                val arrow = interaction.draftArrow
+                interaction.draftArrow = null
+                interaction.invalidateDraw()
+                if (arrow != null && distance(dragOriginScreen, lastSampleScreen) >= 10f) {
+                    host.onCommitSpec(spec.copy(ops = spec.ops + arrow.copy(id = host.nextOpId())))
+                }
+            }
+            GesturePhase.TextPlacement -> if (!moved) {
+                host.onTextRequested(transform.screenToSrcNorm(downPos, clampToCrop = true))
+            }
+            GesturePhase.BrushDrawing -> {
+                val points = interaction.finishAndExtractPoints()
+                if (points.size >= 2) {
+                    val op = EditOp.BrushStroke(
+                        id = host.nextOpId(),
+                        colorArgb = interaction.activeBrushColorArgb,
+                        widthRatio = interaction.activeBrushWidthRatio,
+                        points = points,
+                    )
+                    host.layerCache.commitBrushStroke(op)
+                    host.onCommitSpec(spec.copy(ops = spec.ops + op))
+                }
+            }
+
+            GesturePhase.MosaicDrawing -> {
+                val points = interaction.finishAndExtractPoints()
+                if (points.size >= 2) {
+                    val op = EditOp.MosaicOp.Stroke(
+                        id = host.nextOpId(),
+                        widthRatio = host.mosaicWidthRatio,
+                        points = points,
+                        isEraser = host.mosaicMode == MosaicMode.Eraser,
+                    )
+                    host.onCommitSpec(spec.copy(ops = spec.ops + op))
+                }
+            }
+
+            GesturePhase.RectCreating -> {
+                val draft = interaction.draftRectInSrc
+                interaction.draftRectInSrc = null
+                interaction.invalidateDraw()
+                if (draft != null) {
+                    val screenRect = host.transform.srcRectToScreenRect(draft)
+                    if (screenRect.width >= 10f && screenRect.height >= 10f) {
+                        if (interaction.draftRectIsMosaic) {
+                            val op = EditOp.MosaicOp.Rect(host.nextOpId(), draft)
+                            host.layerCache.drawMosaicRect(op)
+                            host.onCommitSpec(spec.copy(ops = spec.ops + op))
+                        } else {
+                            val op = EditOp.RedactRect(host.nextOpId(), interaction.draftRectColorArgb, draft)
+                            host.onCommitSpec(spec.copy(ops = spec.ops + op))
+                            host.onEffectSelected(op)
+                        }
+                    }
+                }
+            }
+
+            GesturePhase.EffectDragging -> {
+                val updated = interaction.effectOverride
+                interaction.effectOverride = null
+                if (updated != null && updated != editing) {
+                    host.onCommitSpec(spec.copy(ops = spec.ops.map { if (it.id == updated.id) updated else it }))
+                }
+                interaction.invalidateDraw()
+            }
+
+            GesturePhase.CropDragging -> {
+                val nextCrop = interaction.draggingCropOverride
+                interaction.draggingCropOverride = null
+                interaction.invalidateDraw()
+                if (nextCrop != null && nextCrop != spec.cropRect) {
+                    host.onCommitSpec(spec.copy(cropRect = nextCrop))
+                }
+            }
+
+            GesturePhase.PinchZooming, GesturePhase.Ignored -> Unit
+        }
+
+        interaction.isInteracting = false
     }
 }
 
-private fun hitTestRedactRects(
-    spec: ImageEditSpec,
-    selectedId: Long?,
-    pos: Offset,
-    transform: ViewportTransform,
-    hitRadiusPx: Float,
-): Pair<EditOp.RedactRect, ResizeHandle>? {
-    if (selectedId != null) {
-        val selected = spec.ops.firstOrNull { it.id == selectedId } as? EditOp.RedactRect
-        if (selected != null) {
-            val screenRect = transform.srcRectToScreenRect(selected.rect)
-            val handle = hitTestRectHandles(screenRect, pos, hitRadiusPx, includeEdges = false)
-            if (handle != null) return selected to handle
-        }
-    }
-    for (i in spec.ops.lastIndex downTo 0) {
-        val op = spec.ops[i] as? EditOp.RedactRect ?: continue
-        val screenRect = transform.srcRectToScreenRect(op.rect)
-        if (screenRect.inflate(6f).contains(pos)) {
-            return op to ResizeHandle.Body
-        }
-    }
-    return null
-}
-
-private fun hitTestRectHandles(
+internal fun hitTestRectHandles(
     rect: Rect,
     pos: Offset,
     radius: Float,
@@ -411,7 +408,7 @@ private fun hitTestRectHandles(
     return if (rect.contains(pos)) ResizeHandle.Body else null
 }
 
-private fun applyHandleDelta(
+internal fun applyHandleDelta(
     base: NormalizedRect,
     handle: ResizeHandle,
     dx: Float,
@@ -426,8 +423,8 @@ private fun applyHandleDelta(
     if (handle == ResizeHandle.Body) {
         val w = base.width
         val h = base.height
-        val l = (base.left + dx).coerceIn(bounds.left, bounds.right - w)
-        val t = (base.top + dy).coerceIn(bounds.top, bounds.bottom - h)
+        val l = base.left + dx.coerceIn(bounds.left - base.left, bounds.right - base.right)
+        val t = base.top + dy.coerceIn(bounds.top - base.top, bounds.bottom - base.bottom)
         return NormalizedRect(l, t, l + w, t + h)
     }
 
@@ -445,14 +442,14 @@ private fun applyHandleDelta(
         ResizeHandle.Right -> r += dx
         ResizeHandle.Top -> t += dy
         ResizeHandle.Bottom -> b += dy
-        ResizeHandle.Body -> Unit
+        ResizeHandle.Body, ResizeHandle.ArrowStart, ResizeHandle.ArrowEnd -> Unit
     }
 
     if (aspectRatioPx == null) {
-        l = l.coerceIn(bounds.left, r - minNormW)
-        r = r.coerceIn(l + minNormW, bounds.right)
-        t = t.coerceIn(bounds.top, b - minNormH)
-        b = b.coerceIn(t + minNormH, bounds.bottom)
+        l = l.coerceIn(bounds.left, (base.right - minNormW).coerceAtLeast(bounds.left))
+        r = r.coerceIn((base.left + minNormW).coerceAtMost(bounds.right), bounds.right)
+        t = t.coerceIn(bounds.top, (base.bottom - minNormH).coerceAtLeast(bounds.top))
+        b = b.coerceIn((base.top + minNormH).coerceAtMost(bounds.bottom), bounds.bottom)
         return NormalizedRect(l, t, r, b)
     }
 

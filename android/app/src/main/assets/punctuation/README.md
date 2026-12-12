@@ -1,56 +1,12 @@
-# Introduction
+# SayIn L1 punctuation model
 
-This model is converted from
-https://modelscope.cn/models/iic/punc_ct-transformer_zh-cn-common-vocab272727-pytorch/summary
+`punc-l1.int8.onnx` inserts ，。？ into final speech transcripts. It is a MiniRBT-H256
+(https://huggingface.co/hfl/minirbt-h256, Apache-2.0) token classifier fine-tuned for SayIn with
+knowledge distillation from FireRedPunc (https://huggingface.co/FireRedTeam/FireRedPunc, Apache-2.0)
+on KdConv (Apache-2.0), Common Voice sentence text (CC0-1.0) and generated command phrases, then
+exported to ONNX and dynamically quantized to INT8.
 
-The commands to generate the onnx model are given below:
+`vocab.txt` is the unchanged MiniRBT-H256 WordPiece vocabulary; its SHA-256 is stored in the model
+metadata (`sayin.punc.vocab_sha256`) together with the label order, input limits and decode bias.
 
-```
-pip install funasr modelscope
-pip install kaldi-native-fbank torchaudio onnx onnxruntime
-
-mkdir -p /tmp/models
-cd /tmp/models
-
-git clone https://www.modelscope.cn/iic/punc_ct-transformer_zh-cn-common-vocab272727-pytorch.git
-cd punc_ct-transformer_zh-cn-common-vocab272727-pytorch
-git lfs pull --include model.pt
-
-cd /tmp
-git clone https://github.com/alibaba-damo-academy/FunASR
-cd FunASR/runtime/python/onnxruntime
-
-cat >export-onnx.py <<EOF
-
-from funasr_onnx import CT_Transformer
-model_dir = "/tmp/punc_ct-transformer_zh-cn-common-vocab272727-pytorch" # model = CT_Transformer(model_dir, quantize=True) model = CT_Transformer(model_dir)
-EOF
-
-chmod +x export-onnx.py
-
-./export-onnx.py
-```
-
-You will find the exported
-`model.onnx` file inside
-`/tmp/models/punc_ct-transformer_zh-cn-common-vocab272727-pytorch`.
-
-Now you can use ./add-model-metadata.py in this repo to add metadata to the generated
-`model.onnx`.
-
-You can use
-```
-from onnxruntime.quantization import QuantType, quantize_dynamic
-
-quantize_dynamic(
-  model_input="./model.onnx",
-  model_output="./model.int8.onnx",
-  weight_type=QuantType.QUInt8,
-)
-```
-to get the `int8` quantized model
-
-```
--rw-r--r--  1 fangjun  staff    72M Jun 18 10:33 model.int8.onnx
--rw-r--r--  1 fangjun  staff   281M Apr 12  2024 model.onnx
-```
+Both files are licensed under the Apache License 2.0 (see `LICENSE`). Training code: `Model-Training/punc_v2/l1.py`.

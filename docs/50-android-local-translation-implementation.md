@@ -183,9 +183,9 @@ K90 Pro Max未连接，无法提供其16GB物理内存、首字/整句、峰值�
 ./scripts/gradle.ps1 '-Psayin.instrumentationBuildType=release' :app:assembleReleaseAndroidTest
 cargo test --workspace --all-targets --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo fmt -p voicelink-desktop -p voicelink-receiver -p voicelink-pairing -p voicelink-transport -- --check
+cargo fmt -p sayin-desktop -p sayin-receiver -p sayin-pairing -p sayin-transport -- --check
 cargo build --workspace --locked
-cargo build -p voicelink-transport --example android_fixture --locked
+cargo build -p sayin-transport --example android_fixture --locked
 ./scripts/verify_android_transport.ps1 -DeviceSerial dc39c31d -UseExistingRootInstall -FullSuite -SkipBuild
 ./scripts/verify_android_translation_product.ps1 -DeviceSerial dc39c31d -ModelsDirectory D:/100_Projects/110_Daily/VoiceInput/assets/translation-model -BuildType debug -UseExistingRootInstall -IncludeSessionRegression -SkipBuild
 ./scripts/gradle.ps1 '-PsayinVerification=true' '-Psayin.instrumentationBuildType=release' :app:assembleRelease :translation-benchmark:assembleDebug :translation-benchmark:assembleDebugAndroidTest

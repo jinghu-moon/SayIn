@@ -12,13 +12,13 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 internal class ProtectedStore(context: Context) {
-    private val preferences = context.getSharedPreferences("paired_host", Context.MODE_PRIVATE)
+    private val preferences = context.getSharedPreferences("sayin_paired_host", Context.MODE_PRIVATE)
     private val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-    private val legacyAlias = "voicelink.private.v1"
+    private val legacyAlias = "sayin.private.v1"
 
     private fun alias(hostId: String, pairId: String): String {
         validId(hostId); validId(pairId)
-        return "voicelink.private.v3.${hostId.replace('-', '_')}.${pairId.replace('-', '_')}"
+        return "sayin.private.v3.${hostId.replace('-', '_')}.${pairId.replace('-', '_')}"
     }
 
     @Synchronized
@@ -62,11 +62,11 @@ internal class ProtectedStore(context: Context) {
     private fun migrateLegacyIfNeeded() {
         if (preferences.contains("identities") || !preferences.contains("identity")) return
         val encoded = preferences.getString("identity", null) ?: error("Missing legacy identity")
-        val legacy = strictJson(decrypt(decode(encoded), "VoiceLink/private/v1", legacyKey()).toString(Charsets.UTF_8))
+        val legacy = strictJson(decrypt(decode(encoded), "SayIn/private/v1", legacyKey()).toString(Charsets.UTF_8))
         val hostId = legacy.getString("host_id")
         val pairId = legacy.optString("pair_id").ifEmpty { legacy.getString("device_id") }
         val item = key(hostId, pairId)
-        val encrypted = encrypt(legacy.toString().toByteArray(), "VoiceLink/private/v3/$item", keyFor(hostId, pairId, true))
+        val encrypted = encrypt(legacy.toString().toByteArray(), "SayIn/private/v3/$item", keyFor(hostId, pairId, true))
         check(preferences.edit().remove("identity").putString("legacy_identity", item)
             .putString("identity:$item", encode(encrypted)).putStringSet("identities", setOf(item))
             .putString("selected", item).putString("selected_host_id", hostId).putBoolean("key_created:$item", true).commit())
@@ -102,7 +102,7 @@ internal class ProtectedStore(context: Context) {
 
     private fun readIdentity(item: String): JSONObject {
         val value = preferences.getString("identity:$item", null) ?: error("Missing credential")
-        return strictJson(decrypt(decode(value), "VoiceLink/private/v3/$item",
+        return strictJson(decrypt(decode(value), "SayIn/private/v3/$item",
             keyFor(hostOf(item), pairOf(item), false)).toString(Charsets.UTF_8))
     }
 
@@ -115,7 +115,7 @@ internal class ProtectedStore(context: Context) {
         check(preferences.getString("candidate", null) == null)
         candidatePredecessor(value, identities())
         val create = !preferences.contains("key_created:$item")
-        val encrypted = encrypt(value.toString().toByteArray(), "VoiceLink/candidate/v3/$item",
+        val encrypted = encrypt(value.toString().toByteArray(), "SayIn/candidate/v3/$item",
             keyFor(hostId, pairId, create))
         check(preferences.edit().putString("candidate", item)
             .putString("candidate_credential", encode(encrypted)).commit())
@@ -125,7 +125,7 @@ internal class ProtectedStore(context: Context) {
     fun loadCandidate(): JSONObject? {
         val item = preferences.getString("candidate", null) ?: return null
         val value = preferences.getString("candidate_credential", null) ?: error("Missing candidate credential")
-        val json = strictJson(decrypt(decode(value), "VoiceLink/candidate/v3/$item",
+        val json = strictJson(decrypt(decode(value), "SayIn/candidate/v3/$item",
             keyFor(hostOf(item), pairOf(item), false)).toString(Charsets.UTF_8))
         check(key(json.getString("host_id"), json.getString("pair_id")) == item)
         return json
@@ -146,7 +146,7 @@ internal class ProtectedStore(context: Context) {
             if (!value.has("host_kind") && previous.has("host_kind")) value.put("host_kind", previous.getString("host_kind"))
         }
         value.remove("replaces_pair_id")
-        val encrypted = encrypt(value.toString().toByteArray(), "VoiceLink/private/v3/$item",
+        val encrypted = encrypt(value.toString().toByteArray(), "SayIn/private/v3/$item",
             keyFor(hostId, pairId, false))
         check(preferences.edit().putString("identity:$item", encode(encrypted))
             .putStringSet("identities", ids.apply { if (predecessor != null) remove(predecessor); add(item) })
@@ -200,7 +200,7 @@ internal class ProtectedStore(context: Context) {
         val item = key(hostId, pairId)
         val ids = identities().apply { add(item) }
         val create = !preferences.contains("key_created:$item") && !preferences.contains("identity:$item")
-        val encrypted = encrypt(value.toString().toByteArray(), "VoiceLink/private/v3/$item", keyFor(hostId, pairId, create))
+        val encrypted = encrypt(value.toString().toByteArray(), "SayIn/private/v3/$item", keyFor(hostId, pairId, create))
         check(preferences.edit().putString("identity:$item", encode(encrypted)).putStringSet("identities", ids)
             .apply { if (select) putString("selected", item).putString("selected_host_id", hostId) }
             .putBoolean("key_created:$item", true).commit())
@@ -222,19 +222,19 @@ internal class ProtectedStore(context: Context) {
     }
 
     fun encrypt(hostId: String, pairId: String, value: ByteArray): ByteArray =
-        encrypt(value, "VoiceLink/private/v3/${key(hostId, pairId)}", keyFor(hostId, pairId, false))
+        encrypt(value, "SayIn/private/v3/${key(hostId, pairId)}", keyFor(hostId, pairId, false))
 
     fun decrypt(hostId: String, pairId: String, value: ByteArray): ByteArray =
-        decryptRecord(hostId, pairId, value, "", "VoiceLink/private/v1")
+        decryptRecord(hostId, pairId, value, "", "SayIn/private/v1")
 
     fun encryptImage(hostId: String, pairId: String, value: ByteArray): ByteArray =
-        encrypt(value, "VoiceLink/private/v3/${key(hostId, pairId)}/image", keyFor(hostId, pairId, false))
+        encrypt(value, "SayIn/private/v3/${key(hostId, pairId)}/image", keyFor(hostId, pairId, false))
 
     fun wrapImageKey(hostId: String, pairId: String, value: ByteArray): ByteArray =
-        encrypt(value, "VoiceLink/private/v3/${key(hostId, pairId)}/image-key", keyFor(hostId, pairId, false))
+        encrypt(value, "SayIn/private/v3/${key(hostId, pairId)}/image-key", keyFor(hostId, pairId, false))
 
     fun unwrapImageKey(hostId: String, pairId: String, value: ByteArray): ByteArray =
-        decrypt(value, "VoiceLink/private/v3/${key(hostId, pairId)}/image-key", keyFor(hostId, pairId, false))
+        decrypt(value, "SayIn/private/v3/${key(hostId, pairId)}/image-key", keyFor(hostId, pairId, false))
 
     fun decryptImage(hostId: String, pairId: String, value: ByteArray): ByteArray =
         decryptRecord(hostId, pairId, value, "/image", "SayIn/image/v1")
@@ -244,7 +244,7 @@ internal class ProtectedStore(context: Context) {
         check(preferences.contains("key_created:$item"))
         val secret = keyFor(hostId, pairId, false)
         try {
-            return decrypt(value, "VoiceLink/private/v3/$item$suffix", secret)
+            return decrypt(value, "SayIn/private/v3/$item$suffix", secret)
         } catch (failure: AEADBadTagException) {
             if (preferences.getString("legacy_identity", null) != item) throw failure
             // The upgraded ledger can still contain ciphertext produced by the v1 key.

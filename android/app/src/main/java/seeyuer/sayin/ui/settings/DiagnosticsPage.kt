@@ -41,8 +41,8 @@ import seeyuer.sayin.R
 import seeyuer.sayin.data.ClientState
 import seeyuer.sayin.data.Connection
 import seeyuer.sayin.data.localNetworkPermitted
-import seeyuer.sayin.designsystem.YuePalette
-import seeyuer.sayin.designsystem.icon.VoiceLinkIcon
+import seeyuer.miuix.theme.YuePalette
+import seeyuer.sayin.designsystem.icon.SayInIcon
 import seeyuer.sayin.ui.ConnectionPresentation
 import seeyuer.sayin.ui.connectionHelpText
 import seeyuer.sayin.ui.connectionPresentation
@@ -97,14 +97,14 @@ internal fun DiagnosticsPage(state: ClientState, modifier: Modifier, scroll: Scr
                 DiagnosticSection(stringResource(R.string.settings_diagnostics_attention, attentionCount)) {
                     if (!state.storageHealthy) {
                         DiagnosticStatusRow(
-                            VoiceLinkIcon.Database, stringResource(R.string.connection_status_storage),
+                            SayInIcon.Database, stringResource(R.string.connection_status_storage),
                             stringResource(R.string.error_storage), warning, warningBackground,
                         )
                     }
                     if (permissions.localNetwork == false) {
                         if (!state.storageHealthy) HorizontalDivider(Modifier.padding(start = 68.dp))
                         DiagnosticStatusRow(
-                            VoiceLinkIcon.Wifi, stringResource(R.string.settings_diagnostics_local_network),
+                            SayInIcon.Wifi, stringResource(R.string.settings_diagnostics_local_network),
                             stringResource(R.string.settings_diagnostics_network_summary), warning, warningBackground,
                             onOpen = { context.openDiagnosticSettings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS) },
                         )
@@ -113,7 +113,7 @@ internal fun DiagnosticsPage(state: ClientState, modifier: Modifier, scroll: Scr
             } else if (state.ready) {
                 DiagnosticSection(stringResource(R.string.settings_diagnostics_state)) {
                     DiagnosticStatusRow(
-                        VoiceLinkIcon.Check, stringResource(R.string.settings_diagnostics_normal),
+                        SayInIcon.Check, stringResource(R.string.settings_diagnostics_normal),
                         stringResource(R.string.settings_diagnostics_normal_summary), success, successBackground,
                     )
                 }
@@ -137,7 +137,7 @@ internal fun DiagnosticsPage(state: ClientState, modifier: Modifier, scroll: Scr
                 DiagnosticSection(stringResource(R.string.settings_diagnostics_optional_permissions)) {
                     if (!permissions.overlay) {
                         DiagnosticStatusRow(
-                            VoiceLinkIcon.Phone, stringResource(R.string.settings_diagnostics_overlay),
+                            SayInIcon.Phone, stringResource(R.string.settings_diagnostics_overlay),
                             stringResource(R.string.settings_diagnostics_overlay_summary), warning, warningBackground,
                             onOpen = { context.openDiagnosticSettings(Settings.ACTION_MANAGE_OVERLAY_PERMISSION) },
                         )
@@ -145,7 +145,7 @@ internal fun DiagnosticsPage(state: ClientState, modifier: Modifier, scroll: Scr
                     if (!permissions.notifications) {
                         if (!permissions.overlay) HorizontalDivider(Modifier.padding(start = 68.dp))
                         DiagnosticStatusRow(
-                            VoiceLinkIcon.Alert, stringResource(R.string.settings_diagnostics_notification),
+                            SayInIcon.Alert, stringResource(R.string.settings_diagnostics_notification),
                             stringResource(R.string.settings_diagnostics_notification_summary), warning, warningBackground,
                             onOpen = { context.openDiagnosticSettings(Settings.ACTION_APP_NOTIFICATION_SETTINGS) },
                         )
@@ -170,7 +170,7 @@ internal fun DiagnosticsPage(state: ClientState, modifier: Modifier, scroll: Scr
             colors = if (copied) ButtonDefaults.buttonColors(color = successBackground, contentColor = success)
             else ButtonDefaults.buttonColorsPrimary(),
         ) {
-            Icon((if (copied) VoiceLinkIcon.Check else VoiceLinkIcon.Copy).vector, null, Modifier.size(20.dp))
+            Icon((if (copied) SayInIcon.Check else SayInIcon.Copy).vector, null, Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
             Text(if (copied) stringResource(R.string.settings_diagnostics_copied) else copyLabel, fontWeight = FontWeight.SemiBold)
         }
@@ -197,7 +197,7 @@ private fun DiagnosticConnectionCard(state: ClientState, success: Color, success
 
     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            DiagnosticIcon(VoiceLinkIcon.Computer, colors.primary, colors.primary.copy(alpha = .12f))
+            DiagnosticIcon(SayInIcon.Computer, colors.primary, colors.primary.copy(alpha = .12f))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(name ?: address ?: stringResource(R.string.settings_diagnostics_computer), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                 if (name != null && address != null) Text(address, fontSize = 12.sp, color = colors.onSurfaceSecondary)
@@ -235,7 +235,7 @@ private fun DiagnosticSection(title: String, content: @Composable ColumnScope.()
 
 @Composable
 private fun DiagnosticStatusRow(
-    icon: VoiceLinkIcon,
+    icon: SayInIcon,
     title: String,
     description: String,
     tint: Color,
@@ -275,7 +275,7 @@ private fun DiagnosticStatusRow(
 }
 
 @Composable
-private fun DiagnosticIcon(icon: VoiceLinkIcon, tint: Color, background: Color) {
+private fun DiagnosticIcon(icon: SayInIcon, tint: Color, background: Color) {
     Box(Modifier.size(42.dp).background(background, RoundedCornerShape(13.dp)), contentAlignment = Alignment.Center) {
         Icon(icon.vector, null, Modifier.size(22.dp), tint = tint)
     }

@@ -12,22 +12,12 @@ import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -36,24 +26,30 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import seeyuer.sayin.imageeditor.gesture.EditorGestureHost
+import seeyuer.sayin.imageeditor.gesture.effectBounds
+import seeyuer.sayin.imageeditor.gesture.effectPivot
+import seeyuer.sayin.imageeditor.gesture.rectangle
+import seeyuer.sayin.imageeditor.gesture.rotateRectangle
+import seeyuer.sayin.imageeditor.gesture.rotationDegrees
+import seeyuer.sayin.imageeditor.gesture.strokePoints
 import seeyuer.sayin.imageeditor.gesture.handleEditorGestures
 import seeyuer.sayin.imageeditor.math.RotationMath
 import seeyuer.sayin.imageeditor.math.ViewportTransform
+import seeyuer.sayin.imageeditor.math.rotateBy
 import seeyuer.sayin.imageeditor.model.CropAspectRatio
 import seeyuer.sayin.imageeditor.model.EditOp
 import seeyuer.sayin.imageeditor.model.EditorTool
 import seeyuer.sayin.imageeditor.model.ImageEditSpec
 import seeyuer.sayin.imageeditor.model.MosaicMode
 import seeyuer.sayin.imageeditor.model.NormalizedRect
+import seeyuer.sayin.imageeditor.render.AnnotationRenderer
 import seeyuer.sayin.imageeditor.render.ActiveInteractionState
 import seeyuer.sayin.imageeditor.render.EditorLayerCache
+import seeyuer.sayin.imageeditor.render.drawRotatedRect
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -74,11 +70,14 @@ private class MutableGestureHost(
     override val interaction: ActiveInteractionState,
     override val layerCache: EditorLayerCache,
     override val handleHitRadiusPx: Float,
+    override val selectionSlopPx: Float,
     override val minStrokeSamplePx: Float,
     private val nextIdProvider: () -> Long,
     private val commitCallback: (ImageEditSpec) -> Unit,
     private val transformCallback: (Float, Offset) -> Unit,
     private val hapticCallback: () -> Unit,
+    private val textCallback: (Offset, EditOp.Text?) -> Unit,
+    private val selectionCallback: (EditOp?) -> Unit,
 ) : EditorGestureHost {
     override var spec: ImageEditSpec = ImageEditSpec()
     override var tool: EditorTool = EditorTool.RedactRect
@@ -100,6 +99,8 @@ private class MutableGestureHost(
     override fun onCommitSpec(next: ImageEditSpec) = commitCallback(next)
     override fun onTransformChanged(scale: Float, pan: Offset) = transformCallback(scale, pan)
     override fun onHapticFeedback() = hapticCallback()
+    override fun onTextRequested(position: Offset, original: EditOp.Text?) = textCallback(position, original)
+    override fun onEffectSelected(op: EditOp?) = selectionCallback(op)
 }
 
 private class MotionAnchorState(
@@ -107,9 +108,6 @@ private class MotionAnchorState(
     var lastBaseScale: Float,
     var lastRenderedCrop: NormalizedRect,
 )
-
-internal val EditorCanvasTopInset = 78.dp
-internal val EditorCanvasBottomInset = 164.dp
 
 @Composable
 fun EditorCanvasView(
@@ -125,61 +123,49 @@ fun EditorCanvasView(
     cropAspectRatio: CropAspectRatio,
     userScale: Float,
     userPan: Offset,
+    displayViewportRect: Rect,
+    safeViewportRect: Rect,
+    fillViewport: Boolean,
     interaction: ActiveInteractionState,
     layerCache: EditorLayerCache?,
-    gesturesEnabled: Boolean,
+    editingTextId: Long?,
     onNextOpId: () -> Long,
+    onTextRequested: (Offset, EditOp.Text?) -> Unit,
     onCommitSpec: (ImageEditSpec) -> Unit,
     onTransformChanged: (Float, Offset) -> Unit,
-    onDeleteSelectedRedact: () -> Unit,
+    onEffectSelected: (EditOp?) -> Unit,
     onViewportTransformReady: (ViewportTransform) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
-    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
-
-    val topInsetPx = with(density) { EditorCanvasTopInset.toPx() }
-    val bottomInsetPx = with(density) { EditorCanvasBottomInset.toPx() }
     val cropSideInsetPx = with(density) { 22.dp.toPx() }
     val handleHitRadiusPx = with(density) { 22.dp.toPx() }
+    val selectionSlopPx = with(density) { 11.dp.toPx() }
     val minStrokeSamplePx = with(density) { 1.5.dp.toPx() }
 
     val isCropMode = tool == EditorTool.Crop
 
-    val fullViewportRect = remember(canvasSize, topInsetPx, bottomInsetPx) {
-        if (canvasSize.width == 0 || canvasSize.height == 0) {
-            Rect.Zero
-        } else {
-            Rect(
-                left = 0f,
-                top = topInsetPx,
-                right = canvasSize.width.toFloat(),
-                bottom = (canvasSize.height - bottomInsetPx).coerceAtLeast(topInsetPx + 1f),
-            )
-        }
+    val fullViewportRect = displayViewportRect
+    val cropViewportRect = remember(safeViewportRect, cropSideInsetPx) {
+        val insetX = min(cropSideInsetPx, safeViewportRect.width / 4f)
+        val insetY = min(cropSideInsetPx, safeViewportRect.height / 4f)
+        Rect(
+            safeViewportRect.left + insetX,
+            safeViewportRect.top + insetY,
+            safeViewportRect.right - insetX,
+            safeViewportRect.bottom - insetY,
+        )
     }
 
-    val targetViewportRect = remember(fullViewportRect, isCropMode, cropSideInsetPx) {
-        if (fullViewportRect == Rect.Zero || !isCropMode) {
-            fullViewportRect
-        } else {
-            Rect(
-                left = cropSideInsetPx,
-                top = fullViewportRect.top,
-                right = (fullViewportRect.right - cropSideInsetPx).coerceAtLeast(cropSideInsetPx + 1f),
-                bottom = fullViewportRect.bottom,
-            )
-        }
-    }
-
-    val transform = remember(
+    val displayTransform = remember(
         naturalWidth,
         naturalHeight,
         spec.normalizedTurns,
         spec.cropRect,
-        targetViewportRect,
-        isCropMode,
+        displayViewportRect,
+        safeViewportRect,
+        fillViewport,
         userScale,
         userPan,
     ) {
@@ -188,11 +174,17 @@ fun EditorCanvasView(
             srcHeight = naturalHeight.toFloat().coerceAtLeast(1f),
             rotationTurns = spec.normalizedTurns,
             cropRectInSrc = spec.cropRect,
-            viewportRect = targetViewportRect,
-            isCropMode = isCropMode,
+            viewportRect = displayViewportRect,
+            safeViewportRect = safeViewportRect,
+            fillViewport = fillViewport,
+            isCropMode = false,
             userScale = userScale,
             userPan = userPan,
         )
+    }
+    val transform = remember(displayTransform, cropViewportRect, isCropMode) {
+        if (isCropMode) displayTransform.copy(viewportRect = cropViewportRect, isCropMode = true)
+        else displayTransform
     }
 
     LaunchedEffect(transform) {
@@ -273,6 +265,9 @@ fun EditorCanvasView(
         }
     }
 
+    val annotationOps = remember(spec.ops, editingTextId) {
+        spec.ops.filter { it.id != editingTextId && (it is EditOp.Arrow || it is EditOp.Text) }
+    }
     val drawResources = remember(density) { EditorDrawResources(density.density) }
     val liveViewport = remember { LiveDrawViewport() }
 
@@ -282,11 +277,14 @@ fun EditorCanvasView(
                 interaction = interaction,
                 layerCache = cache,
                 handleHitRadiusPx = handleHitRadiusPx,
+                selectionSlopPx = selectionSlopPx,
                 minStrokeSamplePx = minStrokeSamplePx,
                 nextIdProvider = onNextOpId,
                 commitCallback = onCommitSpec,
                 transformCallback = onTransformChanged,
                 hapticCallback = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
+                textCallback = onTextRequested,
+                selectionCallback = onEffectSelected,
             )
         }
     }
@@ -304,14 +302,13 @@ fun EditorCanvasView(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(EDITOR_BG_ARGB))
-            .onSizeChanged { canvasSize = it },
+            .background(Color(EDITOR_BG_ARGB)),
     ) {
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
                 .then(
-                    if (gestureHost != null && gesturesEnabled) {
+                    if (gestureHost != null && editingTextId == null) {
                         Modifier.pointerInput(gestureHost) {
                             handleEditorGestures(gestureHost)
                         }
@@ -332,9 +329,8 @@ fun EditorCanvasView(
             motionAnchor.lastRenderedCrop = activeCropInSrc
 
             liveViewport.evaluate(
-                base = transform,
-                fullViewport = fullViewportRect,
-                cropSideInsetPx = cropSideInsetPx,
+                base = displayTransform,
+                cropViewport = cropViewportRect,
                 cropProgress = cropP,
                 liveCropInSrc = activeCropInSrc,
             )
@@ -398,26 +394,35 @@ fun EditorCanvasView(
                     }
                 }
 
-                // 4. 顶层矢量矩形遮挡
+                val override = interaction.effectOverride
                 native.save()
                 native.concat(drawResources.workMatrix)
+                val shortWorkEdge = min(workW, workH)
                 for (op in spec.ops) {
                     if (op is EditOp.RedactRect) {
-                        val rectNorm = if (op.id == interaction.selectedRedactId && interaction.draggingRedactOverride != null) {
-                            interaction.draggingRedactOverride!!
-                        } else {
-                            op.rect
-                        }
-                        drawResources.redactFillPaint.color = op.colorArgb or 0xFF000000.toInt()
+                        val rect = (override as? EditOp.RedactRect)?.takeIf { it.id == op.id } ?: op
+                        drawResources.redactFillPaint.color = rect.colorArgb or 0xFF000000.toInt()
                         drawResources.tempRectF.set(
-                            rectNorm.left * workW,
-                            rectNorm.top * workH,
-                            rectNorm.right * workW,
-                            rectNorm.bottom * workH,
+                            rect.rect.left * workW,
+                            rect.rect.top * workH,
+                            rect.rect.right * workW,
+                            rect.rect.bottom * workH,
                         )
-                        native.drawRect(drawResources.tempRectF, drawResources.redactFillPaint)
+                        val radius = rect.cornerRadiusRatio * shortWorkEdge
+                        drawRotatedRect(
+                            native, drawResources.tempRectF, radius, rect.rotationDegrees,
+                            drawResources.redactFillPaint, drawResources.selectionPath, drawResources.effectMatrix,
+                        )
                     }
                 }
+                val visibleAnnotations = when {
+                    override is EditOp.Arrow || override is EditOp.Text -> {
+                        annotationOps.map { if (it.id == override.id) override else it }
+                    }
+                    else -> annotationOps
+                }
+                AnnotationRenderer.draw(native, visibleAnnotations, workW, workH)
+                interaction.draftArrow?.let { AnnotationRenderer.draw(native, listOf(it), workW, workH) }
                 native.restore()
 
                 // 5. 拉框草稿矩形
@@ -425,7 +430,7 @@ fun EditorCanvasView(
                     liveViewport.mapSrcRectToScreen(draft, drawResources.tempRectF)
                     native.drawRect(drawResources.tempRectF, drawResources.draftFillPaint)
                     native.drawRect(drawResources.tempRectF, drawResources.draftStrokePaint)
-                    drawCornerCircles(native, drawResources.tempRectF, drawResources)
+                    drawRectangleHandles(native, drawResources.tempRectF, drawResources)
                 }
 
                 // 6. 裁剪叠加层（跟随图像整体旋转，平滑淡入淡出）
@@ -441,14 +446,20 @@ fun EditorCanvasView(
 
                 native.restoreToCount(contentSave)
 
-                // 7. 选中矩形遮挡控制框
-                if (tool == EditorTool.RedactRect && alphaP < 0.05f && interaction.selectedRedactId != null) {
-                    val selectedOp = spec.ops.firstOrNull { it.id == interaction.selectedRedactId } as? EditOp.RedactRect
-                    if (selectedOp != null) {
-                        val activeNorm = interaction.draggingRedactOverride ?: selectedOp.rect
-                        liveViewport.mapSrcRectToScreen(activeNorm, drawResources.tempRectF)
-                        native.drawRect(drawResources.tempRectF, drawResources.selectionStrokePaint)
-                        drawCornerCircles(native, drawResources.tempRectF, drawResources)
+                if (editingTextId == null && tool != EditorTool.Crop && alphaP < 0.05f && !isSpinning) {
+                    val selectedId = interaction.selectedEffectId
+                    val selected = override?.takeIf { it.id == selectedId }
+                        ?: spec.ops.firstOrNull { it.id == selectedId }
+                    if (selected != null) {
+                        val visible = transform.cropScreenRect.intersect(transform.viewportRect)
+                        val drawnWithRotationHandle = selected.rectangle() != null && layerCache != null &&
+                            (checkNotNull(transform.effectBounds(selected)).center in visible || interaction.isInteracting)
+                        if (!drawnWithRotationHandle) {
+                            native.save()
+                            native.clipRect(visible.left, visible.top, visible.right, visible.bottom)
+                            drawEffectSelection(native, selected, transform, drawResources)
+                            native.restore()
+                        }
                     }
                 }
 
@@ -473,37 +484,59 @@ fun EditorCanvasView(
             }
         }
 
-        // 选中矩形遮挡右上角悬浮删除按钮
-        if (gesturesEnabled && tool == EditorTool.RedactRect && !interaction.isInteracting && interaction.selectedRedactId != null) {
-            val selectedOp = spec.ops.firstOrNull { it.id == interaction.selectedRedactId } as? EditOp.RedactRect
-            if (selectedOp != null && canvasSize.width > 0) {
-                val sr = transform.srcRectToScreenRect(selectedOp.rect)
-                val btnSizePx = with(density) { 36.dp.toPx() }
-                val gapPx = with(density) { 10.dp.toPx() }
-                val maxX = (canvasSize.width - btnSizePx - gapPx).coerceAtLeast(gapPx)
-                val maxY = (canvasSize.height - bottomInsetPx - btnSizePx).coerceAtLeast(topInsetPx)
-                val x = (sr.right - btnSizePx * 0.5f).coerceIn(gapPx, maxX)
-                val y = (sr.top - btnSizePx - gapPx).coerceIn(topInsetPx, maxY)
 
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF3E1C22))
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = onDeleteSelectedRedact,
-                        ),
-                ) {
-                    EditorVectorIcon(
-                        icon = EditorIconType.Trash,
-                        tint = Color(0xFFFF7A85),
-                        size = 18.dp,
-                    )
-                }
+        val selected = spec.ops.firstOrNull { it.id == interaction.selectedEffectId }
+        val cache = layerCache
+        if (editingTextId == null && !isCropMode && cropTransition.value < .05f &&
+            !visualRotationOffset.isRunning && !visualScaleFactor.isRunning && fullViewportRect.width > 0f &&
+            selected?.rectangle() != null && cache != null
+        ) {
+            val active = interaction.effectOverride?.takeIf { it.id == selected.id } ?: selected
+            val bounds = checkNotNull(transform.effectBounds(active))
+            val visible = transform.cropScreenRect.intersect(fullViewportRect)
+            if (bounds.center in visible || interaction.isInteracting) {
+                val center = bounds.center
+                val angle = active.rotationDegrees
+                SelectionRotationHandle(
+                    id = selected.id,
+                    tag = "image-editor-rotate-shape",
+                    topCenter = center + Offset(0f, -bounds.height / 2f).rotateBy(angle),
+                    outward = Offset(0f, -1f).rotateBy(angle),
+                    pivot = center,
+                    rotationDegrees = active.rotationDegrees,
+                    viewport = safeViewportRect,
+                    drawSelection = {
+                        drawIntoCanvas { canvas ->
+                            val native = canvas.nativeCanvas
+                            native.save()
+                            native.clipRect(visible.left, visible.top, visible.right, visible.bottom)
+                            drawEffectSelection(native, active, transform, drawResources)
+                            native.restore()
+                        }
+                    },
+                    onRotate = { degrees ->
+                        val updated = selected.rotateRectangle(degrees)
+                        if (interaction.effectOverride != updated) {
+                            interaction.isInteracting = true
+                            interaction.effectOverride = updated
+                            if (updated is EditOp.MosaicOp.Rect) cache.rebuildMosaic(spec.ops, updated)
+                            interaction.invalidateDraw()
+                        }
+                    },
+                    onFinish = { commit ->
+                        val updated = interaction.effectOverride
+                        interaction.effectOverride = null
+                        if (updated?.id == selected.id) {
+                            if (commit && updated != selected) {
+                                onCommitSpec(spec.copy(ops = spec.ops.map { if (it.id == updated.id) updated else it }))
+                            } else if (updated is EditOp.MosaicOp.Rect) {
+                                cache.rebuildMosaic(spec.ops)
+                            }
+                        }
+                        interaction.isInteracting = false
+                        interaction.invalidateDraw()
+                    },
+                )
             }
         }
     }
@@ -536,8 +569,7 @@ private class LiveDrawViewport {
 
     fun evaluate(
         base: ViewportTransform,
-        fullViewport: Rect,
-        cropSideInsetPx: Float,
+        cropViewport: Rect,
         cropProgress: Float,
         liveCropInSrc: NormalizedRect,
     ) {
@@ -547,13 +579,16 @@ private class LiveDrawViewport {
         rotHeight = base.rotHeight
         turns = base.turns
 
-        val sideInset = (cropSideInsetPx * cropProgress).coerceAtLeast(0f)
-        val vpL = fullViewport.left + sideInset
-        val vpR = (fullViewport.right - sideInset).coerceAtLeast(vpL + 1f)
+        val clampedP = cropProgress.coerceIn(0f, 1f)
+        val fullViewport = base.viewportRect
+        val vpL = lerpFloat(fullViewport.left, cropViewport.left, clampedP)
+        val vpR = lerpFloat(fullViewport.right, cropViewport.right, clampedP)
+        val vpT = lerpFloat(fullViewport.top, cropViewport.top, clampedP)
+        val vpB = lerpFloat(fullViewport.bottom, cropViewport.bottom, clampedP)
         val vpW = (vpR - vpL).coerceAtLeast(1f)
-        val vpH = fullViewport.height.coerceAtLeast(1f)
+        val vpH = (vpB - vpT).coerceAtLeast(1f)
         vpCx = (vpL + vpR) * 0.5f
-        vpCy = (fullViewport.top + fullViewport.bottom) * 0.5f
+        vpCy = (vpT + vpB) * 0.5f
 
         val cropRot = base.cropRectInRot
         val fitL = lerpFloat(cropRot.left * rotWidth, 0f, cropProgress)
@@ -565,9 +600,10 @@ private class LiveDrawViewport {
         fitCx = (fitL + fitR) * 0.5f
         fitCy = (fitT + fitB) * 0.5f
 
-        val baseScale = min(vpW / fitW, vpH / fitH)
-        val clampedP = cropProgress.coerceIn(0f, 1f)
-        val interpUserScale = lerpFloat(base.userScale, 1f, clampedP)
+        val fitScale = min(vpW / fitW, vpH / fitH)
+        val displayScale = if (base.fillViewport) max(vpW / fitW, vpH / fitH) else fitScale
+        val baseScale = lerpFloat(displayScale, fitScale, clampedP)
+        val interpUserScale = lerpFloat(base.userScale.coerceIn(ViewportTransform.MIN_SCALE, ViewportTransform.MAX_SCALE), 1f, clampedP)
         scale = baseScale * interpUserScale
         panX = lerpFloat(base.effectivePan.x, 0f, clampedP)
         panY = lerpFloat(base.effectivePan.y, 0f, clampedP)
@@ -610,20 +646,80 @@ private class LiveDrawViewport {
     private fun rotPxToScreenY(ryPx: Float): Float = (ryPx - fitCy) * scale + pivotY
 }
 
-private fun drawCornerCircles(
+private fun drawEffectSelection(
+    canvas: android.graphics.Canvas,
+    op: EditOp,
+    transform: ViewportTransform,
+    res: EditorDrawResources,
+) {
+    fun handle(point: Offset) {
+        canvas.drawCircle(point.x, point.y, res.handleRadiusPx, res.handleFillPaint)
+        canvas.drawCircle(point.x, point.y, res.handleRadiusPx, res.handleStrokePaint)
+    }
+
+    when (op) {
+        is EditOp.Arrow -> {
+            val start = transform.srcNormToScreen(op.startX, op.startY)
+            val end = transform.srcNormToScreen(op.endX, op.endY)
+            canvas.drawLine(start.x, start.y, end.x, end.y, res.draftStrokePaint)
+            handle(start)
+            handle(end)
+        }
+        is EditOp.BrushStroke, is EditOp.MosaicOp.Stroke -> {
+            val points = checkNotNull(op.strokePoints)
+            if (points.size < 2) return
+            val path = res.selectionPath
+            path.rewind()
+            var previous = transform.srcNormToScreen(points[0], points[1])
+            if (points.size == 2) {
+                canvas.drawCircle(previous.x, previous.y, res.handleRadiusPx, res.selectionStrokePaint)
+                return
+            }
+            path.moveTo(previous.x, previous.y)
+            for (index in 2 until points.size step 2) {
+                val next = transform.srcNormToScreen(points[index], points[index + 1])
+                val mid = (previous + next) * .5f
+                path.quadTo(previous.x, previous.y, mid.x, mid.y)
+                previous = next
+            }
+            path.lineTo(previous.x, previous.y)
+            canvas.drawPath(path, res.draftStrokePaint)
+        }
+        else -> {
+            val bounds = transform.effectBounds(op) ?: return
+            val pivot = transform.effectPivot(op, bounds)
+            canvas.save()
+            canvas.rotate(op.rotationDegrees, pivot.x, pivot.y)
+            res.tempRectF.set(bounds.left, bounds.top, bounds.right, bounds.bottom)
+            canvas.drawRect(res.tempRectF, res.selectionStrokePaint)
+            if (op.rectangle() != null) drawRectangleHandles(canvas, res.tempRectF, res)
+            canvas.restore()
+        }
+    }
+}
+
+private fun drawRectangleHandles(
     canvas: android.graphics.Canvas,
     rect: RectF,
     res: EditorDrawResources,
 ) {
-    val r = res.handleRadiusPx
-    canvas.drawCircle(rect.left, rect.top, r, res.handleFillPaint)
-    canvas.drawCircle(rect.left, rect.top, r, res.handleStrokePaint)
-    canvas.drawCircle(rect.right, rect.top, r, res.handleFillPaint)
-    canvas.drawCircle(rect.right, rect.top, r, res.handleStrokePaint)
-    canvas.drawCircle(rect.left, rect.bottom, r, res.handleFillPaint)
-    canvas.drawCircle(rect.left, rect.bottom, r, res.handleStrokePaint)
-    canvas.drawCircle(rect.right, rect.bottom, r, res.handleFillPaint)
-    canvas.drawCircle(rect.right, rect.bottom, r, res.handleStrokePaint)
+    val half = res.selectionHandleSizePx / 2f
+    val inset = res.handleStrokePaint.strokeWidth / 2f
+    fun handle(x: Float, y: Float) {
+        canvas.drawRect(x - half, y - half, x + half, y + half, res.handleFillPaint)
+        canvas.drawRect(
+            x - half + inset, y - half + inset,
+            x + half - inset, y + half - inset, res.handleStrokePaint,
+        )
+    }
+    handle(rect.left, rect.top)
+    handle(rect.right, rect.top)
+    handle(rect.left, rect.bottom)
+    handle(rect.right, rect.bottom)
+    handle(rect.centerX(), rect.top)
+    handle(rect.centerX(), rect.bottom)
+    handle(rect.left, rect.centerY())
+    handle(rect.right, rect.centerY())
 }
 
 private fun drawCropFrameOverlay(
@@ -716,6 +812,7 @@ private class EditorDrawResources(density: Float) {
     val displayMatrix = Matrix()
     val workMatrix = Matrix()
     val mosaicMatrix = Matrix()
+    val effectMatrix = Matrix()
     val tempRectF = RectF()
 
     val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -740,13 +837,15 @@ private class EditorDrawResources(density: Float) {
         pathEffect = DashPathEffect(floatArrayOf(7f * density, 5f * density), 0f)
     }
 
+    val selectionPath = android.graphics.Path()
     val selectionStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         color = BRAND_BLUE_ARGB
-        strokeWidth = 2.4f * density
+        strokeWidth = SelectionStrokeWidth.value * density
     }
 
     val handleRadiusPx = 7.5f * density
+    val selectionHandleSizePx = SelectionHandleSize.value * density
     val handleFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
         color = 0xFFFFFFFF.toInt()
@@ -754,7 +853,7 @@ private class EditorDrawResources(density: Float) {
     val handleStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         color = BRAND_BLUE_ARGB
-        strokeWidth = 2.4f * density
+        strokeWidth = SelectionStrokeWidth.value * density
     }
 
     val cropScrimPaint = Paint().apply { style = Paint.Style.FILL }

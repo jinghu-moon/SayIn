@@ -13,6 +13,6 @@
 
 更新资源：`python scripts/sync_brand_assets.py`。原始图标位于 `assets/sayin-icons/B-field`，脚本原样同步平台资源，Windows 任务栏明暗主题使用对应托盘图标。
 
-Windows 保留既有 `%APPDATA%\seeyuer\VoiceLink\config` 数据目录、配对和历史。Android 最终包名为 `seeyuer.sayin`，与旧开发包 `seeyuer.voice.link` 独立安装，新包需要重新配对，旧包数据保留。
+Windows 数据目录为 `%APPDATA%\seeyuer\SayIn\config`，Android 包名为 `seeyuer.sayin`。本次开发版重命名启用新的配对与历史存储，双端更新后需要重新配对。旧版存储文件保留在原路径。
 
 源码采用 [MIT 许可证](LICENSE)。第三方资源保留各自许可证，见 [第三方说明](THIRD_PARTY_NOTICES.md)。本地参考工程、构建产物、设备日志和验收截图不纳入源码仓库。

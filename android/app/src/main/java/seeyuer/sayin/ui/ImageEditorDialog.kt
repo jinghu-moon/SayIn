@@ -22,13 +22,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import seeyuer.sayin.data.EditingImage
 import seeyuer.sayin.imageeditor.model.ImageEditSpec
-import seeyuer.sayin.imageeditor.ui.EditorCanvasBottomInset
-import seeyuer.sayin.imageeditor.ui.EditorCanvasTopInset
 import seeyuer.sayin.imageeditor.ui.ImageEditorScreen
 
 @Composable
@@ -50,8 +49,8 @@ internal fun ImageEditorDialog(
     val currentFinished by rememberUpdatedState(onFinished)
     val density = LocalDensity.current
     val viewport = with(density) {
-        val top = window.top + EditorCanvasTopInset.toPx()
-        Rect(window.left, top, window.right, (window.bottom - EditorCanvasBottomInset.toPx()).coerceAtLeast(top + 1f))
+        val top = window.top + 66.dp.toPx()
+        Rect(window.left, top, window.right, (window.bottom - 150.dp.toPx()).coerceAtLeast(top + 1f))
     }
     val photo = if (returning) outgoing else origin
     val sheetBounds = photo?.bounds
@@ -75,8 +74,8 @@ internal fun ImageEditorDialog(
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = motion.value.coerceIn(0f, 1f) }
                 .background(Color(0xFF0B0B0D)))
             ImageEditorScreen(
-                editor.id, editor.source.metadata.width, editor.source.metadata.height, origin?.image, editor.spec,
-                saving = editor.saving, saveFailed = editor.failed, loadWorkBitmap = loadWorkBitmap,
+                editor.id.toString(), editor.source.metadata.width, editor.source.metadata.height, loadWorkBitmap, editor.spec,
+                saving = editor.saving, saveFailed = editor.failed,
                 onDismiss = { if (!returning) onClose() }, onDone = { if (!returning) onSave(it) },
                 interactive = !returning,
                 modifier = Modifier.graphicsLayer {

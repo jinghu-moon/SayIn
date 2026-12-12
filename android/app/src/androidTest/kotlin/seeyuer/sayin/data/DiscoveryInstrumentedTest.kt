@@ -30,15 +30,17 @@ class DiscoveryInstrumentedTest {
             override fun getDatabasePath(name: String) = target.getDatabasePath(namespace + name)
             override fun getSharedPreferences(name: String, mode: Int) = target.getSharedPreferences(namespace + name, mode)
         }
+        val discoveryRounds = java.util.concurrent.atomic.AtomicInteger()
         val systemDiscovery = NsdHostDiscovery(context)
         val hints = if (lan) HostDiscovery { hostId, network ->
             systemDiscovery.discover(hostId, network).also { println("Real NSD candidates: $it") }
         } else HostDiscovery { _, _ ->
+            discoveryRounds.incrementAndGet()
             // Equivalent to an attacker advertising the same name/host_id: TLS
             // must reject its endpoint before hello/token, then try the real one.
             listOf(HostCandidate("127.0.0.1", args.getString("discoveryWrongPort")!!.toInt()), HostCandidate(newAddress, newPort.toInt()))
         }
-        var repository = VoiceLinkRepository(context, hints)
+        var repository = SayInRepository(context, hints)
         suspend fun waitFor(timeout: Long = 20000, predicate: (ClientState) -> Boolean): ClientState = withTimeout(timeout) {
             try { while (!predicate(repository.state.value)) delay(25) }
             catch (failure: TimeoutCancellationException) {
@@ -80,8 +82,14 @@ class DiscoveryInstrumentedTest {
             // No candidate address may replace the saved endpoint yet.
             assertEquals(oldPort.toInt(), PairedHost(checkNotNull(store.load())).port)
             if (revoked) {
-                delay(16000)
-                assertNotEquals(Connection.ONLINE, repository.state.value.connection)
+                val rejected = waitFor { it.pairingRejected && it.issue == ClientIssue.PAIRING_REJECTED }
+                assertEquals(Connection.OFFLINE, rejected.connection)
+                assertFalse(rejected.discovering)
+                val rounds = discoveryRounds.get()
+                repository.connect()
+                delay(2500)
+                assertEquals(rejected.connectionEpoch, repository.state.value.connectionEpoch)
+                assertEquals(rounds, discoveryRounds.get())
                 assertEquals(oldPort.toInt(), PairedHost(checkNotNull(store.load())).port)
             } else {
                 val recovered = waitFor(60000) { it.connection == Connection.ONLINE && !it.recovering && it.port == newPort.toInt() }
@@ -109,7 +117,7 @@ class DiscoveryInstrumentedTest {
             val started = CompletableDeferred<Unit>()
             val late = CompletableDeferred<List<HostCandidate>>()
             val permitted = java.util.concurrent.atomic.AtomicBoolean(false)
-            repository = VoiceLinkRepository(context, HostDiscovery { _, _ ->
+            repository = SayInRepository(context, HostDiscovery { _, _ ->
                 started.complete(Unit)
                 withContext(NonCancellable) { late.await() }
             }, localPermission = { permitted.get() })
@@ -128,10 +136,29 @@ class DiscoveryInstrumentedTest {
             assertEquals(Connection.OFFLINE, repository.state.value.connection)
             assertEquals(1, PairedHost(checkNotNull(store.load())).port)
             assertEquals(2, repository.state.value.history.size)
+
+            if (!lan) {
+                repository.close()
+                val rounds = java.util.concurrent.atomic.AtomicInteger()
+                repository = SayInRepository(context, HostDiscovery { _, _ ->
+                    rounds.incrementAndGet()
+                    emptyList()
+                })
+                waitFor { it.paired && it.connection == Connection.OFFLINE }
+                repository.foreground(true)
+                waitFor { rounds.get() == 3 && it.issue == ClientIssue.DISCOVERY && !it.discovering }
+                val exhausted = repository.state.value
+                delay(5500)
+                assertEquals(3, rounds.get())
+                assertEquals(exhausted.connectionEpoch, repository.state.value.connectionEpoch)
+                assertTrue(repository.state.value.paired)
+                repository.connect()
+                waitFor { rounds.get() >= 4 }
+            }
         } finally {
             repository.close(); delay(200)
-            target.deleteDatabase(namespace + "outbox.db")
-            target.getSharedPreferences(namespace + "paired_host", Context.MODE_PRIVATE).edit().clear().commit()
+            target.deleteDatabase(namespace + "sayin-outbox.db")
+            target.getSharedPreferences(namespace + "sayin_paired_host", Context.MODE_PRIVATE).edit().clear().commit()
         }
     }
 }

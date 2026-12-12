@@ -83,7 +83,7 @@
 - UIA 只读，用于定位、控制类型、受保护状态、内容校验和选区。当前流程使用 `ValuePattern` 读值并检查只读状态，以 `TextPattern` 读选区。无有效选区时流程停在全选阶段。不抢焦点，也不发 Ctrl+Z、Enter 或剪贴板命令。
 - 使用独立的 UIA 执行上下文，带有界调用期限。预检超时直接拒绝。已经调用写入后发生超时、失焦、控件重建、结果校验失败，或 provider 返回错误但无法证明没有副作用时，记为 `uncertain`。客户端超时和 UIA 事务超时都不能作为写入取消或收束的证明。夹具已复现 UIA 先返回超时，目标随后仍应用原写入。
 - UIA 写入仍处于禁用状态。PowerShell 按本机租约与锁确认收束。普通输入走一次性 `SendInput`。删除键已提交但读回失败时保存 `uncertain`。系统全局输入无法原子绑定焦点，应用也可能重定义快捷键。
-- 任何目标、权限、录入会话或暂停代次变化都要在写入前再次检查。已发出写入的请求不能靠后续暂停宣称已撤销。[接收端执行与暂停边界](01-voicelink-protocol-v2.md)
+- 任何目标、权限、录入会话或暂停代次变化都要在写入前再次检查。已发出写入的请求不能靠后续暂停宣称已撤销。[接收端执行与暂停边界](01-sayin-protocol-v2.md)
 
 ## 4. 终端应用的定位边界
 
@@ -154,7 +154,7 @@ Windows Terminal、传统控制台和 IDE 内嵌终端可能只暴露终端视�
 
 ```powershell
 cd desktop
-cargo run -p voicelink-receiver --example clear_target_fixture --locked
+cargo run -p sayin-receiver --example clear_target_fixture --locked
 ```
 
 | 用例 | 实际结果 |
@@ -171,7 +171,7 @@ cargo run -p voicelink-receiver --example clear_target_fixture --locked
 ## 8. 相关文件
 
 - Android 工具与配置 [DraftTools.kt](../android/app/src/main/java/seeyuer/sayin/ui/DraftTools.kt) · [SpeakPage.kt](../android/app/src/main/java/seeyuer/sayin/ui/SpeakPage.kt) · [DraftSettings.kt](../android/app/src/main/java/seeyuer/sayin/ui/settings/DraftSettings.kt)
-- 现有接收机制 [01 v2 通信方案](01-voicelink-protocol-v2.md) · [09 接收核心](09-desktop-receiver-core-implementation.md) · [13 当前光标](13-desktop-current-cursor-and-ui-redesign.md) · [54 目标应用展示](54-android-speak-page-information-polish.md)
+- 现有接收机制 [01 v2 通信方案](01-sayin-protocol-v2.md) · [09 接收核心](09-desktop-receiver-core-implementation.md) · [13 当前光标](13-desktop-current-cursor-and-ui-redesign.md) · [54 目标应用展示](54-android-speak-page-information-polish.md)
 - Windows 验证程序 [clear_target_fixture.rs](../desktop/crates/receiver/examples/clear_target_fixture.rs)
 
 ## 9. 已接入的 PowerShell 清空
@@ -210,7 +210,7 @@ Edge 普通网页输入框使用桌面端自动化读取和两步键盘操作。
 | Notepad3 只读、已经为空、预检后内容变化 | 只读时拒绝，空文档回报已为空。预检后编辑文档时，提交返回 `clear_target_changed`，保留编辑后的内容。 |
 | Redmi K40 → Windows SayIn → Notepad3 | 手机覆盖安装 Debug 包，Windows 启动新版并复用已有配对。手机在真实局域网上打开确认面板并点「清空」，显示「已清空输入框」。Scintilla 读回长度为零，电脑端撤销后与原临时文档逐字节相同。 |
 
-可从 `desktop/` 显式运行 `cargo test -p voicelink-transport --test network --locked clear_target_uses_the_focused_edge_edit -- --ignored`，需先在独立 Edge 测试页聚焦填有合成文本的普通输入框。Notepad3 用例名为 `clear_target_uses_the_focused_notepad3_document`，需聚焦临时文档。通用路径仍需逐步验证其他应用的输入框。全局键盘无法消除最后一次焦点核对与系统分发之间的竞态。
+可从 `desktop/` 显式运行 `cargo test -p sayin-transport --test network --locked clear_target_uses_the_focused_edge_edit -- --ignored`，需先在独立 Edge 测试页聚焦填有合成文本的普通输入框。Notepad3 用例名为 `clear_target_uses_the_focused_notepad3_document`，需聚焦临时文档。通用路径仍需逐步验证其他应用的输入框。全局键盘无法消除最后一次焦点核对与系统分发之间的竞态。
 
 Scintilla 通过 `GetGUIThreadInfo` 取得焦点控件。接收器通过 `SendMessageTimeoutW` 查询控件的文档身份、只读状态、可撤销状态、长度和内容摘要。确认后再次核对这些值和前台焦点，发送带明确范围的 `SCI_DELETERANGE`，再查询文档是否为空。跨进程消息参数仅使用标量，文档身份只用于比较；正文不存盘、不回传。读取上限为 64 KiB，并设置读取时限。执行前仍存在其他输入改变文档的时间窗口。操作完成且原文保持时回报失败，消息超时或无法核对结果时回报未知。
 

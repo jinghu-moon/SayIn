@@ -36,6 +36,8 @@ enum class EditorTool {
     RedactRect,
     Mosaic,
     Crop,
+    Arrow,
+    Text,
 }
 
 enum class MosaicMode {
@@ -58,6 +60,30 @@ enum class CropAspectRatio(val ratio: Float?) {
 @Immutable
 sealed interface EditOp {
     val id: Long
+
+    @Immutable
+    data class Arrow(
+        override val id: Long,
+        val startX: Float,
+        val startY: Float,
+        val endX: Float,
+        val endY: Float,
+        val colorArgb: Int,
+        val widthRatio: Float,
+    ) : EditOp
+
+    @Immutable
+    data class Text(
+        override val id: Long,
+        val x: Float,
+        val y: Float,
+        val text: String,
+        val colorArgb: Int,
+        val sizeRatio: Float,
+        val boxWidthRatio: Float = .55f,
+        val boxHeightRatio: Float = 0f,
+        val rotationDegrees: Float = 0f,
+    ) : EditOp
 
     @Immutable
     data class BrushStroke(
@@ -88,6 +114,8 @@ sealed interface EditOp {
         override val id: Long,
         val colorArgb: Int,
         val rect: NormalizedRect,
+        val cornerRadiusRatio: Float = 0.016f,
+        val rotationDegrees: Float = 0f,
     ) : EditOp
 
     @Immutable
@@ -119,6 +147,7 @@ sealed interface EditOp {
         data class Rect(
             override val id: Long,
             val rect: NormalizedRect,
+            val rotationDegrees: Float = 0f,
         ) : MosaicOp
     }
 }

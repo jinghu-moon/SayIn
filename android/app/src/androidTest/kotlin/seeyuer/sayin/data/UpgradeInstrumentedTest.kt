@@ -32,7 +32,7 @@ class UpgradeInstrumentedTest {
             override fun getSharedPreferences(name: String, mode: Int) =
                 target.getSharedPreferences("v2-upgrade-$name", mode)
         }
-        check(context.getDatabasePath("outbox.db").isFile)
+        check(context.getDatabasePath("sayin-outbox.db").isFile)
         val v2DraftStore = SpeakingDraftStore(context, "-v2-upgrade")
         val legacyDraft = checkNotNull(v2DraftStore.readLegacy())
         val legacyContent = v2DraftStore.open(legacyDraft)
@@ -40,7 +40,7 @@ class UpgradeInstrumentedTest {
         val draftStore = if (configurationUpgrade) SpeakingDraftStore(context) else v2DraftStore
 
         val queried = Channel<String>(Channel.UNLIMITED)
-        val repository = VoiceLinkRepository(context, HostDiscovery { _, _ -> emptyList() }, draftStore = draftStore,
+        val repository = SayInRepository(context, HostDiscovery { _, _ -> emptyList() }, draftStore = draftStore,
             queryCompleted = { queried.trySend(it) })
         try {
             suspend fun await(stage: String, predicate: (ClientState) -> Boolean): ClientState {

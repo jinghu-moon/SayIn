@@ -2,6 +2,12 @@
     <!-- Complete English fallback. Translation keys describe meaning, not language. -->
     <string name="app_name" translatable="false">SayIn</string>
     <string name="connection_offline">No computer connected</string>
+    <string name="connection_sheet_offline">Offline</string>
+    <string name="connection_pairing_rejected">Pairing expired</string>
+    <string name="connection_pairing_rejected_help">The computer rejected this pairing. Pair again to reconnect.</string>
+    <string name="connection_repair">Pair again</string>
+    <string name="connection_sheet_offline_help">Check that SayIn is running on the computer and both devices are on the same local network.</string>
+    <string name="connection_sheet_network_help">Firewalls or guest networks can block connections between devices on the same local network.</string>
     <string name="input_title">Start typing</string>
     <string name="input_description">Type with your phone keyboard, or use its microphone to dictate</string>
     <string name="input_placeholder">Enter text here</string>
@@ -242,7 +248,7 @@
     <string name="connection_first_help">Open Receive in SayIn on your computer, then scan its QR code</string>
     <string name="connection_pairing_help">Establishing a secure connection. Both QR and code pairing require approval on your computer</string>
     <string name="connection_reconnecting_help">Using the saved pairing. No need to scan again</string>
-    <string name="connection_offline_help">Waiting for the computer. SayIn will reconnect while this app is open. Your draft stays here; reconnection does not send it.</string>
+    <string name="connection_offline_help">Check that the computer is online and try reconnecting. Your draft stays here.</string>
     <string name="connection_recovering_help">Checking previous delivery results before allowing new sends. Old text will not be sent again automatically</string>
     <string name="connection_review_help">Connection is working. Check the previous text in the target app, then confirm in SayIn on your computer to avoid duplicate input</string>
     <string name="connection_inactive_help">Connection is working. Select this phone on the computer Receive page before sending</string>
@@ -476,6 +482,8 @@
     <string name="assist_phrase_invalid">The text contains unsupported characters</string>
     <string name="assist_phrase_full">You can save up to 100 phrases</string>
     <string name="assist_deleted">Phrase deleted</string>
+    <string name="assist_clipboard_deleted">Clipboard entry deleted</string>
+    <string name="assist_clipboard_restored">Clipboard entry restored</string>
     <string name="assist_delete_failed">Could not delete. Try again</string>
     <string name="assist_restored">Phrase restored</string>
     <string name="assist_restore_failed">Could not restore the phrase</string>
@@ -761,8 +769,22 @@
     <string name="image_remove_selection">Clear selection</string>
     <string name="image_preview_position">%1$d / %2$d</string>
     <string name="image_ready_sub">Sending replaces the computer clipboard</string>
+    <string name="image_batch_clipboard">In Copy Path mode, the computer copies the paths together after saving the images</string>
+    <string name="image_edit">Edit</string>
+    <string name="image_zoom">View full image</string>
+    <string name="image_rotate">Rotate</string>
+    <string name="image_apply_edit">Apply</string>
+    <string name="image_editor_hint_crop">Drag the frame to crop</string>
+    <string name="image_editor_hint_brush">Draw on the image</string>
+    <string name="image_editor_hint_redact">Edit image</string>
+    <string name="image_editor_finishing">Applying…</string>
+    <string name="image_editor_done">Done</string>
+    <string name="image_editor_mosaic_brush">Brush</string>
+    <string name="image_editor_mosaic_rect">Rectangle</string>
+    <string name="image_editor_crop_free">Free</string>
+    <string name="image_selection_limit">You can select up to %1$d images</string>
     <string name="image_dimensions">%1$d × %2$d</string>
-    <string name="image_use_screenshot">Latest screenshot</string>
+    <string name="image_use_recent">Latest image</string>
     <string name="image_preview_failed">Preview unavailable</string>
     <string name="appearance_light">Light</string>
     <string name="appearance_dark">Dark</string>
@@ -1508,13 +1530,25 @@
         <item quantity="other">Use %1$d models · %2$s</item>
     </plurals>
     <string name="local_model_referenced_summary">%1$d models use original paths and do not use app storage</string>
-    <string name="image_batch_selected">%1$d images selected</string>
     <string name="image_batch_progress">Sending image %1$d of %2$d</string>
     <string name="image_batch_stopped">Stopped at image %1$d of %2$d</string>
     <string name="image_batch_complete">%1$d images submitted</string>
     <string name="image_batch_stop">Stop batch</string>
     <string name="image_batch_send">Send %1$d images in order</string>
-    <string name="image_batch_path_stop">The computer copied one file path. Send more images after pasting it</string>
+    <string name="image_batch_not_supported">Update SayIn on the computer to send multiple images</string>
+    <string name="image_batch_copying_paths">Copying image paths…</string>
+    <plurals name="image_batch_paths_copied">
+        <item quantity="one">Saved %1$d image and copied its path</item>
+        <item quantity="other">Saved %1$d images and copied their paths</item>
+    </plurals>
+    <plurals name="image_batch_unsent">
+        <item quantity="one">%1$d image wasn’t sent</item>
+        <item quantity="other">%1$d images weren’t sent</item>
+    </plurals>
+    <plurals name="image_batch_paths_unconfirmed">
+        <item quantity="one">Saved %1$d image. Path copy unconfirmed</item>
+        <item quantity="other">Saved %1$d images. Path copy unconfirmed</item>
+    </plurals>
     <string name="connection_in_use">In use</string>
     <string name="connection_other_computers">Other computers</string>
     <string name="connection_use_computer">Use</string>
@@ -1575,6 +1609,13 @@
     <string name="cloud_cost_read_error">Usage history could not be loaded</string>
     <string name="cloud_cost_write_error">Some usage could not be saved</string>
     <string name="clear_target_title">Clear computer input</string>
+    <string name="submit_target_title">Submit computer input</string>
+    <string name="submit_target_confirm">Submit</string>
+    <string name="submit_target_confirm_help">SayIn will press Enter once in the input you focused on your computer. Chat apps that SayIn recognizes use their own Send button instead. Check the text and finish any input method typing on the computer before you confirm.</string>
+    <string name="submit_target_requested">Send was requested. Check the result on your computer.</string>
+    <string name="submit_target_unknown">The result is uncertain. Check the app on your computer before submitting again.</string>
+    <string name="submit_target_unsupported">This input field does not support submitting from SayIn.</string>
+    <string name="submit_target_unavailable">Could not check or submit the computer input.</string>
     <string name="clear_target_computer">Computer: %1$s</string>
     <string name="clear_target_application">Target: %1$s</string>
     <string name="clear_target_confirm_help">This clears the input you focused on your computer. SayIn does not keep a copy.</string>
@@ -1586,6 +1627,8 @@
     <string name="clear_target_checking">Checking the computer input…</string>
     <string name="clear_target_executing">Checking the result…</string>
     <string name="clear_target_cleared">Computer input cleared.</string>
+    <string name="clear_target_requested">Clear was sent. SayIn cannot read this input back, so check it on your computer.</string>
+    <string name="desktop_input_ime_composing">The input method on the computer is still composing. Finish typing there, then check again.</string>
     <string name="clear_target_empty">The computer input is already empty.</string>
     <string name="clear_target_changed">The input or connection changed. Check the input on your computer, then check again.</string>
     <string name="clear_target_busy">The computer is processing another input. Check again shortly.</string>
@@ -1698,7 +1741,6 @@
     <string name="image_editor_brush_hint">Draw on the image</string>
     <string name="image_editor_mosaic_hint">Mosaic blurs details</string>
     <string name="image_editor_redact_hint">Cover details with an opaque rectangle</string>
-    <string name="image_editor_done">Done</string>
     <string name="image_editor_brush">Brush</string>
     <string name="image_editor_rect">Rectangle</string>
     <string name="image_editor_free">Free</string>
@@ -1706,7 +1748,6 @@
     <string name="image_editor_mosaic">Mosaic</string>
     <string name="image_editor_crop">Crop</string>
     <string name="image_editor_eraser">Erase mosaic</string>
-    <string name="image_editor_rotate">Rotate clockwise</string>
     <string name="image_editor_reset">Reset crop and rotation</string>
     <string name="image_editor_undo">Undo edit</string>
     <string name="image_editor_redo">Redo edit</string>
@@ -1718,6 +1759,33 @@
     <string name="image_editor_purple">Purple</string>
     <string name="image_editor_black">Black</string>
     <string name="image_editor_white">White</string>
+    <string name="image_editor_hint_effect_selected">Drag to move or resize</string>
+    <string name="image_editor_hint_text_selected">Drag to move the text</string>
+    <string name="image_editor_hint_stroke_selected">Stroke selected</string>
+    <string name="image_editor_edit_text">Edit text</string>
+    <string name="image_editor_width_thin">Thin</string>
+    <string name="image_editor_width_medium">Medium</string>
+    <string name="image_editor_width_thick">Thick</string>
+    <string name="image_editor_delete_effect">Delete effect</string>
+    <string name="image_editor_color_red">Red</string>
+    <string name="image_editor_color_yellow">Yellow</string>
+    <string name="image_editor_color_green">Green</string>
+    <string name="image_editor_color_blue">Blue</string>
+    <string name="image_editor_color_purple">Purple</string>
+    <string name="image_editor_color_black">Black</string>
+    <string name="image_editor_color_white">White</string>
+    <string name="image_editor_hint_arrow">Drag to draw an arrow</string>
+    <string name="image_editor_rotate">Rotate</string>
+    <string name="image_editor_resize_text">Resize text box</string>
+    <string name="image_editor_hint_resize_text">Drag the handle to resize the text box</string>
+    <string name="image_editor_hint_text">Tap to add text</string>
+    <string name="image_editor_tool_brush">Brush</string>
+    <string name="image_editor_tool_redact">Redact</string>
+    <string name="image_editor_tool_mosaic">Mosaic</string>
+    <string name="image_editor_tool_crop">Crop</string>
+    <string name="image_editor_tool_arrow">Arrow</string>
+    <string name="image_editor_tool_text">Text</string>
+    <string name="image_batch_selected">%1$d images selected</string>
 </resources>
 
 

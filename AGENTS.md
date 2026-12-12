@@ -175,6 +175,8 @@
 
 已有测试必须优先复用并运行。
 
+小范围改动仅运行覆盖改动行为及直接受影响调用路径的验证，优先选用已有的定向用例。项目明确要求的构建与专项检查照常执行。仅当变更影响共享逻辑、跨模块契约或关键流程时，按实际影响扩大回归范围。
+
 没有现成测试时，应通过可执行方式建立验证，例如：
 
 - 单元测试；
@@ -276,7 +278,7 @@
 - 本机安装目录：`C:/Program Files/Eclipse Adoptium/jdk-25.0.5.8-hotspot`。
 - 当前终端 PATH 默认仍指向 JDK 21，不应依赖默认 `java` 命令判断项目构建环境。
 - Android 工程初始化时，将项目 Gradle JDK 明确设为上述 JDK，并用 Wrapper 的 `--version` 核对实际 Launcher/Daemon JVM；IDE与命令行配置保持一致。
-- 配套版本为 Kotlin **2.4.21**、AGP **9.3.1**、Gradle **9.7.0**；Java/Kotlin 字节码目标初始均为 **17**，与构建 JDK 分开配置。
+- 配套版本为 Kotlin **2.5.0**、AGP **9.4.1**、Gradle **9.8.1**、KSP **2.3.15**；Java/Kotlin 字节码目标初始均为 **17**，与构建 JDK 分开配置。
 - Android 工程位于 `android/`；从仓库根目录使用 `scripts/gradle.ps1` 调用项目 Wrapper，明确使用已确认的 JDK。
 - 后续改动完成后，从仓库根目录运行 `scripts/gradle.ps1 :app:assembleDebug`，用 `adb -s <设备序列号> install -r android/app/build/outputs/apk/debug/app-debug.apk` 覆盖安装日常 Debug 包 `seeyuer.sayin` 到用户的手机，保留配对、草稿和历史。确认安装成功并在交付时报告结果。
 - 当前最低系统为 Android 12/API 31。通信要求系统 TLS 1.3，不降级 TLS 或引入兼容 provider。早期平台边界与 API 37 真实系统授权测试见 [49](docs/49-android-platform-support-and-validation.md)。模拟器 ABI 仅允许显式 `sayin.emulatorTests=true` 的隔离 imageTest variant，日常包默认仍为 arm64-v8a。
@@ -294,7 +296,7 @@
 - UI语言、ASR识别语言和用户文字互相独立；切换语言不得修改草稿、Outbox载荷、历史原文或协议代码，不能触发发送或重试。
 - 数据层保存状态码和类型化参数，展示时解析本地资源，不缓存本地化成品作为业务状态。完整句子使用编号参数，数量使用复数资源。
 - 修改UI文案或语言声明时执行`python scripts/check_i18n.py`和`:app:lintDebug`；不得屏蔽漏翻或格式错误。布局考虑长文本、大字号、start/end和RTL。
-- 国际化完整方案与运行验收边界见[05国际化设计](docs/05-voicelink-internationalization-design.md)。
+- 国际化完整方案与运行验收边界见[05国际化设计](docs/05-sayin-internationalization-design.md)。
 
 ---
 
@@ -306,7 +308,7 @@
 - 消费方Cargo工作区根必须显式配置`gpui-base`、`gpui-pre`、`gpui-pre-windows`三个本地补丁；依赖库的`[patch.crates-io]`不会传递继承。
 - 本地库目前基于GPUI Kit0.8.0；框架升级必须与Yue及维护补丁一起验证，不单独改版本造成类型/API不匹配。
 - `desktop/Cargo.toml` 显式保留 Kit `=0.8.0` 精确约束，否则 Cargo 会升级并绕过维护补丁。Rust 工具链固定 `1.99.1`，不修改系统默认工具链。
-- 只执行 `cargo fmt -p voicelink-desktop -p voicelink-receiver -p voicelink-pairing -p voicelink-transport`，禁止 `cargo fmt --all` 遍历并修改相邻 Yue path 工作区。运行 `python scripts/check_desktop_dependencies.py` 检查实际依赖图及引用源摘要。
+- 只执行 `cargo fmt -p sayin-desktop -p sayin-receiver -p sayin-pairing -p sayin-transport`，禁止 `cargo fmt --all` 遍历并修改相邻 Yue path 工作区。运行 `python scripts/check_desktop_dependencies.py` 检查实际依赖图及引用源摘要。
 - 主题继续遵守`#1f75db`与neutral要求，界面语言支持简体中文、English及跟随系统。不能把库默认主题中其他彩色状态当成用户已同意的颜色。
 - 具体路径与核查边界见[07电脑端Yue接入记录](docs/07-desktop-yue-component-integration.md)。
 
@@ -330,7 +332,7 @@
 
 ## 14. 配对与手机通信
 
-- 协议权威说明见[01 v2 通信方案](docs/01-voicelink-protocol-v2.md)，代码/证据见[10 配对与 Android 通信实施记录](docs/10-secure-pairing-and-android-transport.md)。短码仅经固定版本的 1Password CPace 使用，扫码和短码均通过 TLS 主机固定且在电脑批准；不信任任意证书。
+- 协议权威说明见[01 v2 通信方案](docs/01-sayin-protocol-v2.md)，代码/证据见[10 配对与 Android 通信实施记录](docs/10-secure-pairing-and-android-transport.md)。短码仅经固定版本的 1Password CPace 使用，扫码和短码均通过 TLS 主机固定且在电脑批准；不信任任意证书。
 - Android Outbox 以 host/device 双重范围隔离。同连接查询先于旧请求处理；unknown 必须人工核对，相同请求 UUID 只在用户明确操作后重试，uncertain 永不自动重试。持久凭据/载荷丢失或加密校验失败时停止发送，不静默新建身份。
 - 已支持代码协议和手工 IPv4/二维码；已支持有界 IPv4 mDNS/NSD，无空闲后台保活（用户主动录音期间的前台服务见第 19 节）。Windows 自动优先物理局域网及记住的可用路径，Private/Domain/Public 均不要求应用内网络许可；正常流程不提供网卡必选项。监听精确绑定网卡 GUID、IPv4、Windows 网络 GUID/类别集合，启动前及约每 2 秒核对，查询失败/超时或范围变化停止旧服务并暂停输入，再自动发现/重建。网络恢复只轮换新输入范围，不释放旧 held；主动暂停、待核对、存储阻断不得自动越过。首次直接展示邀请，已有手机只恢复监听，不重开配对。Windows 分类/防火墙不自动修改。手机先连保存地址，失败后通过有界 NSD 找回同一身份，完整认证后才持久更新 IPv4/端口；连接帮助内手动维护仍保留，详见 40。详见 [29 接收页重构](docs/29-desktop-receive-ui-refactor.md)；11 为历史策略。周期检测存在有界检测窗口，不声称网络变更与 socket 输入原子联动。
 - 双端通信回归统一用 `scripts/verify_android_transport.ps1 -FullSuite`，只安装 `seeyuer.sayin.imagetest` 隔离包，当前包含 153 项常规界面/文字及另一个独立电脑身份的 4 项图片测试；旧的日常包测试实现和重复图片脚本已删除。运行前须手动解锁手机；默认普通安装，已授权的 Root 设备可加 `-UseExistingRootInstall`，`-SkipInstall` 仅复用本轮已安装隔离包。完整套件通过 `adb reverse` 连接 loopback 专用假输入服务，单独 `-Lan` 仅验证真实局域网图片数据，不能与 `-FullSuite` 同用。自动批准仅在测试 fixture，不能挪到产品；各组必须使用独立 host/device、数据目录与随机端口，不覆盖日常配对或 Outbox。
@@ -343,7 +345,7 @@
 - 产品名称在简体中文与 English 中统一为 **SayIn**；采用用户确认的 `assets/sayin-icons/F-yan`（暖白底 #F5F4F0 深色言字标）图标；B-field 保留为历史方案。
 - 通过 `python scripts/sync_brand_assets.py` 同步双端品牌资源及来源 SHA-256 清单，不重画或改色；业务功能图标继续使用 Tabler。
 - Android Launcher 可按官方自适应图标规范等比调整内部留白：108dp 图层、中心直径 66dp 安全圆。当前 F-yan 的前景/单色层按 0.5714 缩放（图形高约 48dp），确保落在 66dp 安全圆内；B-field 的调整仅作为历史记录；不得连带缩小背景底板或修改品牌颜色，详见 [35 Android 启动器图标](docs/35-android-launcher-icon-safe-zone.md)。
-- Android 最终包名为 `seeyuer.sayin`，详见第 10 节；Windows app_id、既有数据目录、配对/历史身份及 Rust 内部 crate 名称保留。Windows 运行产物为 `sayin.exe`。
+- Android 与 Windows 应用标识均为 `seeyuer.sayin`。Windows 数据目录为 `%APPDATA%\seeyuer\SayIn\config`，Android 使用 `sayin_paired_host` 和 `sayin-outbox.db`。本次开发版切换后须双端更新并重新配对，旧数据留在原路径。Rust crate 使用 `sayin-` 前缀，Windows 运行产物为 `sayin.exe`。
 - 接入范围与验收证据见 [21 SayIn 命名与图标](docs/21-sayin-brand-name-and-icons.md)。
 
 ## 16. 交互简化与默认行为
@@ -404,7 +406,7 @@
 ## 19. 完整说话页、快捷卡与桌面联动
 
 - 当前实施见 [37 手机统一说话界面与桌面联动](docs/37-android-unified-speak-and-desktop-coordination.md)，替代 29/31/34 中页面独占录音、无快捷入口及旧智能发送的阶段设计。
-- 完整页和 QuickActivity 使用 Application 唯一 SpeakSession/VoiceLinkViewModel/CloudSettings。页面、入口、语言与形态切换不得创建第二次录音、第二份草稿或重复提交；AppCompat floating decor 安装完成后设置快捷卡尺寸，避免窗口布局覆盖。
+- 完整页和 QuickActivity 使用 Application 唯一 SpeakSession/SayInViewModel/CloudSettings。页面、入口、语言与形态切换不得创建第二次录音、第二份草稿或重复提交；AppCompat floating decor 安装完成后设置快捷卡尺寸，避免窗口布局覆盖。
 - 自动发送默认关闭。点按录音在有声后连续 1.5 秒静音时自动收尾，长按松手或主动停止直接收尾，语音等 ASR final 后倒计时三秒。键盘须点击发送，IME 候选上屏后才计时。自动发送须绑定完整 ReceptionScope 和当前应用，任何编辑、离页、切换入口、打开面板或目标变化撤销。Windows 执行前再次核对应用名和窗口身份。见 [72 发送策略](docs/72-android-send-policy-settings.md)。
 - microphone 前台服务获系统接受后才启动录音，START_NOT_STICKY；收起可继续已开始录音，取消准备不能延迟开麦。磁贴只打开快捷卡；悬浮球默认关闭、按需授权，specialUse 空闲服务不开麦、不发送。不擅自设置后台/悬浮窗权限。
 - 草稿与请求身份用独立 Keystore AES-GCM/AtomicFile，150ms 合并落盘；恢复完成前禁止录音/发送，坏文件不静默覆盖。不能把草稿合并写入描述为同步持久化。Room schema 2 仅追加加密 transcript，终态清 payload 不清展示正文，保留当前用户配对与账本；旧终态原文缺失就如实显示。
@@ -415,7 +417,7 @@
 
 ## 20. 已配对电脑地址发现
 
-- 实施与边界见 [40 自动发现与重连](docs/40-paired-host-discovery-and-reconnect.md)。Windows 原生 DNS-SD 在当前有效绑定接口发布 `_voicelink._tcp`，请求/实例接口索引非零；SRV 指向系统实际 mDNS 主机名，TXT ipv4 仅为当前绑定地址；不能用自定义 TLS 名替代实际可解析的发现 DNS 名。监听停止、范围变化或超时取消发布，不修改防火墙/Windows 分类。
+- 实施与边界见 [40 自动发现与重连](docs/40-paired-host-discovery-and-reconnect.md)。Windows 原生 DNS-SD 在当前有效绑定接口发布 `_sayin._tcp`，请求/实例接口索引非零；SRV 指向系统实际 mDNS 主机名，TXT ipv4 仅为当前绑定地址；不能用自定义 TLS 名替代实际可解析的发现 DNS 名。监听停止、范围变化或超时取消发布，不修改防火墙/Windows 分类。
 - Android 保存端点优先；失败后浏览 2 秒、最多 8 个实例/4 个去重 IPv4 候选、单解析 2 秒、发现总预算 12 秒、候选认证 6 秒，统一回合间 1/2/5/10 秒退避。仅当前 LAN IPv4 前缀、与 TXT ipv4 一致的解析地址进入候选；名称、host ID、版本、IP/端口均不建立信任。
 - 必须使用原完整固定 DER、tls_name、host/device UUID/token；TLS Open 之前不发 token，完整 welcome 验证与认证成功后才加密保存新路由。旧请求先 query；不自动 submit/release、重配对、换证书或解除暂停/存储阻断/uncertain，不复用旧连接自动发送票据。
 - target37 检查 ACCESS_LOCAL_NETWORK；无许可不连接/发现，有连接需求期间监测撤销；退出需求、切网及取消关闭任务并使 generation 失效。API34+ 注销 ServiceInfoCallback；不支持 stopServiceResolution 的旧 Android 仅允许一个在途 OS 解析，等待其回调期间不叠加，迟到结果禁止使用。

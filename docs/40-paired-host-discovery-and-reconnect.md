@@ -1,6 +1,6 @@
 # 40 · 已配对电脑自动发现与重连实施记录
 
-日期：2026-11-14。状态：代码与双端回归已完成；真实局域网端口迁移已验证，尚未实测的边界单独列于第 8 节。协议权威说明为 [01 第 6、7 节](01-voicelink-protocol-v2.md)，本文件记录实现、实验及交付证据。
+日期：2026-11-14。状态：代码与双端回归已完成；真实局域网端口迁移已验证，尚未实测的边界单独列于第 8 节。协议权威说明为 [01 第 6、7 节](01-sayin-protocol-v2.md)，本文件记录实现、实验及交付证据。
 
 ## 1. 根因与共同基线
 
@@ -18,7 +18,7 @@
 
 ## 2. Windows 发布与监听生命周期
 
-`desktop/crates/transport/src/discovery.rs` 使用 Windows 原生 `DnsServiceRegister`，没有新增第三方发现 crate。服务类型为 `_voicelink._tcp.local`，实例名为 `SayIn-<host_id>`。TXT 只包含 `host_id`、`v=2`、当前绑定 `ipv4`；SRV 使用当前实际端口，不发布证书、token 或配对秘密。
+`desktop/crates/transport/src/discovery.rs` 使用 Windows 原生 `DnsServiceRegister`，没有新增第三方发现 crate。服务类型为 `_sayin._tcp.local`，实例名为 `SayIn-<host_id>`。TXT 只包含 `host_id`、`v=2`、当前绑定 `ipv4`；SRV 使用当前实际端口，不发布证书、token 或配对秘密。
 
 发布复用 `NetworkBinding` 已验证的适配器 GUID、IPv4 与 Windows 网络范围。请求和服务实例都使用同一非零 interface index；索引为零意味着全部接口，不能作为失败后的兜底。生产 TCP 仍精确绑定原选中 IPv4，loopback fixture 默认不发布。
 
@@ -34,7 +34,7 @@
 
 ## 3. Android 发现、授权与调度
 
-`HostDiscovery.kt` 封装系统 NSD；`LanNetwork.kt` 观察 Wi-Fi/以太网及链路地址；`VoiceLinkRepository` 的单一 mailbox 继续拥有连接 generation、候选、认证和持久保存。
+`HostDiscovery.kt` 封装系统 NSD；`LanNetwork.kt` 观察 Wi-Fi/以太网及链路地址；`SayInRepository` 的单一 mailbox 继续拥有连接 generation、候选、认证和持久保存。
 
 | 阶段 | 当前上限与处理 |
 | --- | --- |
@@ -102,8 +102,8 @@ API 34+ 使用 `registerServiceInfoCallback` 并在 finally 注销；旧系统�
 cargo test --workspace --all-targets --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo build --workspace --locked
-cargo build -p voicelink-transport --examples --locked
-cargo fmt -p voicelink-desktop -p voicelink-receiver -p voicelink-pairing -p voicelink-transport -- --check
+cargo build -p sayin-transport --examples --locked
+cargo fmt -p sayin-desktop -p sayin-receiver -p sayin-pairing -p sayin-transport -- --check
 # 回到仓库根目录，设备解锁且保留既有 root 安装授权
 .\scripts\verify_android_transport.ps1 -DeviceSerial dc39c31d -UseExistingRootInstall -SkipBuild
 .\scripts\verify_android_discovery.ps1

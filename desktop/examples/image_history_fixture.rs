@@ -3,12 +3,7 @@
 #[path = "../src/image_history.rs"]
 mod image_history;
 
-use std::{
-    future::Future,
-    sync::Arc,
-    task::{Context, Poll, Wake, Waker},
-};
-use voicelink_receiver::{
+use sayin_receiver::{
     gate::InputGate,
     images::{
         ImageAuthorization, ImageMetadata, ImageMime, digest, storage::ImageStore,
@@ -19,7 +14,12 @@ use voicelink_receiver::{
     windows_input::{Dpapi, open_ledger},
     worker::{InputAdapter, Receiver},
 };
-use voicelink_transport::HostIdentity;
+use sayin_transport::HostIdentity;
+use std::{
+    future::Future,
+    sync::Arc,
+    task::{Context, Poll, Wake, Waker},
+};
 use windows::{
     Win32::System::{
         DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW},
@@ -134,7 +134,7 @@ fn main() -> Result<()> {
             session.id().into(),
             "23456789-1234-4234-8234-123456789abc".into(),
             identity.host_id().into(),
-            Operation::Image { image },
+            Operation::Image { image, batch: None },
         ),
     )?;
     let order = receipt.order.parse()?;
@@ -149,8 +149,8 @@ fn main() -> Result<()> {
     )?;
     ledger.pause()?;
     let receiver = Receiver::start(ledger, NeverInput)?;
-    let owner = voicelink_receiver::windows_clipboard::ClipboardOwner::new()?;
-    let expected = voicelink_receiver::images::payload::prepare(bytes)?;
+    let owner = sayin_receiver::windows_clipboard::ClipboardOwner::new()?;
+    let expected = sayin_receiver::images::payload::prepare(bytes)?;
     wait(image_history::thumbnail(&receiver, order))?;
     wait(image_history::preview(&receiver, order, 8192))?;
     wait(image_history::copy(&receiver, order, &owner))?;

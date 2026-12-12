@@ -28,7 +28,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.rules.ExternalResource
 import seeyuer.sayin.R
-import seeyuer.sayin.designsystem.VoiceLinkTheme
+import seeyuer.sayin.designsystem.SayInTheme
 import seeyuer.sayin.models.localModelDirectory
 import seeyuer.sayin.ui.settings.StorageManagement
 import seeyuer.sayin.ui.settings.StoragePage
@@ -71,7 +71,7 @@ class StorageManagementInstrumentedTest {
         var modelsOpened = false
         try {
             compose.setContent {
-                VoiceLinkTheme {
+                SayInTheme {
                     CompositionLocalProvider(LocalContext provides context) {
                         val manager = rememberStorageManagement()
                         LaunchedEffect(manager) {

@@ -17,7 +17,7 @@ import org.junit.Assert.*
 import org.junit.rules.ExternalResource
 import seeyuer.sayin.R
 import seeyuer.sayin.data.*
-import seeyuer.sayin.designsystem.VoiceLinkTheme
+import seeyuer.sayin.designsystem.SayInTheme
 import top.yukonga.miuix.kmp.basic.Scaffold
 import java.io.ByteArrayOutputStream
 import java.io.FileInputStream
@@ -68,7 +68,7 @@ class ImageUiInstrumentedTest {
         var dismissed by mutableStateOf(false)
         val image = Bitmap.createBitmap(320, 240, Bitmap.Config.ARGB_8888).asImageBitmap()
         compose.setContent {
-            VoiceLinkTheme {
+            SayInTheme {
                 if (!dismissed) FullscreenImagePreview(image, onDismiss = { dismissed = true })
             }
         }
@@ -118,7 +118,7 @@ class ImageUiInstrumentedTest {
             imageSelection = ImageSelection(items = listOf(item), selectedId = item.id)))
         var nextEditor = 0L
         compose.setContent {
-            VoiceLinkTheme {
+            SayInTheme {
                 Scaffold {
                     ImageInputSheet(true, state, true, {}, { _, _, _ -> error("Editing cannot send") }, {},
                         loadEditorImage = { Bitmap.createBitmap(480, 360, Bitmap.Config.ARGB_8888) },
@@ -167,7 +167,7 @@ class ImageUiInstrumentedTest {
             preview.performClick()
             compose.onNode(hasContentDescription(context.getString(R.string.image_editor_edit)) and
                 hasAnyAncestor(hasTestTag("image-preview-dialog"))).assertIsDisplayed().performClick()
-            val close = hasContentDescription(context.getString(R.string.image_close)) and
+            val close = hasTestTag("image-editor-close") and
                 hasAnyAncestor(hasTestTag("image-editor-window"))
             compose.waitUntil(8_000) { compose.onAllNodes(close).fetchSemanticsNodes().isNotEmpty() }
             editor.assertIsDisplayed()
@@ -192,9 +192,9 @@ class ImageUiInstrumentedTest {
         restoration.setContent {
             val session = remember { SpeakSession(context) }
             DisposableEffect(session) { onDispose { session.close() } }
-            VoiceLinkTheme {
-                VoiceLinkContent(ClientState(), session, rememberTestPhraseLibrary(),
-                    { error("Sharing cannot send") }, { _, _ -> }, {},
+            SayInTheme {
+                SayInContent(ClientState(), session, rememberTestPhraseLibrary(),
+                    { error("Sharing cannot send") }, { _, _ -> }, { _, _ -> },
                     sharedImage = image, shareVersion = version,
                     onSelectImage = { imports.addAll(it) },
                     onSendImage = { _, _, _ -> error("Sharing cannot send") })
@@ -217,10 +217,10 @@ class ImageUiInstrumentedTest {
                 activity.setContent {
                     val session = remember { SpeakSession(activity) }
                     DisposableEffect(session) { onDispose { session.close() } }
-                    VoiceLinkTheme {
+                    SayInTheme {
                         Box(Modifier.fillMaxSize()) {
-                            VoiceLinkContent(ready, session, rememberTestPhraseLibrary(),
-                                { error("The quick window probe cannot send") }, { _, _ -> }, {}, quick = true)
+                            SayInContent(ready, session, rememberTestPhraseLibrary(),
+                                { error("The quick window probe cannot send") }, { _, _ -> }, { _, _ -> }, quick = true)
                         }
                     }
                 }
@@ -238,8 +238,8 @@ class ImageUiInstrumentedTest {
     @Test fun fullScreenEditorCommitsToolsAndUndoWithoutSending() {
         var result: ImageEditSpec? = null
         compose.setContent {
-            VoiceLinkTheme(dark = true) {
-                ImageEditorScreen(1, 480, 360, null, saving = false, saveFailed = false,
+            SayInTheme(dark = true) {
+                ImageEditorScreen("tools", 480, 360, saving = false, saveFailed = false,
                     loadWorkBitmap = { Bitmap.createBitmap(480, 360, Bitmap.Config.ARGB_8888) },
                     onDismiss = { error("Unexpected dismissal") }, onDone = { result = it })
             }
@@ -253,17 +253,17 @@ class ImageUiInstrumentedTest {
         }
 
         stroke(-135f)
-        tool(R.string.image_editor_brush)
+        tool(R.string.image_editor_tool_brush)
         stroke(-55f)
-        tool(R.string.image_editor_undo)
-        tool(R.string.image_editor_redo)
-        tool(R.string.image_editor_mosaic)
+        compose.onNodeWithTag("image-editor-undo").performClick()
+        compose.onNodeWithTag("image-editor-redo").performClick()
+        tool(R.string.image_editor_tool_mosaic)
         stroke(20f)
         tool(R.string.image_editor_eraser)
         stroke(25f)
-        compose.onNodeWithText(context.getString(R.string.image_editor_rect)).performClick()
+        compose.onNodeWithText(context.getString(R.string.image_editor_mosaic_rect)).performClick()
         stroke(95f)
-        tool(R.string.image_editor_crop)
+        tool(R.string.image_editor_tool_crop)
         compose.onNodeWithText("1:1").performClick()
         tool(R.string.image_editor_rotate)
         compose.onNodeWithTag("image-editor-done").performClick()
@@ -308,7 +308,7 @@ class ImageUiInstrumentedTest {
         val photo = Uri.parse("content://${context.packageName}.fixtures/picker-result")
         compose.setContent {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
-                VoiceLinkTheme {
+                SayInTheme {
                     Scaffold {
                         ImageInputSheet(shown, state, true, { shown = false },
                             { _, _, _ -> error("Selection cannot send") }, { cancels++ },
@@ -341,7 +341,7 @@ class ImageUiInstrumentedTest {
         var state by mutableStateOf(ClientState(paired=true,connection=Connection.ONLINE,paused=false,active=true,target="scope",revision="2",
             imageSupported=true,imageSelection=ImageSelection(items=listOf(ImageSelectionItem(1, null, draft=LocalImageDraft(image,png))), selectedId=1)))
         var sends=0;var cancels=0
-        compose.setContent { VoiceLinkTheme { Scaffold { ImageInputSheet(shown,state,true,{shown=false},
+        compose.setContent { SayInTheme { Scaffold { ImageInputSheet(shown,state,true,{shown=false},
             { token, _, _ -> assertEquals(id,token);sends++ },{cancels++}) } } }
         val send = hasText(context.getString(R.string.image_send)) and hasClickAction()
         compose.onNode(send).assertIsDisplayed().assertIsEnabled()
@@ -398,7 +398,7 @@ class ImageUiInstrumentedTest {
             var sent: String? = null
             var cancelled = false
             compose.setContent {
-                VoiceLinkTheme {
+                SayInTheme {
                     Scaffold {
                         ImageInputSheet(true, state, true, {}, { token, _, _ -> sent = token }, { cancelled = true },
                             onChangeSelection = { _, change ->
@@ -460,7 +460,7 @@ class ImageUiInstrumentedTest {
         var shown by mutableStateOf(true)
         compose.setContent {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                VoiceLinkTheme {
+                SayInTheme {
                     Scaffold {
                         ImageInputSheet(shown, ClientState(imageSelection = selection), true,
                             { shown = false }, { _, _, _ -> error("Paging cannot send") }, {},
@@ -494,7 +494,7 @@ class ImageUiInstrumentedTest {
     @Test fun imageHistoryNeverOffersReleaseAndShowsPasteSemantics() {
         val item=OutboxItem(UUID.randomUUID().toString(),"host","device","scope",null,0,"held","1",null,System.currentTimeMillis(),kind="image")
         var state by mutableStateOf(ClientState(history=listOf(item),connection=Connection.ONLINE,active=true,paused=false,target="scope"))
-        compose.setContent { VoiceLinkTheme { Scaffold { androidx.compose.foundation.layout.Column { MobileHistoryPage(state, action = { _,action -> assertNotEquals("release",action) }) } } } }
+        compose.setContent { SayInTheme { Scaffold { androidx.compose.foundation.layout.Column { MobileHistoryPage(state, action = { _,action -> assertNotEquals("release",action) }) } } } }
         compose.onNodeWithText(context.getString(R.string.image_history)).assertExists()
         compose.onNodeWithText(context.getString(R.string.release_request)).assertDoesNotExist()
         compose.onNodeWithTag("history-image-${item.id}").performClick()
@@ -518,7 +518,7 @@ class ImageUiInstrumentedTest {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides compose.activity,
                 LocalContext provides localized, LocalConfiguration provides configuration,
                 LocalDensity provides Density(density.density,fontScale)) {
-                VoiceLinkTheme(dark) { Scaffold { ImageInputSheet(true,state,true,{}, { _, _, _ -> }, {}) } }
+                SayInTheme(dark) { Scaffold { ImageInputSheet(true,state,true,{}, { _, _, _ -> }, {}) } }
             }
         }
         for ((locale,night,scale) in listOf(Triple("en",false,1f),Triple("zh-Hans",true,1.5f))) {

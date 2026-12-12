@@ -2,7 +2,7 @@
 
 日期：2026-11-13。状态：产品与交互原型；原生 GPUI 的后续落地与验证见 [16 · 桌面端重构实施记录](16-desktop-ui-refactor-implementation.md)。下文保留原型阶段的设计范围，实际支持项以实施记录为准。
 
-原型：[打开单文件 HTML](demos/voicelink-desktop.html)。不需要构建；图标、样式、脚本及演示二维码均已内嵌。
+原型：[打开单文件 HTML](demos/sayin-desktop.html)。不需要构建；图标、样式、脚本及演示二维码均已内嵌。
 
 ## 1. 桌面端为什么存在
 
@@ -138,7 +138,7 @@ HTML 的“历史记录”页已演示完整正文、目标软件和窗口、发
 
 ## 7. 如何评审 demo
 
-1. 打开 [HTML](demos/voicelink-desktop.html)。顶部控件是评审工具，与下方产品窗口分开。
+1. 打开 [HTML](demos/sayin-desktop.html)。顶部控件是评审工具，与下方产品窗口分开。
 2. 默认查看日常接收页，确认页面表达的是“手机发送后自动落字”；尝试暂停与恢复，点标题栏最小化后操作右下角托盘面板。
 3. 选择“首次使用”，完成网络 → 二维码/短码 → 模拟手机请求 → 电脑批准。
 4. 选择“输入结果不确定”，查看核对流程；不勾选核对声明时无法恢复。
@@ -173,6 +173,6 @@ HTML 的“历史记录”页已演示完整正文、目标软件和窗口、发
 
 这些结果是 HTML 原型的交互和布局证据，不是 Yue 原生组件、托盘生命周期、真实扫码、真实局域网输入或延迟性能的验收。
 
-素材与 token 来源：[清单](demos/voicelink-desktop.assets.json)，Tabler 许可：[MIT](demos/Tabler-LICENSE)。浏览器验证摘要：[JSON](research/15-desktop-ui-prototype-verification-2026-11-13.json)。
+素材与 token 来源：[清单](demos/sayin-desktop.assets.json)，Tabler 许可：[MIT](demos/Tabler-LICENSE)。浏览器验证摘要：[JSON](research/15-desktop-ui-prototype-verification-2026-11-13.json)。
 
 正式重构顺序建议：先实现无窗口后台接收、当前焦点文本注入和托盘生命周期，再替换四个页面与配对对话框，最后用原生状态、键盘、缩放和真实输入完成回归。每条消息的路径必须是“手机发送 → 局域网 → 后台服务 → 当前光标”，不能要求用户回到桌面窗口确认。
