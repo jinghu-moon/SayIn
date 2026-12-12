@@ -1,0 +1,315 @@
+{"id":"daily-01","focus":"comma","text":"下载完告诉我我晚点再看","expected":"下载完告诉我，我晚点再看。"}
+{"id":"daily-02","focus":"question","text":"你能看懂这段录屏吗","expected":"你能看懂这段录屏吗？"}
+{"id":"daily-03","focus":"question","text":"手机上现在看得到预览了吗","expected":"手机上现在看得到预览了吗？"}
+{"id":"daily-04","focus":"comma","text":"我刚复制了一段文字等会儿再发到电脑","expected":"我刚复制了一段文字，等会儿再发到电脑。"}
+{"id":"daily-05","focus":"fragment","text":"今天下午的录音","expected":"今天下午的录音"}
+{"id":"daily-06","focus":"fragment","text":"要不我们先把那个","expected":"要不我们先把那个"}
+{"id":"daily-07","focus":"existing","text":"先停一下。等我把手机解锁再继续","expected":"先停一下。等我把手机解锁再继续。"}
+{"id":"daily-08","focus":"ambiguous","text":"你明天来","expected":"你明天来"}
+{"id":"daily-09","focus":"question","text":"手机开口电脑落字这句话怎么读更顺","expected":"手机开口电脑落字，这句话怎么读更顺？"}
+{"id":"daily-10","focus":"multisentence","text":"我再试一次好了这次已经连上了","expected":"我再试一次。好了，这次已经连上了。"}
+{"id":"daily-11","focus":"fragment","text":"那个我刚刚说的","expected":"那个我刚刚说的"}
+{"id":"ui-01","focus":"comma","text":"按钮卡片做成圆角正方形图标和文字一起居中","expected":"按钮卡片做成圆角正方形，图标和文字一起居中。"}
+{"id":"ui-02","focus":"comma","text":"轻点切换显示状态长按拖动排序","expected":"轻点切换显示状态，长按拖动排序。"}
+{"id":"ui-03","focus":"existing","text":"分段器宽度用弹窗宽度减 192 dp，高度用 48 dp","expected":"分段器宽度用弹窗宽度减 192 dp，高度用 48 dp。"}
+{"id":"ui-04","focus":"protected","text":"底部工具栏用 #1f75db 作为强调色关闭状态用灰色","expected":"底部工具栏用 #1f75db 作为强调色，关闭状态用灰色。"}
+{"id":"ui-05","focus":"question","text":"WindowListPopup 支持全屏遮罩吗","expected":"WindowListPopup 支持全屏遮罩吗？"}
+{"id":"ui-06","focus":"fragment","text":"草稿区顶部工具栏","expected":"草稿区顶部工具栏"}
+{"id":"ui-07","focus":"multisentence","text":"左滑到尽头时震一下松手后列表回弹删除按钮也跟着变大","expected":"左滑到尽头时震一下。松手后列表回弹，删除按钮也跟着变大。"}
+{"id":"ui-08","focus":"existing","text":"顶部标题用「发送方式」，滑块阴影和首页对齐。","expected":"顶部标题用「发送方式」，滑块阴影和首页对齐。"}
+{"id":"ui-09","focus":"question","text":"为什么换到常用语以后分段器变窄了","expected":"为什么换到常用语以后分段器变窄了？"}
+{"id":"ui-10","focus":"comma","text":"把重置放在文字样式右侧处于默认状态时置灰","expected":"把重置放在文字样式右侧，处于默认状态时置灰。"}
+{"id":"development-01","focus":"protected","text":"先打开 android/app/build.gradle.kts 看配置再改 Kotlin 版本","expected":"先打开 android/app/build.gradle.kts 看配置，再改 Kotlin 版本。"}
+{"id":"development-02","focus":"protected","text":"把文件放到 D:\\Projects\\SayIn\\Model-Training\\dataset 就行","expected":"把文件放到 D:\\Projects\\SayIn\\Model-Training\\dataset 就行。"}
+{"id":"development-03","focus":"protected","text":"先用 `adb install -r app-debug.apk` 覆盖安装然后看手机端的表现","expected":"先用 `adb install -r app-debug.apk` 覆盖安装，然后看手机端的表现。"}
+{"id":"development-04","focus":"protected","text":"这个请求应该访问 https://index-translate.bilibili.com/v1 吗","expected":"这个请求应该访问 https://index-translate.bilibili.com/v1 吗？"}
+{"id":"development-05","focus":"protected","text":"打开 https://example.com/search?q=miuix&lang=zh-CN 看一下再继续","expected":"打开 https://example.com/search?q=miuix&lang=zh-CN 看一下，再继续。"}
+{"id":"development-06","focus":"protected","text":"先用 192.0.2.8:8080 连上电脑再测试重新配对","expected":"先用 192.0.2.8:8080 连上电脑，再测试重新配对。"}
+{"id":"development-07","focus":"fragment","text":"notepad3.exe","expected":"notepad3.exe"}
+{"id":"development-08","focus":"question","text":"为什么光标明明在 Edge 的输入框里还提示当前输入框暂不支持","expected":"为什么光标明明在 Edge 的输入框里，还提示当前输入框暂不支持？"}
+{"id":"development-09","focus":"existing","text":"先跑相关测试，确认没问题再提交。","expected":"先跑相关测试，确认没问题再提交。"}
+{"id":"development-10","focus":"layout","text":"先检查连接\n再看接收日志","expected":"先检查连接\n再看接收日志"}
+{"id":"development-11","focus":"layout","text":"把接口地址写成  https://example.com/v1  然后再试一次","expected":"把接口地址写成  https://example.com/v1  然后再试一次。"}
+{"id":"development-12","focus":"protected","text":"把 `setKeepOnScreenCondition { ready }` 那段发给我","expected":"把 `setKeepOnScreenCondition { ready }` 那段发给我。"}
+{"id":"model_training-01","focus":"protected","text":"我装的是 PyTorch 2.15.0 跑一下看看","expected":"我装的是 PyTorch 2.15.0， 跑一下看看。"}
+{"id":"model_training-02","focus":"question","text":"PyTorch 2.15.0 支持 CUDA 13.2 吗","expected":"PyTorch 2.15.0 支持 CUDA 13.2 吗？"}
+{"id":"model_training-03","focus":"protected","text":"这个 INT8 ONNX 只有 7.8 MiB 可以拿去手机上实测","expected":"这个 INT8 ONNX 只有 7.8 MiB， 可以拿去手机上实测。"}
+{"id":"model_training-04","focus":"fragment","text":"CT-Transformer 标点恢复测试","expected":"CT-Transformer 标点恢复测试"}
+{"id":"model_training-05","focus":"existing","text":"WSC 只有原始转写。LibriSpeech-PC 有英文标点","expected":"WSC 只有原始转写。LibriSpeech-PC 有英文标点。"}
+{"id":"model_training-06","focus":"multisentence","text":"先看逗号补得准不准然后再看短语会不会误加句号","expected":"先看逗号补得准不准。然后再看短语会不会误加句号。"}
+{"id":"model_training-07","focus":"protected","text":"`text_punc` 这个字段有吗没有的话就不能直接生成监督标签","expected":"`text_punc` 这个字段有吗？没有的话，就不能直接生成监督标签。"}
+{"id":"model_training-08","focus":"question","text":"同一段录音里有中文也有英文应该怎么评估","expected":"同一段录音里有中文也有英文，应该怎么评估？"}
+{"id":"model_training-09","focus":"fragment","text":"Redmi K40 定稿延迟","expected":"Redmi K40 定稿延迟"}
+{"id":"model_training-10","focus":"ambiguous","text":"模型训练好了","expected":"模型训练好了"}
+{"id":"daily-001","focus":"comma","text":"我把刚才那段再听一遍确认一下","expected":"我把刚才那段再听一遍，确认一下。"}
+{"id":"daily-002","focus":"question","text":"你现在方便接收文件吗","expected":"你现在方便接收文件吗？"}
+{"id":"daily-003","focus":"fragment","text":"等我把这句话说完","expected":"等我把这句话说完"}
+{"id":"daily-004","focus":"multisentence","text":"我先发给你你看完以后告诉我哪里需要改","expected":"我先发给你。你看完以后告诉我哪里需要改。"}
+{"id":"daily-005","focus":"comma","text":"如果今天来不及我们就明天继续","expected":"如果今天来不及，我们就明天继续。"}
+{"id":"daily-006","focus":"question","text":"刚才那条消息你收到了吗","expected":"刚才那条消息你收到了吗？"}
+{"id":"daily-007","focus":"fragment","text":"放在桌面右边那个文件夹","expected":"放在桌面右边那个文件夹"}
+{"id":"daily-008","focus":"multisentence","text":"我试过了还是不行可能要换一种方法","expected":"我试过了，还是不行。可能要换一种方法。"}
+{"id":"daily-009","focus":"comma","text":"你先不用着急我再检查一下","expected":"你先不用着急，我再检查一下。"}
+{"id":"daily-010","focus":"question","text":"这次的结果和上次一样吗","expected":"这次的结果和上次一样吗？"}
+{"id":"daily-011","focus":"ambiguous","text":"那就先这样","expected":"那就先这样"}
+{"id":"daily-012","focus":"comma","text":"等下载完成以后再打开应用","expected":"等下载完成以后，再打开应用。"}
+{"id":"daily-013","focus":"multisentence","text":"刚才网络断了一下现在已经恢复了","expected":"刚才网络断了一下。现在已经恢复了。"}
+{"id":"daily-014","focus":"question","text":"你说的是昨天发来的那个文件吗","expected":"你说的是昨天发来的那个文件吗？"}
+{"id":"daily-015","focus":"fragment","text":"关于刚才提到的那个问题","expected":"关于刚才提到的那个问题"}
+{"id":"daily-016","focus":"comma","text":"我看了一下整体没有太大问题","expected":"我看了一下，整体没有太大问题。"}
+{"id":"daily-017","focus":"question","text":"要不要把这两份结果放在一起比较","expected":"要不要把这两份结果放在一起比较？"}
+{"id":"daily-018","focus":"multisentence","text":"先别关窗口我还要复制一段内容","expected":"先别关窗口，我还要复制一段内容。"}
+{"id":"daily-019","focus":"comma","text":"如果你那边已经准备好了我们就开始","expected":"如果你那边已经准备好了，我们就开始。"}
+{"id":"daily-020","focus":"fragment","text":"明天上午十点左右","expected":"明天上午十点左右"}
+{"id":"daily-021","focus":"question","text":"你能再重复一遍刚才那句话吗","expected":"你能再重复一遍刚才那句话吗？"}
+{"id":"daily-022","focus":"multisentence","text":"我先把问题记下来晚一点统一处理","expected":"我先把问题记下来，晚一点统一处理。"}
+{"id":"daily-023","focus":"comma","text":"这部分暂时不用修改保持原样就行","expected":"这部分暂时不用修改，保持原样就行。"}
+{"id":"daily-024","focus":"ambiguous","text":"你看着办","expected":"你看着办"}
+{"id":"daily-025","focus":"question","text":"是不是只需要重新启动一次","expected":"是不是只需要重新启动一次？"}
+{"id":"daily-026","focus":"multisentence","text":"我刚刚重新测试了一遍问题已经消失了","expected":"我刚刚重新测试了一遍。问题已经消失了。"}
+{"id":"daily-027","focus":"comma","text":"等我把截图整理好再一起发给你","expected":"等我把截图整理好，再一起发给你。"}
+{"id":"daily-028","focus":"fragment","text":"刚才那个没有保存的版本","expected":"刚才那个没有保存的版本"}
+{"id":"daily-029","focus":"question","text":"现在能正常显示了吗","expected":"现在能正常显示了吗？"}
+{"id":"daily-030","focus":"multisentence","text":"先把旧文件保留下来确认新版本没问题再替换","expected":"先把旧文件保留下来。确认新版本没问题，再替换。"}
+{"id":"daily-031","focus":"comma","text":"我理解你的意思不过还有一个细节","expected":"我理解你的意思，不过还有一个细节。"}
+{"id":"daily-032","focus":"question","text":"这个操作会影响之前的数据吗","expected":"这个操作会影响之前的数据吗？"}
+{"id":"daily-033","focus":"fragment","text":"如果没有其他问题的话","expected":"如果没有其他问题的话"}
+{"id":"daily-034","focus":"multisentence","text":"刚才那次没有录完整我们再来一次","expected":"刚才那次没有录完整。我们再来一次。"}
+{"id":"daily-035","focus":"comma","text":"你把链接发过来我直接打开","expected":"你把链接发过来，我直接打开。"}
+{"id":"daily-036","focus":"question","text":"是不是还需要清理一下缓存","expected":"是不是还需要清理一下缓存？"}
+{"id":"daily-037","focus":"comma","text":"这件事先不急我们可以分几步完成","expected":"这件事先不急，我们可以分几步完成。"}
+{"id":"daily-038","focus":"fragment","text":"我想确认的主要是这一点","expected":"我想确认的主要是这一点"}
+{"id":"daily-039","focus":"multisentence","text":"文件已经传过去了你检查一下是否完整","expected":"文件已经传过去了。你检查一下是否完整。"}
+{"id":"daily-040","focus":"question","text":"你希望保留原来的操作习惯吗","expected":"你希望保留原来的操作习惯吗？"}
+{"id":"ui-001","focus":"comma","text":"标题放在卡片左上角副标题放在下面","expected":"标题放在卡片左上角，副标题放在下面。"}
+{"id":"ui-002","focus":"comma","text":"选中状态使用深色背景未选中状态保持透明","expected":"选中状态使用深色背景，未选中状态保持透明。"}
+{"id":"ui-003","focus":"question","text":"这个弹窗需要支持点击外部关闭吗","expected":"这个弹窗需要支持点击外部关闭吗？"}
+{"id":"ui-004","focus":"fragment","text":"首页顶部的快捷操作区域","expected":"首页顶部的快捷操作区域"}
+{"id":"ui-005","focus":"multisentence","text":"点击以后先显示加载状态请求完成再更新内容","expected":"点击以后先显示加载状态。请求完成，再更新内容。"}
+{"id":"ui-006","focus":"comma","text":"图标尺寸保持一致文字根据内容自适应","expected":"图标尺寸保持一致，文字根据内容自适应。"}
+{"id":"ui-007","focus":"question","text":"这里是否应该增加一个清空按钮","expected":"这里是否应该增加一个清空按钮？"}
+{"id":"ui-008","focus":"protected","text":"圆角半径统一使用 12 dp间距使用 8 dp","expected":"圆角半径统一使用 12 dp，间距使用 8 dp。"}
+{"id":"ui-009","focus":"comma","text":"顶部导航栏固定底部操作栏随页面滚动","expected":"顶部导航栏固定，底部操作栏随页面滚动。"}
+{"id":"ui-010","focus":"fragment","text":"列表为空时的占位插画","expected":"列表为空时的占位插画"}
+{"id":"ui-011","focus":"multisentence","text":"拖动过程中显示占位区域松手后再更新顺序","expected":"拖动过程中显示占位区域。松手后再更新顺序。"}
+{"id":"ui-012","focus":"question","text":"深色模式下图标需要单独提供一套吗","expected":"深色模式下图标需要单独提供一套吗？"}
+{"id":"ui-013","focus":"comma","text":"默认选中第一个标签没有数据时显示空状态","expected":"默认选中第一个标签，没有数据时显示空状态。"}
+{"id":"ui-014","focus":"comma","text":"按钮宽度跟随文字变化左右保留 16 dp","expected":"按钮宽度跟随文字变化，左右保留 16 dp。"}
+{"id":"ui-015","focus":"question","text":"这个页面需要保留系统状态栏吗","expected":"这个页面需要保留系统状态栏吗？"}
+{"id":"ui-016","focus":"fragment","text":"设置页面里的高级选项","expected":"设置页面里的高级选项"}
+{"id":"ui-017","focus":"multisentence","text":"进入页面时先读取本地配置读取失败再使用默认值","expected":"进入页面时先读取本地配置。读取失败，再使用默认值。"}
+{"id":"ui-018","focus":"comma","text":"卡片之间增加 12 dp 间距整体保持紧凑","expected":"卡片之间增加 12 dp 间距，整体保持紧凑。"}
+{"id":"ui-019","focus":"question","text":"长按图标时要不要显示拖动提示","expected":"长按图标时要不要显示拖动提示？"}
+{"id":"ui-020","focus":"comma","text":"关闭动画以后直接切换页面不要保留过渡效果","expected":"关闭动画以后直接切换页面，不要保留过渡效果。"}
+{"id":"ui-021","focus":"protected","text":"使用 #202124 作为背景色文字颜色使用 #f1f3f4","expected":"使用 #202124 作为背景色，文字颜色使用 #f1f3f4。"}
+{"id":"ui-022","focus":"multisentence","text":"滑动到列表底部以后自动加载下一页加载期间显示进度条","expected":"滑动到列表底部以后自动加载下一页。加载期间显示进度条。"}
+{"id":"ui-023","focus":"question","text":"分段器的宽度需要根据选项数量变化吗","expected":"分段器的宽度需要根据选项数量变化吗？"}
+{"id":"ui-024","focus":"comma","text":"图标保持 20 dp文字和图标之间留 8 dp","expected":"图标保持 20 dp，文字和图标之间留 8 dp。"}
+{"id":"ui-025","focus":"fragment","text":"搜索框右侧的筛选入口","expected":"搜索框右侧的筛选入口"}
+{"id":"ui-026","focus":"comma","text":"输入内容为空时禁用发送按钮","expected":"输入内容为空时，禁用发送按钮。"}
+{"id":"ui-027","focus":"multisentence","text":"点击删除以后先弹出确认框确认后再执行删除","expected":"点击删除以后先弹出确认框。确认后再执行删除。"}
+{"id":"ui-028","focus":"question","text":"底部导航是否需要显示文字标签","expected":"底部导航是否需要显示文字标签？"}
+{"id":"ui-029","focus":"comma","text":"页面标题保持单行过长时使用省略号","expected":"页面标题保持单行，过长时使用省略号。"}
+{"id":"ui-030","focus":"fragment","text":"悬浮球展开后的快捷菜单","expected":"悬浮球展开后的快捷菜单"}
+{"id":"ui-031","focus":"comma","text":"拖动到边缘时自动吸附松手后保持当前位置","expected":"拖动到边缘时自动吸附，松手后保持当前位置。"}
+{"id":"ui-032","focus":"question","text":"这里的分隔线是否应该延伸到卡片边缘","expected":"这里的分隔线是否应该延伸到卡片边缘？"}
+{"id":"ui-033","focus":"multisentence","text":"键盘弹出时工具栏向上移动键盘收起后恢复原位","expected":"键盘弹出时工具栏向上移动。键盘收起后恢复原位。"}
+{"id":"ui-034","focus":"comma","text":"选中多个项目以后统一显示批量操作栏","expected":"选中多个项目以后，统一显示批量操作栏。"}
+{"id":"ui-035","focus":"protected","text":"图标资源放在 res/drawable-nodpi 目录下不要自动缩放","expected":"图标资源放在 res/drawable-nodpi 目录下，不要自动缩放。"}
+{"id":"ui-036","focus":"question","text":"这个页面是否需要支持横屏布局","expected":"这个页面是否需要支持横屏布局？"}
+{"id":"ui-037","focus":"comma","text":"未读数量放在图标右上角最多显示 99+","expected":"未读数量放在图标右上角，最多显示 99+。"}
+{"id":"ui-038","focus":"fragment","text":"列表项右侧的更多操作按钮","expected":"列表项右侧的更多操作按钮"}
+{"id":"ui-039","focus":"multisentence","text":"先显示旧数据后台刷新完成以后再替换","expected":"先显示旧数据。后台刷新完成以后再替换。"}
+{"id":"ui-040","focus":"question","text":"点击卡片空白区域也应该进入详情页吗","expected":"点击卡片空白区域也应该进入详情页吗？"}
+{"id":"development-001","focus":"protected","text":"先检查 app/src/main/AndroidManifest.xml 再调整权限声明","expected":"先检查 app/src/main/AndroidManifest.xml， 再调整权限声明。"}
+{"id":"development-002","focus":"protected","text":"执行 ./gradlew testDebugUnitTest 确认单元测试结果","expected":"执行 ./gradlew testDebugUnitTest， 确认单元测试结果。"}
+{"id":"development-003","focus":"protected","text":"把日志保存到 D:\\Projects\\SayIn\\logs\\session-01.txt 方便排查","expected":"把日志保存到 D:\\Projects\\SayIn\\logs\\session-01.txt， 方便排查。"}
+{"id":"development-004","focus":"question","text":"这个接口是否支持 application/json 格式","expected":"这个接口是否支持 application/json 格式？"}
+{"id":"development-005","focus":"protected","text":"服务地址配置为 http://127.0.0.1:8080/api/v1 不要改动路径","expected":"服务地址配置为 http://127.0.0.1:8080/api/v1， 不要改动路径。"}
+{"id":"development-006","focus":"comma","text":"先读取配置文件确认字段存在再启动服务","expected":"先读取配置文件，确认字段存在，再启动服务。"}
+{"id":"development-007","focus":"fragment","text":"adb logcat -s SayIn:V","expected":"adb logcat -s SayIn:V"}
+{"id":"development-008","focus":"multisentence","text":"先停止旧进程再启动新进程最后检查端口是否监听","expected":"先停止旧进程，再启动新进程。最后检查端口是否监听。"}
+{"id":"development-009","focus":"question","text":"Windows 端现在可以连接 Android 设备了吗","expected":"Windows 端现在可以连接 Android 设备了吗？"}
+{"id":"development-010","focus":"protected","text":"将输出写入 build/outputs/apk/debug/app-debug.apk 然后安装测试","expected":"将输出写入 build/outputs/apk/debug/app-debug.apk， 然后安装测试。"}
+{"id":"development-011","focus":"comma","text":"如果 Gradle 同步失败先检查代理配置","expected":"如果 Gradle 同步失败，先检查代理配置。"}
+{"id":"development-012","focus":"protected","text":"项目使用 Kotlin 2.2.20 和 AGP 9.0.0","expected":"项目使用 Kotlin 2.2.20 和 AGP 9.0.0。"}
+{"id":"development-013","focus":"question","text":"是否需要在 Android 15 上单独验证这个行为","expected":"是否需要在 Android 15 上单独验证这个行为？"}
+{"id":"development-014","focus":"multisentence","text":"先确认复现步骤再定位对应模块","expected":"先确认复现步骤，再定位对应模块。"}
+{"id":"development-015","focus":"protected","text":"请求发送到 https://example.org/v2/chat/completions 后检查响应码","expected":"请求发送到 https://example.org/v2/chat/completions 后，检查响应码。"}
+{"id":"development-016","focus":"fragment","text":"git status --short","expected":"git status --short"}
+{"id":"development-017","focus":"comma","text":"不要覆盖用户现有配置先备份再修改","expected":"不要覆盖用户现有配置，先备份再修改。"}
+{"id":"development-018","focus":"question","text":"这个任务是否可以放到 WorkManager 后台执行","expected":"这个任务是否可以放到 WorkManager 后台执行？"}
+{"id":"development-019","focus":"protected","text":"设备地址是 198.51.100.24:9000 请检查连接状态","expected":"设备地址是 198.51.100.24:9000， 请检查连接状态。"}
+{"id":"development-020","focus":"multisentence","text":"编译通过以后安装到 Redmi K40 上测试","expected":"编译通过以后，安装到 Redmi K40 上测试。"}
+{"id":"development-021","focus":"comma","text":"先读取 Room 数据库版本确认迁移路径","expected":"先读取 Room 数据库版本，确认迁移路径。"}
+{"id":"development-022","focus":"protected","text":"运行 cargo test --workspace 然后查看失败用例","expected":"运行 cargo test --workspace， 然后查看失败用例。"}
+{"id":"development-023","focus":"question","text":"这个回调是在主线程执行的吗","expected":"这个回调是在主线程执行的吗？"}
+{"id":"development-024","focus":"protected","text":"把文件复制到 C:\\Users\\Public\\Documents\\SayIn\\samples","expected":"把文件复制到 C:\\Users\\Public\\Documents\\SayIn\\samples。"}
+{"id":"development-025","focus":"multisentence","text":"先检查 HTTP 状态码再解析 JSON 响应体","expected":"先检查 HTTP 状态码，再解析 JSON 响应体。"}
+{"id":"development-026","focus":"fragment","text":"./gradlew :app:assembleDebug","expected":"./gradlew :app:assembleDebug"}
+{"id":"development-027","focus":"comma","text":"出现异常时记录堆栈信息不要直接忽略","expected":"出现异常时记录堆栈信息，不要直接忽略。"}
+{"id":"development-028","focus":"question","text":"是否应该为这个接口增加超时和重试机制","expected":"是否应该为这个接口增加超时和重试机制？"}
+{"id":"development-029","focus":"protected","text":"将 minSdk 设置为 31 targetSdk 保持 36","expected":"将 minSdk 设置为 31， targetSdk 保持 36。"}
+{"id":"development-030","focus":"multisentence","text":"先清理旧缓存再重新生成索引","expected":"先清理旧缓存，再重新生成索引。"}
+{"id":"development-031","focus":"comma","text":"提交之前检查 diff 确认没有无关文件","expected":"提交之前检查 diff， 确认没有无关文件。"}
+{"id":"development-032","focus":"question","text":"这个异常只会在 Android 14 以下出现吗","expected":"这个异常只会在 Android 14 以下出现吗？"}
+{"id":"development-033","focus":"protected","text":"日志中出现 java.lang.IllegalStateException 需要继续追踪调用栈","expected":"日志中出现 java.lang.IllegalStateException， 需要继续追踪调用栈。"}
+{"id":"development-034","focus":"fragment","text":"src/main/cpp/CMakeLists.txt","expected":"src/main/cpp/CMakeLists.txt"}
+{"id":"development-035","focus":"multisentence","text":"先确认文件编码再执行批量转换","expected":"先确认文件编码，再执行批量转换。"}
+{"id":"development-036","focus":"comma","text":"如果接口返回 429 就降低请求频率","expected":"如果接口返回 429， 就降低请求频率。"}
+{"id":"development-037","focus":"question","text":"是否需要保留上一次成功生成的文件","expected":"是否需要保留上一次成功生成的文件？"}
+{"id":"development-038","focus":"protected","text":"在 http://192.0.2.10:3000/health 检查服务状态","expected":"在 http://192.0.2.10:3000/health 检查服务状态。"}
+{"id":"development-039","focus":"comma","text":"测试完成以后整理结果并记录设备型号","expected":"测试完成以后，整理结果并记录设备型号。"}
+{"id":"development-040","focus":"multisentence","text":"先验证权限申请结果再访问 MediaStore","expected":"先验证权限申请结果，再访问 MediaStore。"}
+{"id":"model_training-001","focus":"comma","text":"先统计中文样本数量再检查英文样本比例","expected":"先统计中文样本数量，再检查英文样本比例。"}
+{"id":"model_training-002","focus":"question","text":"这个模型是否支持中英混合输入","expected":"这个模型是否支持中英混合输入？"}
+{"id":"model_training-003","focus":"fragment","text":"CT-Transformer INT8 量化模型","expected":"CT-Transformer INT8 量化模型"}
+{"id":"model_training-004","focus":"multisentence","text":"先划分训练集和测试集再进行参数调整","expected":"先划分训练集和测试集，再进行参数调整。"}
+{"id":"model_training-005","focus":"protected","text":"模型文件大小约为 8.4 MiB 可以先在手机上验证","expected":"模型文件大小约为 8.4 MiB， 可以先在手机上验证。"}
+{"id":"model_training-006","focus":"comma","text":"如果验证集表现明显下降需要检查过拟合","expected":"如果验证集表现明显下降，需要检查过拟合。"}
+{"id":"model_training-007","focus":"question","text":"是否应该把没有标点的短语也加入测试集","expected":"是否应该把没有标点的短语也加入测试集？"}
+{"id":"model_training-008","focus":"protected","text":"使用 sherpa-onnx 1.12.3 进行推理测试","expected":"使用 sherpa-onnx 1.12.3 进行推理测试。"}
+{"id":"model_training-009","focus":"multisentence","text":"先评估整句匹配率再分别计算逗号和句号指标","expected":"先评估整句匹配率，再分别计算逗号和句号指标。"}
+{"id":"model_training-010","focus":"comma","text":"同一段录音中的连续片段应该放在同一个数据分组","expected":"同一段录音中的连续片段，应该放在同一个数据分组。"}
+{"id":"model_training-011","focus":"fragment","text":"验证集上的标点插入位置精确率","expected":"验证集上的标点插入位置精确率"}
+{"id":"model_training-012","focus":"question","text":"模型会不会把文件名错误地拆开","expected":"模型会不会把文件名错误地拆开？"}
+{"id":"model_training-013","focus":"protected","text":"导出文件命名为 punctuation_model.int8.onnx","expected":"导出文件命名为 punctuation_model.int8.onnx。"}
+{"id":"model_training-014","focus":"comma","text":"先检查 tokenizer 输出再分析模型预测","expected":"先检查 tokenizer 输出，再分析模型预测。"}
+{"id":"model_training-015","focus":"multisentence","text":"训练阶段使用独立语料评估阶段不要重复采样","expected":"训练阶段使用独立语料。评估阶段不要重复采样。"}
+{"id":"model_training-016","focus":"question","text":"这组数据是否包含足够多的疑问句","expected":"这组数据是否包含足够多的疑问句？"}
+{"id":"model_training-017","focus":"protected","text":"当前 batch_size 设置为 16 learning_rate 设置为 0.0001","expected":"当前 batch_size 设置为 16， learning_rate 设置为 0.0001。"}
+{"id":"model_training-018","focus":"comma","text":"对于无法判断语气的残句优先保持原样","expected":"对于无法判断语气的残句，优先保持原样。"}
+{"id":"model_training-019","focus":"fragment","text":"LibriSpeech 测试集中文转写","expected":"LibriSpeech 测试集中文转写"}
+{"id":"model_training-020","focus":"multisentence","text":"先检查原始转写是否完整再人工补充标点","expected":"先检查原始转写是否完整，再人工补充标点。"}
+{"id":"model_training-021","focus":"question","text":"是否需要单独统计原样样本误加率","expected":"是否需要单独统计原样样本误加率？"}
+{"id":"model_training-022","focus":"protected","text":"模型输入长度限制为 512 tokens","expected":"模型输入长度限制为 512 tokens。"}
+{"id":"model_training-023","focus":"comma","text":"量化以后先比较模型体积再比较推理耗时","expected":"量化以后先比较模型体积，再比较推理耗时。"}
+{"id":"model_training-024","focus":"multisentence","text":"先固定测试集不要根据测试结果反复调参","expected":"先固定测试集。不要根据测试结果反复调参。"}
+{"id":"model_training-025","focus":"question","text":"这个数据集是否需要增加粤语样本","expected":"这个数据集是否需要增加粤语样本？"}
+{"id":"model_training-026","focus":"protected","text":"导出配置保存在 configs/punctuation/int8.yaml","expected":"导出配置保存在 configs/punctuation/int8.yaml。"}
+{"id":"model_training-027","focus":"comma","text":"如果模型只在长句上表现较好还需要检查短句","expected":"如果模型只在长句上表现较好，还需要检查短句。"}
+{"id":"model_training-028","focus":"fragment","text":"CER 和 WER 对比结果","expected":"CER 和 WER 对比结果"}
+{"id":"model_training-029","focus":"multisentence","text":"先检查 ONNX 图结构再决定是否优化推理流程","expected":"先检查 ONNX 图结构，再决定是否优化推理流程。"}
+{"id":"model_training-030","focus":"question","text":"是否可以用合成语音补充低频表达","expected":"是否可以用合成语音补充低频表达？"}
+{"id":"model_training-031","focus":"protected","text":"模型版本记录为 punct-v0.3.1- int8","expected":"模型版本记录为 punct-v0.3.1- int8。"}
+{"id":"model_training-032","focus":"comma","text":"每条样本都要保留原始 text 和人工确认的 expected","expected":"每条样本都要保留原始 text， 和人工确认的 expected。"}
+{"id":"model_training-033","focus":"fragment","text":"模型在低延迟设备上的表现","expected":"模型在低延迟设备上的表现"}
+{"id":"model_training-034","focus":"question","text":"是否应该把数字和单位作为独立保护样本","expected":"是否应该把数字和单位作为独立保护样本？"}
+{"id":"model_training-035","focus":"multisentence","text":"先比较基线模型再评估新模型的收益","expected":"先比较基线模型，再评估新模型的收益。"}
+{"id":"model_training-036","focus":"comma","text":"出现连续英文时不要根据空格推断句子边界","expected":"出现连续英文时，不要根据空格推断句子边界。"}
+{"id":"model_training-037","focus":"protected","text":"测试文件为 sayin-dialogue-punctuation.jsonl","expected":"测试文件为 sayin-dialogue-punctuation.jsonl。"}
+{"id":"model_training-038","focus":"question","text":"这批样本是否覆盖了已有问号的情况","expected":"这批样本是否覆盖了已有问号的情况？"}
+{"id":"model_training-039","focus":"comma","text":"对于模型名称和参数量应优先保证字符完整","expected":"对于模型名称和参数量，应优先保证字符完整。"}
+{"id":"model_training-040","focus":"multisentence","text":"先完成标注规范再扩充训练数据","expected":"先完成标注规范，再扩充训练数据。"}
+{"id":"device_task-001","focus":"comma","text":"连接成功以后先发送一条测试消息","expected":"连接成功以后，先发送一条测试消息。"}
+{"id":"device_task-002","focus":"question","text":"手机端现在能发现电脑了吗","expected":"手机端现在能发现电脑了吗？"}
+{"id":"device_task-003","focus":"fragment","text":"等待设备完成首次配对","expected":"等待设备完成首次配对"}
+{"id":"device_task-004","focus":"protected","text":"连接地址填写 192.0.2.55:4567 然后点击连接","expected":"连接地址填写 192.0.2.55:4567， 然后点击连接。"}
+{"id":"device_task-005","focus":"multisentence","text":"先打开手机端再启动电脑端服务","expected":"先打开手机端，再启动电脑端服务。"}
+{"id":"device_task-006","focus":"comma","text":"如果设备名称为空就显示默认名称","expected":"如果设备名称为空，就显示默认名称。"}
+{"id":"device_task-007","focus":"question","text":"断开连接以后是否需要自动重连","expected":"断开连接以后是否需要自动重连？"}
+{"id":"device_task-008","focus":"fragment","text":"最近一次同步的时间","expected":"最近一次同步的时间"}
+{"id":"device_task-009","focus":"multisentence","text":"文件发送完成以后显示通知失败时保留重试入口","expected":"文件发送完成以后显示通知。失败时保留重试入口。"}
+{"id":"device_task-010","focus":"protected","text":"WebSocket 地址使用 ws://127.0.0.1:8787/ws","expected":"WebSocket 地址使用 ws://127.0.0.1:8787/ws。"}
+{"id":"device_task-011","focus":"comma","text":"网络恢复以后继续发送尚未完成的任务","expected":"网络恢复以后，继续发送尚未完成的任务。"}
+{"id":"device_task-012","focus":"question","text":"是否需要显示当前传输速度","expected":"是否需要显示当前传输速度？"}
+{"id":"device_task-013","focus":"fragment","text":"当前设备的连接状态","expected":"当前设备的连接状态"}
+{"id":"device_task-014","focus":"multisentence","text":"先校验配对码通过以后再建立连接","expected":"先校验配对码，通过以后再建立连接。"}
+{"id":"device_task-015","focus":"protected","text":"配置文件位于 %APPDATA%\\SayIn\\settings.json","expected":"配置文件位于 %APPDATA%\\SayIn\\settings.json。"}
+{"id":"device_task-016","focus":"comma","text":"设备离线时保留上一次同步记录","expected":"设备离线时，保留上一次同步记录。"}
+{"id":"device_task-017","focus":"question","text":"同一个账号可以同时连接几台设备","expected":"同一个账号可以同时连接几台设备？"}
+{"id":"device_task-018","focus":"fragment","text":"尚未发送的剪贴板内容","expected":"尚未发送的剪贴板内容"}
+{"id":"device_task-019","focus":"multisentence","text":"接收端先写入临时文件校验完成以后再重命名","expected":"接收端先写入临时文件。校验完成以后再重命名。"}
+{"id":"device_task-020","focus":"protected","text":"请求头中包含 X-Client-Version: 0.8.2","expected":"请求头中包含 X-Client-Version: 0.8.2。"}
+{"id":"device_task-021","focus":"comma","text":"如果校验失败就删除临时文件并记录日志","expected":"如果校验失败，就删除临时文件并记录日志。"}
+{"id":"device_task-022","focus":"question","text":"后台运行时是否仍然可以接收文件","expected":"后台运行时是否仍然可以接收文件？"}
+{"id":"device_task-023","focus":"fragment","text":"最近 24 小时的传输记录","expected":"最近 24 小时的传输记录"}
+{"id":"device_task-024","focus":"multisentence","text":"先读取设备列表再恢复上次选中的设备","expected":"先读取设备列表，再恢复上次选中的设备。"}
+{"id":"device_task-025","focus":"protected","text":"测试命令为 bun run dev --host 0.0.0.0","expected":"测试命令为 bun run dev --host 0.0.0.0。"}
+{"id":"device_task-026","focus":"comma","text":"传输中断以后不要覆盖已经存在的目标文件","expected":"传输中断以后，不要覆盖已经存在的目标文件。"}
+{"id":"device_task-027","focus":"question","text":"是否需要为每个设备单独保存连接偏好","expected":"是否需要为每个设备单独保存连接偏好？"}
+{"id":"device_task-028","focus":"fragment","text":"当前任务的预计剩余时间","expected":"当前任务的预计剩余时间"}
+{"id":"device_task-029","focus":"multisentence","text":"先检查文件大小再计算校验值","expected":"先检查文件大小，再计算校验值。"}
+{"id":"device_task-030","focus":"protected","text":"下载目录设置为 D:\\Downloads\\SayIn","expected":"下载目录设置为 D:\\Downloads\\SayIn。"}
+{"id":"device_task-031","focus":"comma","text":"用户取消操作时立即停止后续步骤","expected":"用户取消操作时，立即停止后续步骤。"}
+{"id":"device_task-032","focus":"question","text":"任务失败以后要不要自动加入重试队列","expected":"任务失败以后要不要自动加入重试队列？"}
+{"id":"device_task-033","focus":"fragment","text":"尚未处理的媒体文件","expected":"尚未处理的媒体文件"}
+{"id":"device_task-034","focus":"multisentence","text":"扫描完成以后展示重复文件分组用户确认后再执行处理","expected":"扫描完成以后展示重复文件分组。用户确认后再执行处理。"}
+{"id":"device_task-035","focus":"protected","text":"数据库表名为 media_index_v2 不要与旧表混用","expected":"数据库表名为 media_index_v2， 不要与旧表混用。"}
+{"id":"device_task-036","focus":"comma","text":"遇到无法读取的文件跳过当前项目继续扫描","expected":"遇到无法读取的文件，跳过当前项目继续扫描。"}
+{"id":"device_task-037","focus":"question","text":"是否应该把扫描进度保存到数据库","expected":"是否应该把扫描进度保存到数据库？"}
+{"id":"device_task-038","focus":"fragment","text":"上一次任务的错误摘要","expected":"上一次任务的错误摘要"}
+{"id":"device_task-039","focus":"multisentence","text":"先生成缩略图再写入索引记录","expected":"先生成缩略图，再写入索引记录。"}
+{"id":"device_task-040","focus":"comma","text":"任务结束以后释放解码器和临时缓存","expected":"任务结束以后，释放解码器和临时缓存。"}
+{"id":"rare-exclamation-01","focus":"exclamation_or_neutral","text":"太好了这个问题终于解决了","expected":"太好了！这个问题终于解决了。"}
+{"id":"rare-exclamation-02","focus":"exclamation_or_neutral","text":"千万不要覆盖原始文件","expected":"千万不要覆盖原始文件！"}
+{"id":"rare-exclamation-03","focus":"exclamation_or_neutral","text":"这次的启动速度快多了","expected":"这次的启动速度快多了。"}
+{"id":"rare-exclamation-04","focus":"exclamation_or_neutral","text":"注意这个操作会永久删除数据","expected":"注意！这个操作会永久删除数据。"}
+{"id":"rare-exclamation-05","focus":"exclamation_or_neutral","text":"终于找到导致闪退的原因了","expected":"终于找到导致闪退的原因了！"}
+{"id":"rare-exclamation-06","focus":"exclamation_or_neutral","text":"我觉得这个布局还可以再简化","expected":"我觉得这个布局还可以再简化。"}
+{"id":"rare-exclamation-07","focus":"exclamation_or_neutral","text":"这也太方便了吧","expected":"这也太方便了吧！"}
+{"id":"rare-exclamation-08","focus":"exclamation_or_neutral","text":"请先备份数据再执行迁移","expected":"请先备份数据，再执行迁移。"}
+{"id":"rare-colon-01","focus":"colon_introduction","text":"这次需要检查三个方面性能稳定性和兼容性","expected":"这次需要检查三个方面：性能、稳定性和兼容性。"}
+{"id":"rare-colon-02","focus":"colon_introduction","text":"失败原因主要有两个权限不足和文件损坏","expected":"失败原因主要有两个：权限不足和文件损坏。"}
+{"id":"rare-colon-03","focus":"colon_introduction","text":"我现在的结论是先不要升级依赖","expected":"我现在的结论是：先不要升级依赖。"}
+{"id":"rare-colon-04","focus":"colon_introduction","text":"配置文件里有两个关键字段输入目录和输出目录","expected":"配置文件里有两个关键字段：输入目录和输出目录。"}
+{"id":"rare-colon-05","focus":"colon_introduction","text":"需要准备的材料包括日志截图和复现步骤","expected":"需要准备的材料包括：日志、截图和复现步骤。"}
+{"id":"rare-colon-06","focus":"colon_introduction","text":"问题很简单先确认文件是否存在","expected":"问题很简单：先确认文件是否存在。","alternatives":["问题很简单，先确认文件是否存在。"]}
+{"id":"rare-colon-07","focus":"colon_introduction","text":"扫描任务分为三个阶段发现文件计算指纹和写入索引","expected":"扫描任务分为三个阶段：发现文件、计算指纹和写入索引。"}
+{"id":"rare-colon-08","focus":"colon_introduction","text":"我只想确认一件事这个接口是否支持增量更新","expected":"我只想确认一件事：这个接口是否支持增量更新？"}
+{"id":"rare-semicolon-01","focus":"semicolon_clause_boundary","text":"播放器负责解码媒体库负责管理文件","expected":"播放器负责解码；媒体库负责管理文件。","alternatives":["播放器负责解码，媒体库负责管理文件。"]}
+{"id":"rare-semicolon-02","focus":"semicolon_clause_boundary","text":"缓存命中时直接返回缓存未命中时再执行推理","expected":"缓存命中时直接返回；缓存未命中时再执行推理。"}
+{"id":"rare-semicolon-03","focus":"semicolon_clause_boundary","text":"前台负责展示进度后台负责执行任务","expected":"前台负责展示进度；后台负责执行任务。","alternatives":["前台负责展示进度，后台负责执行任务。"]}
+{"id":"rare-semicolon-04","focus":"semicolon_clause_boundary","text":"小文件可以直接处理大文件需要分块读取","expected":"小文件可以直接处理；大文件需要分块读取。"}
+{"id":"rare-semicolon-05","focus":"semicolon_clause_boundary","text":"扫描成功后更新索引扫描失败后保留错误记录","expected":"扫描成功后更新索引；扫描失败后保留错误记录。"}
+{"id":"rare-semicolon-06","focus":"semicolon_clause_boundary","text":"这个方案实现简单那个方案运行效率更高","expected":"这个方案实现简单；那个方案运行效率更高。"}
+{"id":"rare-semicolon-07","focus":"semicolon_clause_boundary","text":"当前版本支持本地文件暂不支持网络路径","expected":"当前版本支持本地文件；暂不支持网络路径。"}
+{"id":"rare-semicolon-08","focus":"semicolon_clause_boundary","text":"如果任务已经完成就读取结果如果仍在运行就继续等待","expected":"如果任务已经完成，就读取结果；如果仍在运行，就继续等待。"}
+{"id":"rare-enumeration-01","focus":"enumeration_dunhao","text":"支持图片视频音频和文档","expected":"支持图片、视频、音频和文档。"}
+{"id":"rare-enumeration-02","focus":"enumeration_dunhao","text":"页面分为首页视频整理和设置","expected":"页面分为首页、视频、整理和设置。"}
+{"id":"rare-enumeration-03","focus":"enumeration_dunhao","text":"需要检查名称大小时长和修改时间","expected":"需要检查名称、大小、时长和修改时间。"}
+{"id":"rare-enumeration-04","focus":"enumeration_dunhao","text":"任务状态包括等待运行暂停成功和失败","expected":"任务状态包括等待、运行、暂停、成功和失败。"}
+{"id":"rare-enumeration-05","focus":"enumeration_dunhao","text":"我测试了中文英文数字和混合文本","expected":"我测试了中文、英文、数字和混合文本。"}
+{"id":"rare-enumeration-06","focus":"enumeration_dunhao","text":"支持复制粘贴剪切和拖放","expected":"支持复制、粘贴、剪切和拖放。"}
+{"id":"rare-enumeration-07","focus":"enumeration_dunhao","text":"请检查权限路径空间和文件状态","expected":"请检查权限、路径、空间和文件状态。"}
+{"id":"rare-enumeration-08","focus":"enumeration_dunhao","text":"模型需要评估准确率召回率延迟和内存占用","expected":"模型需要评估准确率、召回率、延迟和内存占用。"}
+{"id":"rare-quotes-01","focus":"direct_quote_or_label","text":"日志里明确写着permission denied","expected":"日志里明确写着“permission denied”。"}
+{"id":"rare-quotes-02","focus":"direct_quote_or_label","text":"他回复我说这个问题已经修复了","expected":"他回复我说：“这个问题已经修复了。”"}
+{"id":"rare-quotes-03","focus":"direct_quote_or_label","text":"界面上显示扫描已完成","expected":"界面上显示“扫描已完成”。"}
+{"id":"rare-quotes-04","focus":"direct_quote_or_label","text":"我不希望按钮文案写成立即清空","expected":"我不希望按钮文案写成“立即清空”。"}
+{"id":"rare-quotes-05","focus":"direct_quote_or_label","text":"错误提示原文是file not found","expected":"错误提示原文是“file not found”。"}
+{"id":"rare-quotes-06","focus":"direct_quote_or_label","text":"需求里提到优先保证数据安全","expected":"需求里提到“优先保证数据安全”。"}
+{"id":"rare-quotes-07","focus":"direct_quote_or_label","text":"他说先保留旧文件不要自动删除","expected":"他说：“先保留旧文件，不要自动删除。”"}
+{"id":"rare-quotes-08","focus":"direct_quote_or_label","text":"这个选项的名称是仅扫描新增文件","expected":"这个选项的名称是“仅扫描新增文件”。"}
+{"id":"rare-parentheses-01","focus":"parenthetical_or_no_insertion","text":"增量扫描也就是只检查新增和变更文件可以减少重复工作","expected":"增量扫描（也就是只检查新增和变更文件）可以减少重复工作。"}
+{"id":"rare-parentheses-02","focus":"parenthetical_or_no_insertion","text":"MediaStore也就是Android系统提供的媒体索引机制","expected":"MediaStore（也就是Android系统提供的媒体索引机制）。"}
+{"id":"rare-parentheses-03","focus":"parenthetical_or_no_insertion","text":"这个开关只影响后台任务不会影响手动扫描","expected":"这个开关（只影响后台任务）不会影响手动扫描。"}
+{"id":"rare-parentheses-04","focus":"parenthetical_or_no_insertion","text":"新版本暂时不支持网络共享目录","expected":"新版本暂时不支持网络共享目录。"}
+{"id":"rare-parentheses-05","focus":"parenthetical_or_no_insertion","text":"这项设置只对当前设备生效","expected":"这项设置只对当前设备生效。"}
+{"id":"rare-parentheses-06","focus":"parenthetical_or_no_insertion","text":"我准备把旧实现也就是基于路径的判断方式移除","expected":"我准备把旧实现（也就是基于路径的判断方式）移除。"}
+{"id":"rare-parentheses-07","focus":"parenthetical_or_no_insertion","text":"任务中心可以查看所有正在执行的任务","expected":"任务中心可以查看所有正在执行的任务。"}
+{"id":"rare-parentheses-08","focus":"parenthetical_or_no_insertion","text":"这个参数可能是可选项也可能是必填项需要看接口定义","expected":"这个参数可能是可选项，也可能是必填项，需要看接口定义。"}
+{"id":"rare-dash-01","focus":"dash_or_ordinary_pause","text":"还有一个关键问题缓存必须在播放器释放后清理","expected":"还有一个关键问题——缓存必须在播放器释放后清理。"}
+{"id":"rare-dash-02","focus":"dash_or_ordinary_pause","text":"我最终选择了更简单的方案先保证正确性","expected":"我最终选择了更简单的方案，先保证正确性。"}
+{"id":"rare-dash-03","focus":"dash_or_ordinary_pause","text":"这不是播放器的问题而是媒体文件本身无法解码","expected":"这不是播放器的问题，而是媒体文件本身无法解码。"}
+{"id":"rare-dash-04","focus":"dash_or_ordinary_pause","text":"真正需要优化的地方只有一个索引查询","expected":"真正需要优化的地方只有一个——索引查询。"}
+{"id":"rare-dash-05","focus":"dash_or_ordinary_pause","text":"这次改动的目标很明确不改变用户数据","expected":"这次改动的目标很明确：不改变用户数据。"}
+{"id":"rare-dash-06","focus":"dash_or_ordinary_pause","text":"我还有一个想法把任务队列独立出来","expected":"我还有一个想法——把任务队列独立出来。"}
+{"id":"rare-dash-07","focus":"dash_or_ordinary_pause","text":"先不要做大规模重构当前问题还没有定位","expected":"先不要做大规模重构，当前问题还没有定位。"}
+{"id":"rare-dash-08","focus":"dash_or_ordinary_pause","text":"最重要的是保证失败后可以安全重试","expected":"最重要的是保证失败后可以安全重试。"}
+{"id":"rare-ellipsis-01","focus":"ellipsis_or_no_insertion","text":"我原本以为今天就能完成没想到又遇到问题","expected":"我原本以为今天就能完成……没想到又遇到问题。"}
+{"id":"rare-ellipsis-02","focus":"ellipsis_or_no_insertion","text":"这个问题先放一放我们继续看下一个","expected":"这个问题先放一放，我们继续看下一个。"}
+{"id":"rare-ellipsis-03","focus":"ellipsis_or_no_insertion","text":"如果还是无法复现那就只能先收集日志了","expected":"如果还是无法复现，那就只能先收集日志了。"}
+{"id":"rare-ellipsis-04","focus":"ellipsis_or_no_insertion","text":"我想说的是这个方案其实也不是不行","expected":"我想说的是，这个方案其实也不是不行……"}
+{"id":"rare-ellipsis-05","focus":"ellipsis_or_no_insertion","text":"先别急着下结论我们还缺少测试数据","expected":"先别急着下结论，我们还缺少测试数据。"}
+{"id":"rare-ellipsis-06","focus":"ellipsis_or_no_insertion","text":"至于后续要不要支持云端同步","expected":"至于后续要不要支持云端同步"}
+{"id":"rare-ellipsis-07","focus":"ellipsis_or_no_insertion","text":"这个结果和预期差得有点远","expected":"这个结果和预期差得有点远。"}
+{"id":"rare-ellipsis-08","focus":"ellipsis_or_no_insertion","text":"如果一定要我现在给出答案那我只能说","expected":"如果一定要我现在给出答案，那我只能说……"}
+{"id":"rare-colon-09","focus":"colon_negative","text":"失败原因已经写进日志了","expected":"失败原因已经写进日志了。"}
+{"id":"rare-colon-10","focus":"colon_negative","text":"我只想确认今天能不能发版","expected":"我只想确认今天能不能发版。"}
+{"id":"rare-semicolon-09","focus":"semicolon_negative","text":"只要连接恢复就继续发送","expected":"只要连接恢复，就继续发送。"}
+{"id":"rare-semicolon-10","focus":"semicolon_negative","text":"先检查文件再决定要不要覆盖","expected":"先检查文件，再决定要不要覆盖。"}
+{"id":"rare-enumeration-09","focus":"enumeration_negative","text":"图片上传完成以后视频会自动开始上传","expected":"图片上传完成以后，视频会自动开始上传。"}
+{"id":"rare-enumeration-10","focus":"enumeration_negative","text":"整理完音频和视频就可以关闭窗口","expected":"整理完音频和视频，就可以关闭窗口。"}
+{"id":"rare-quotes-09","focus":"quotes_negative","text":"他说今晚可能来不了","expected":"他说今晚可能来不了。"}
+{"id":"rare-quotes-10","focus":"quotes_negative","text":"日志提到了权限不足的问题","expected":"日志提到了权限不足的问题。"}

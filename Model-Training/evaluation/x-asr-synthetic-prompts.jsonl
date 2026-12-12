@@ -1,0 +1,24 @@
+{"id":"P01","focus":"clauses","spoken":"会议推迟到四点，我三点半再联系你，现在先把资料看一遍。"}
+{"id":"P02","focus":"clauses","spoken":"我先去取快递，取完顺路买点晚饭。"}
+{"id":"P03","focus":"clauses","spoken":"刚才那班车没赶上，我坐下一班，可能要晚十分钟。"}
+{"id":"P04","focus":"clauses","spoken":"刚刚那条消息发错了。我们还是周五下午见。"}
+{"id":"P05","focus":"clauses","spoken":"构建已经完成，但安装失败了，我先查设备日志。"}
+{"id":"P06","focus":"clauses","spoken":"预览页打开时有点卡，窗口缩小后右边的按钮也不见了。"}
+{"id":"P07","focus":"clauses","spoken":"先把标题放到左边，再把间距调小。如果文字被截断，就把间距改回来。"}
+{"id":"P08","focus":"clauses","spoken":"打开 D 盘的 SayIn 目录，检查里面的配置文件。"}
+{"id":"P09","focus":"question","spoken":"这张截图应该发到哪里？"}
+{"id":"P10","focus":"question","spoken":"我们先打包，还是先提交？"}
+{"id":"P11","focus":"question","spoken":"你今天准备关电脑吗？"}
+{"id":"P12","focus":"question","spoken":"刚才更新的是哪个 Gradle 版本？"}
+{"id":"P13","focus":"question","spoken":"设备已经重新连上了吗？连上以后把这段话发过去。"}
+{"id":"P14","focus":"technical","spoken":"我用的是 PyTorch 二点十五点零，这台机器支持 CUDA。"}
+{"id":"P15","focus":"technical","spoken":"地址用一九二点零点二点八，端口是八零八零，连上之后看状态栏。"}
+{"id":"P16","focus":"technical","spoken":"OkHttp 显示 timeout，切换网络之后容易出现。"}
+{"id":"P17","focus":"technical","spoken":"Android 上能看到连接状态，Windows 上还没有收到消息。"}
+{"id":"P18","focus":"technical","spoken":"把卡片间距缩到八 dp，分段器高度保留四十八 dp。"}
+{"id":"P19","focus":"fragment","spoken":"手机连接超时日志"}
+{"id":"P20","focus":"fragment","spoken":"后台任务历史"}
+{"id":"P21","focus":"fragment","spoken":"Redmi K40 测试版"}
+{"id":"P22","focus":"unfinished","spoken":"如果周五之前还是没有"}
+{"id":"P23","focus":"unfinished","spoken":"我这边准备先把那个"}
+{"id":"P24","focus":"prosody","spoken":"你今天去公司"}
