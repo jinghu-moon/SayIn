@@ -76,7 +76,7 @@ JourneyApps 4.3.0 的 `CaptureActivity` 在依赖 AAR manifest 中默认声明 `
 # desktop/ 下
 cargo test --workspace --all-targets --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo fmt -p voicelink-desktop -p voicelink-receiver -p voicelink-pairing -p voicelink-transport -- --check
+cargo fmt -p sayin-desktop -p sayin-receiver -p sayin-pairing -p sayin-transport -- --check
 cargo build --workspace --locked
 
 # 项目根目录

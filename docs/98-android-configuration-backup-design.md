@@ -258,4 +258,4 @@ python scripts/check_i18n.py
 | `AppConfigStorageDesign.kt` | 沿用仓库和快照的职责划分。存储改放 `noBackupFilesDir`，使用 Keystore 随机 IV。修正先删旧密钥再试写、按 `exists()` 推断可初始化、只检查一次忙碌，以及 `finishWrite()` 后直接发布的问题 |
 | `PortableConfigCodecAndPlanner.kt` | 沿用有界读取、整头 AAD、NFC、脱敏预览和账号匹配规则。加强 UUID v4、凭据组合、路由和引擎引用校验。原型缺本地模型时可能保留当前云引擎，且只改引擎和模型、沿用导入的账号引用。正式方案保留整组选项并派生待配置状态。原型的 41 字节格式向量已独立复算，本文 37 字节 V1 另给向量 |
 
-关联交互见 [05 国际化](05-voicelink-internationalization-design.md) · [69 手机设置](69-android-settings-design-and-plan.md) · [72 发送策略](72-android-send-policy-settings.md) · [81 草稿工具栏配置](81-android-draft-toolbar-configuration.md)。
+关联交互见 [05 国际化](05-sayin-internationalization-design.md) · [69 手机设置](69-android-settings-design-and-plan.md) · [72 发送策略](72-android-send-policy-settings.md) · [81 草稿工具栏配置](81-android-draft-toolbar-configuration.md)。

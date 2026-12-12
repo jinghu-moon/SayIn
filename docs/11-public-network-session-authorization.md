@@ -56,9 +56,9 @@ Loopback 测试入口严格拒绝 LAN/通配地址，不能作为产品公用网
 # desktop/ 下
 cargo test --workspace --all-targets --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo fmt -p voicelink-desktop -p voicelink-receiver -p voicelink-pairing -p voicelink-transport -- --check
+cargo fmt -p sayin-desktop -p sayin-receiver -p sayin-pairing -p sayin-transport -- --check
 cargo build --workspace --locked
-cargo run -p voicelink-transport --example network_policy_probe --locked
+cargo run -p sayin-transport --example network_policy_probe --locked
 
 # 项目根目录
 python scripts/check_i18n.py

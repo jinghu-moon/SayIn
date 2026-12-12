@@ -3,7 +3,7 @@
 更新：2026-11-15（初稿 2026-11-12）。  
 状态：文字、Enter 与双 WSS 单张图片链路已实现；隔离真机 LAN 传输及生产 NativeInput 临时 EDIT/RichEdit 已验证。核心大图、受控慢网/暂停及有限时长完整历史 GUI 内存已实测，首版图片阶段验收完成；用户应用反馈与 API 29/33/37 平台结果见 46、49。软件精确版本、真实差 Wi-Fi/长期负载、VRAM 和续航仍以逐项记录为准，不将 fake 输入当作实际上屏。  
 适用范围：Android 10+（API 29）原生 App ↔ Windows 原生常驻程序，同一可信局域网 IPv4 内传送最终文字、Enter 和单张静态图片。最低系统与平台 TLS 1.3 要求一致，详见 [49](49-android-platform-support-and-validation.md)。
-命名：产品名 SayIn，协议名 `voicelink.v2`。
+命名：产品名 SayIn，协议名 `sayin.v2`。
 
 ## 1. 结论与设计依据
 
@@ -197,7 +197,7 @@ UTF-8 必须合法，拒绝不成对的 surrogate、重复 JSON key、错误类�
 
 ### 6.2 发现不是信任
 
-当前实现由 Windows 在已选定且仍有效的监听网卡发布 `_voicelink._tcp.local`。使用 Windows `DnsServiceRegister`，请求与实例均指定非零接口索引，IPv4 和端口取实际已绑定的监听端点；loopback fixture 不发布。实例为 `SayIn-<host_id>`，TXT 为 `v=2`、`host_id=<UUID>`、`ipv4=<当前绑定地址>`，SRV 端口取实际监听端口。没有 token、证书、配对码或邀请秘密。
+当前实现由 Windows 在已选定且仍有效的监听网卡发布 `_sayin._tcp.local`。使用 Windows `DnsServiceRegister`，请求与实例均指定非零接口索引，IPv4 和端口取实际已绑定的监听端点；loopback fixture 不发布。实例为 `SayIn-<host_id>`，TXT 为 `v=2`、`host_id=<UUID>`、`ipv4=<当前绑定地址>`，SRV 端口取实际监听端口。没有 token、证书、配对码或邀请秘密。
 
 Windows 原生接口在本机实验中不会为自定义 `vl-<host_id>.local` 提供可解析的 A 记录，因此 SRV 指向系统实际的 `<computer DNS hostname>.local`。这是发现用 DNS 名，不是 TLS 身份。Android 只使用解析地址中与 TXT `ipv4` 一致且位于当前 LAN IPv4 前缀的地址；不采用其他网卡地址。系统已有的主机 DNS 记录不建立 SayIn 信任。服务发布随原监听生命周期撤销，网络 GUID/类别、接口或 IPv4 范围失效后不保留旧发布；约 2 秒轮询及最长 3 秒系统查询仍有既有检测窗口，DNS 缓存也可能短暂保留旧候选。
 
@@ -657,7 +657,7 @@ SenseVoiceSmall 作为整句最终识别，不把 VAD 分段包装成模型本�
 
 ## 18. 落地顺序与尚需验证的决策
 
-后续可选增强另见[Root 辅助模块后续方案](02-voicelink-root-assistant-plan.md)。该方向已记录为后续计划，尚未实现；不作为本版普通 Android App 的前置依赖，也不改变本协议的可靠性与安全边界。
+后续可选增强另见[Root 辅助模块后续方案](02-sayin-root-assistant-plan.md)。该方向已记录为后续计划，尚未实现；不作为本版普通 Android App 的前置依赖，也不改变本协议的可靠性与安全边界。
 
 手机端实现的第一步选型见[Android技术栈与最新依赖清单](03-android-technology-selection.md)，版本查阅日期为2026-11-12，实际组合仍需在初始化工程时构建验证。
 

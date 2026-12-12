@@ -52,7 +52,7 @@
 | 隔离设备构建 | `scripts/gradle.ps1 -Psayin.instrumentationBuildType=imageTest :app:assembleImageTest :app:assembleImageTestAndroidTest` 成功 |
 | 设备完整通信／界面 | `scripts/verify_android_transport.ps1 -DeviceSerial dc39c31d -UseExistingRootInstall -SkipBuild -FullSuite`；102 项文字／界面 + 独立电脑身份的 4 项图片全部通过；分别恰好 2／1 次 fake 输入，没有重放 |
 | 设备新连接用例 | 初轮 8 项独立执行通过；加入未配对权限恢复用例后，全部 9 项纳入上述完整套件通过 |
-| 桌面接收／传输／配对 | `cargo test -p voicelink-transport -p voicelink-receiver -p voicelink-pairing --locked` 通过，包含集成测试；没有修改桌面可执行代码，未重跑 GPUI 完整工作区／Clippy |
+| 桌面接收／传输／配对 | `cargo test -p sayin-transport -p sayin-receiver -p sayin-pairing --locked` 通过，包含集成测试；没有修改桌面可执行代码，未重跑 GPUI 完整工作区／Clippy |
 | 依赖与国际化 | `python scripts/check_desktop_dependencies.py`、`python scripts/check_i18n.py` 成功；没有新增依赖 |
 | 安装 | 已验证 Debug 包通过 `pm install -r` 更新 K40 日常 `seeyuer.sayin`，未卸载或清数据 |
 

@@ -92,7 +92,7 @@ Unicode 按完整 UTF-16 代理对构造一次批量事件，不加逐字睡眠�
 ```powershell
 python scripts/check_desktop_dependencies.py
 python scripts/check_i18n.py
-.\scripts\desktop.ps1 fmt -p voicelink-desktop -p voicelink-receiver --check
+.\scripts\desktop.ps1 fmt -p sayin-desktop -p sayin-receiver --check
 .\scripts\desktop.ps1 test --workspace --all-targets --locked
 .\scripts\desktop.ps1 clippy --workspace --all-targets --locked -- -D warnings
 .\scripts\desktop.ps1 build --workspace --locked
@@ -128,4 +128,4 @@ Clippy、格式、构建与源摘要的最终结果记录在 [验证记录](rese
 3. **Android 真实通信**：Room Outbox、确认前规范化与固化载荷、固定设备证书范围/主机名校验、局域网权限、重连后同 ID 查询、状态呈现；先打通手动文本，不提前接入 ASR/Root。
 4. **双端验收**：真机配对、常用目标程序/中文/emoji、会话与锁屏、断网与重启、同 ID 重试、磁盘故障和 p50/p95/p99 延迟。补齐真实窗口视觉和 DPI 验收后，才能描述端到端已可用。
 
-Root 辅助模块仍是 [02 后续计划](02-voicelink-root-assistant-plan.md)，本次没有提前实现。
+Root 辅助模块仍是 [02 后续计划](02-sayin-root-assistant-plan.md)，本次没有提前实现。

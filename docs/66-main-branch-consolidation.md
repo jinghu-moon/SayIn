@@ -26,7 +26,7 @@ paired-host-discovery 的正常三方合并预览会将旧共享快照与之后�
 
 - 20 份 benchmark 文件仅有 BOM / 换行差异，保留 main 的规范化内容。
 - 两份旧的图片设计文档仍声称“未实施”，保留主线已有的双 WSS 实施及验收状态。
-- 两份旧 fixture helper 已被 `voicelink_receiver::images::payload` 和 `windows_clipboard` 替代，当前 fixture 已直接复用生产实现；不恢复孤立重复代码。
+- 两份旧 fixture helper 已被 `sayin_receiver::images::payload` 和 `windows_clipboard` 替代，当前 fixture 已直接复用生产实现；不恢复孤立重复代码。
 
 各原工作区的修改、暂存区和分支保留，避免破坏工作证据。保留旧 worktree 不代表其快照比主线新；以后继续开发应先基于新的 main 整理独立工作区。
 

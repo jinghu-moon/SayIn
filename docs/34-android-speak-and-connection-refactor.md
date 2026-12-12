@@ -39,7 +39,7 @@
 
 ## 双端与持久化边界
 
-`VoiceLinkRepository` 的有界 mailbox 继续独占连接代次、凭据维护和 Outbox 写入。自动重连只恢复 TLS/认证并查询旧收据，绝不重发文本。状态恢复完成前不能发送新请求；旧 unknown 的人工重试仍复用原请求 ID，uncertain 没有自动重试。
+`SayInRepository` 的有界 mailbox 继续独占连接代次、凭据维护和 Outbox 写入。自动重连只恢复 TLS/认证并查询旧收据，绝不重发文本。状态恢复完成前不能发送新请求；旧 unknown 的人工重试仍复用原请求 ID，uncertain 没有自动重试。
 
 地址更新只复制现有加密身份 JSON 并替换规范 IPv4 与端口。主机 UUID、设备 UUID、token、TLS 主机名和固定叶证书保持不变；错误地址不能让客户端信任另一台电脑。存储失败仍停止发送，不能通过重建身份绕开历史去重。
 

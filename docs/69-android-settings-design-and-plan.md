@@ -18,13 +18,13 @@
 
 | 当前事实 | 代码依据 | 设计中的处理 |
 | --- | --- | --- |
-| 设置页已有输入来源/发送方式摘要、亮屏开关、完整云凭据表单、语言单选列表和快捷入口 | `android/app/src/main/java/seeyuer/sayin/ui/VoiceLinkScreens.kt` | 重组为分组偏好列表，不在一级页展开所有表单 |
+| 设置页已有输入来源/发送方式摘要、亮屏开关、完整云凭据表单、语言单选列表和快捷入口 | `android/app/src/main/java/seeyuer/sayin/ui/SayInScreens.kt` | 重组为分组偏好列表，不在一级页展开所有表单 |
 | 离线/云端切换和自动发送已有统一会话操作 | `ui/SpeakSession.kt` 的 `selectSource`、`changeSendMode` | 新设置入口调用同一业务方法，不另存一份偏好 |
 | 当前未设置过的语音来源回退为 Cloud，自动发送默认为关闭 | `ui/SpeakSession.kt` | 重构不偷偷把既有用户切到离线，也不擅自改默认来源策略 |
 | 云识别当前是豆包，两种鉴权及热词已实现 | `ui/CloudSettingsCard.kt`、`asr/CloudSettings.kt`、`asr/CloudConfiguration.kt` | 整理成二级/三级配置；不增加未接入供应商下拉 |
 | 验证服务使用一秒生成静音，不访问麦克风，也不发送到电脑 | `asr/CloudSettings.kt` | 显式触发，说明实际请求云服务、可能计费；不能进入页面自动验证 |
 | 本地翻译下载、校验、取消、真实进度和 Debug 导入已有能力 | `ui/TranslationControls.kt`、`ui/SpeakSession.kt`、`translation/` | 复用同一模型所有者，补管理入口；占用统计和模型删除需另外实现 |
-| 主题跟随系统，尚无用户外观选择 | `designsystem/VoiceLinkTheme.kt` | 外观选择作为明确置灰项；不得把系统已支持的深色渲染说成未实现 |
+| 主题跟随系统，尚无用户外观选择 | `designsystem/SayInTheme.kt` | 外观选择作为明确置灰项；不得把系统已支持的深色渲染说成未实现 |
 | 应用语言已有 AppCompat 唯一来源 | `ui/localization/AppLanguage.kt`、`AppLanguagePicker.kt` | 改为下拉，不增加第二份语言存储 |
 | 悬浮球开关、权限流程、快捷卡与磁贴已有实现 | `quick/QuickEntrySettings.kt` | 保留能力，改为偏好行；快捷卡预览移到后台运行帮助页 |
 | 剪贴板模块有受鉴权保护的 LIST/GET/CLEAR，App 没有启停接口 | `data/RootClipboard.kt`、[62](62-root-helper-app-clipboard-integration.md)、[63](63-root-clipboard-classification-and-loading-fix.md) | 只读说明与按需检查；不提供假采集开关，不申请 App Root 权限 |
@@ -123,7 +123,7 @@
 线框中的符号只表达图标位置；实际使用项目 Tabler 矢量，不使用 Emoji 或另引入一套图标包。
 
 - 页面框架用 Miuix `Scaffold`、`SmallTopAppBar`；滚动内容用 Compose `LazyColumn`，卡片用 Miuix `Card`。通用布局、导航和生命周期使用 Compose/Android 原语，不为“全 Miuix”重复造轮子。
-- 背景使用现有 Yue neutral canvas，卡片用 surface；品牌色保持 `#1f75db`。使用现有 `VoiceLinkTheme` 和 Yue 功能色，不引入默认 Monet 或彩虹设置图标。
+- 背景使用现有 Yue neutral canvas，卡片用 surface；品牌色保持 `#1f75db`。使用现有 `SayInTheme` 和 Yue 功能色，不引入默认 Monet 或彩虹设置图标。
 - 手机单列，左右 16dp；内容最大宽度 600dp 居中。平板和横屏仍单列，不把配置项分成会改变阅读顺序的多列。
 - 分组间距 20dp，标题下距 8dp；卡片圆角 20dp，采用接近零的外层 `insideMargin`，让 Preference 行负责行内间距，避免双重 padding。
 - 行内左右约 16dp；无摘要行自然高度至少 56dp，有摘要行通常 72dp 起，大字号按内容增长，不固定高度裁切。所有可交互目标至少 48×48dp。
@@ -373,7 +373,7 @@ H06 是唯一明确预留的模块控制项。当前 `capture_ready=false` 可�
 
 ## 14. 状态、存储与代码组织
 
-建议新增 `ui/settings/` 管理页面和路由，把 `VoiceLinkScreens.kt` 中的 SettingsPage 拆出，避免继续在根页面堆配置。首次实施按真实规模决定类和文件数量，不引入动态插件式配置系统或通用表单 DSL。
+建议新增 `ui/settings/` 管理页面和路由，把 `SayInScreens.kt` 中的 SettingsPage 拆出，避免继续在根页面堆配置。首次实施按真实规模决定类和文件数量，不引入动态插件式配置系统或通用表单 DSL。
 
 | 数据 | 唯一来源 / 所有者 | UI 的职责 |
 | --- | --- | --- |
@@ -482,7 +482,7 @@ Android 最低 API 29，当前 targetSdk 37。系统权限、通知、悬浮窗�
 # cwd: desktop；使用固定 Rust 工具链，不修改系统默认工具链
 cargo test --workspace --all-targets --locked --target-dir target/settings-verification
 cargo clippy --workspace --all-targets --locked --target-dir target/settings-verification -- -D warnings
-cargo fmt -p voicelink-desktop -p voicelink-receiver -p voicelink-pairing -p voicelink-transport --check
+cargo fmt -p sayin-desktop -p sayin-receiver -p sayin-pairing -p sayin-transport --check
 cargo build --workspace --locked --target-dir target/settings-verification
 ```
 
@@ -516,7 +516,7 @@ python scripts/check_desktop_dependencies.py
 ## 18. 参考与组件依据
 
 - [项目规则](../AGENTS.md)。
-- [应用语言](05-voicelink-internationalization-design.md)、[统一会话](37-android-unified-speak-and-desktop-coordination.md)、[三区语音栏](51-android-three-zone-voice-bar.md)。
+- [应用语言](05-sayin-internationalization-design.md)、[统一会话](37-android-unified-speak-and-desktop-coordination.md)、[三区语音栏](51-android-three-zone-voice-bar.md)。
 - [本地翻译](50-android-local-translation-implementation.md)、[辅助输入](52-android-clipboard-and-quick-phrases-design.md)、[信息微调](54-android-speak-page-information-polish.md)。
 - [Root App 桥接](62-root-helper-app-clipboard-integration.md)、[模块状态与加载修复](63-root-clipboard-classification-and-loading-fix.md)、[连接页](65-android-connection-page-refactor.md)、[历史卡片](67-android-history-card-refactor.md)。
 - [Miuix 官方仓库与文档](https://github.com/compose-miuix-ui/miuix)。本机 `refer/miuix-main/docs/zh_CN/components/` 与 Preference 源码提供 `ArrowPreference`、`SwitchPreference`、`WindowDropdownPreference`、`BasicComponent`、`WindowDialog` 等用法核对；该参考目录不是依赖版本权威，实施时以工程固定的 0.9.4 实际 API 编译验证，不复制未发布 API、不擅自升级。

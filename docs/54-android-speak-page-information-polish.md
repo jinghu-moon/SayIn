@@ -151,7 +151,7 @@
 旧协议只有接收范围 `target`，不能标识前台程序；旧翻译入口在任务开始时立即切换到部分结果，且底部多出独立的原文/译文选择行。此次从协议展示状态和统一会话状态机修正，没有从历史猜目标、给手机增加目标授权或新建第二份翻译会话。
 
 - Windows `ForegroundApplication` 在后台读取交互桌面、同活动会话的前台进程与版本元数据，读取后重新核对前台身份；仅本地缓存一项身份/名称。版本资源解析移入 receiver 的 `application_name`，电脑历史图标与前台展示共用同一实现。原有 `NativeInput` 的每次输入检查、租约与历史采集未改。
-- transport 在有已认证控制订阅时每 500ms 采样，单个阻塞任务串行，watch 只保留最新值。新 `foreground` 消息独立于控制修订号，名称变化才推送；新连接不复用连接建立前的采样，现有 8 秒 pong 只确认展示序号，手机校验本次 nonce 与回包时限。电脑采样 2 秒失鲜，手机 20 秒无确认清除；断连/暂停/非活动立即清除。协议见 [01](01-voicelink-protocol-v2.md)。
+- transport 在有已认证控制订阅时每 500ms 采样，单个阻塞任务串行，watch 只保留最新值。新 `foreground` 消息独立于控制修订号，名称变化才推送；新连接不复用连接建立前的采样，现有 8 秒 pong 只确认展示序号，手机校验本次 nonce 与回包时限。电脑采样 2 秒失鲜，手机 20 秒无确认清除；断连/暂停/非活动立即清除。协议见 [01](01-sayin-protocol-v2.md)。
 - Android 仓库按 socket generation/session 校验，展示序号不进入持久化、`ReceptionScope` 或 Outbox；重复/迟到消息忽略，错误展示元数据只清除名称。断连、邮箱溢出、暂停、未知和过期都不保留旧名称。
 - 草稿卡顶部使用中性电脑图标、当前应用、当前显示文字/选区的码点数与 48dp 撤销/重做。3600 码点起显示已用/4000；工具区移除计数和分段切换，保留五个 48dp 工具。按实际文字测量先隐藏计数，再使用通用连接标签；极低高度收起次级工具与顶行元信息，撤销/重做移到语音栏同一行，仍保留 48dp 点击区与至少一行编辑区。模型已就绪装饰删除，实际准备/错误和请求安全说明保留。
 - 翻译期间原文保持显示，按钮原位显示进度并可取消；只有完整成功才切换到选中态。原按钮切换缓存译文，不重复推理；译文编辑随缓存保留，原文编辑使缓存失效。失败/取消清空部分结果，任务 ID、草稿版本及 running 校验拒绝迟到结果。复制/发送/计数继续使用统一 `displayedDraft`，切换与完成均不授权自动发送。
@@ -181,9 +181,9 @@ python scripts/check_desktop_dependencies.py
 # 在 desktop/ 下
 cargo test --workspace --all-targets --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo fmt -p voicelink-desktop -p voicelink-receiver -p voicelink-pairing -p voicelink-transport -- --check
+cargo fmt -p sayin-desktop -p sayin-receiver -p sayin-pairing -p sayin-transport -- --check
 cargo build --workspace --locked
-cargo build -p voicelink-receiver --example native_input_fixture --locked
+cargo build -p sayin-receiver --example native_input_fixture --locked
 ./target/debug/examples/native_input_fixture.exe
 ```
 
@@ -239,7 +239,7 @@ cargo build -p voicelink-receiver --example native_input_fixture --locked
 
 图标任务修改前重新执行 JVM 基线 94 项通过；修改后 app 94 + translation 1，共 95 项通过。Rust 工作区 144 项、Redmi K40 常规隔离设备 106 项（102 UI/文字 + 4 图片）通过；clippy `-D warnings`、包限定 fmt、工作区全目标构建、双端 i18n/桌面依赖检查通过。额外边界 UI 与真实前台图标通道验证及本轮构建摘要以本节后续记录为准。
 
-Windows Terminal 原生提取使用可重复执行的 `cargo run -p voicelink-receiver --example application_icon_probe --locked -- <exe> <output.png>`，无窗口激活或输入；结果为名称 Windows Terminal、48×48 PNG、1926 bytes，图像见 [windows-terminal.png](ui-verification/54-information/icons/windows-terminal.png)。
+Windows Terminal 原生提取使用可重复执行的 `cargo run -p sayin-receiver --example application_icon_probe --locked -- <exe> <output.png>`，无窗口激活或输入；结果为名称 Windows Terminal、48×48 PNG、1926 bytes，图像见 [windows-terminal.png](ui-verification/54-information/icons/windows-terminal.png)。
 
 
 ### 图标真机验证与日常更新结果

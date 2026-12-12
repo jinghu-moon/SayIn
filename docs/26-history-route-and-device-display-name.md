@@ -51,7 +51,7 @@ API 依据为已安装 NDK 的 `sys/system_properties.h` 和 [AOSP bionic 官方
 
 ## 双端认证与数据
 
-协议权威文档 [01 v2 通信方案](01-voicelink-protocol-v2.md) 已将 `hello.name` 定义为必需字段；双端一起更新，不引入旧握手兼容分支。
+协议权威文档 [01 v2 通信方案](01-sayin-protocol-v2.md) 已将 `hello.name` 定义为必需字段；双端一起更新，不引入旧握手兼容分支。
 
 桌面 `authenticate_named` 在协调线程内校验名称、认证原有 UUID/令牌并持久化显示名称，再返回 welcome。无效名称、错误令牌或已撤销设备不得更新名称。名称不是认证因子，不参与 HMAC、身份、Outbox 范围或请求去重；改名不改变暂停、接收范围、控制修订号或待执行队列，不触发发送、补发或恢复接收。既有会话仍按普通重连的会话 fencing 规则处理。
 

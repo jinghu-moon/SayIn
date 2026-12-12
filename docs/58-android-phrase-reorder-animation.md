@@ -58,7 +58,7 @@ python scripts/check_i18n.py
 python scripts/check_desktop_dependencies.py
 cargo test --workspace --all-targets --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo fmt -p voicelink-desktop -p voicelink-receiver -p voicelink-pairing -p voicelink-transport -- --check
+cargo fmt -p sayin-desktop -p sayin-receiver -p sayin-pairing -p sayin-transport -- --check
 cargo build --workspace --locked
 ```
 

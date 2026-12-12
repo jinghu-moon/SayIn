@@ -70,7 +70,7 @@ $env:CARGO_TARGET_DIR='D:/100_Projects/110_Daily/VoiceInput/desktop/target'
 
 ### 历史、剪贴板与人工反馈
 
-`cargo run -p voicelink-desktop --example image_history_fixture --locked -- --run` 实际通过。它只构建独立合成收据，不伪造真实输入证据；直接调用产品历史的 preview/copy/save：读取真实 DPAPI，真实系统剪贴板 PNG/DIBV5 与预期字节一致，历史/云排除标记为 0，导出与冻结资源一致。删除后复制和导出均拒绝、原导出不被覆盖；NeverInput 适配器没有被调用。普通 cargo test 不会执行这个替换剪贴板的 opt-in 主程序。
+`cargo run -p sayin-desktop --example image_history_fixture --locked -- --run` 实际通过。它只构建独立合成收据，不伪造真实输入证据；直接调用产品历史的 preview/copy/save：读取真实 DPAPI，真实系统剪贴板 PNG/DIBV5 与预期字节一致，历史/云排除标记为 0，导出与冻结资源一致。删除后复制和导出均拒绝、原导出不被覆盖；NeverInput 适配器没有被调用。普通 cargo test 不会执行这个替换剪贴板的 opt-in 主程序。
 
 Chromium 157.0.8103.51 在本地临时 about:blank 页面读取上述真实剪贴板，paste 事件得到一张 1075 字节 PNG，contenteditable 增加一个 img，前缀保持。纯文本 textarea 粘贴后仍为 `existing|`，没有 Enter 或 form submit，也无网络提交。此项快捷键由 Playwright 驱动，**不是生产 NativeInput 到浏览器**，不代表某个网站的上传服务或附件发送通过。[原始结果](benchmarks/2026-11-15-production-images/browser-clipboard.json)。
 

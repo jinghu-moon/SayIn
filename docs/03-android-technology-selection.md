@@ -2,7 +2,9 @@
 
 日期：2026-11-12  
 阶段：技术选型已确认，Android工程基础已开始实现；实际构建与实现边界见[04工程基础实施记录](04-android-foundation-implementation.md)。本文件中的发布核查与工程验证分别记录。  
-依据：[通信协议 v2](01-voicelink-protocol-v2.md)、[Root 辅助模块后续计划](02-voicelink-root-assistant-plan.md)。
+依据：[通信协议 v2](01-sayin-protocol-v2.md)、[Root 辅助模块后续计划](02-sayin-root-assistant-plan.md)。
+
+当前工程已升级至 **Kotlin 2.5.0、AGP 9.4.1、Gradle 9.8.1、KSP 2.3.15**。AGP 与 Gradle 分别取 Kotlin 2.5.0 官方完整支持范围内的最高稳定版。当前配置与构建命令见 [Android README](../android/README.md)，下文保留首次选型时的版本记录。 [Kotlin 兼容表](https://kotlinlang.org/docs/gradle-configure-project.html#apply-the-plugin)
 
 ## 1. 选型结论与版本原则
 
@@ -237,7 +239,7 @@ app/
 
 UI采用ViewModel + StateFlow + 单向事件/状态，不另引入MVI框架。连接与Outbox所有权归应用核心，不能被某个页面ViewModel持有后随导航消失。v2业务操作与UI消息分开，不用Compose重组回调直接发送文字。
 
-国际化从工程基础开始接入，首批为用户确认的简体中文与English。Android采用原生XML资源、AppCompat应用语言API、完整翻译及格式门禁；UI语言与ASR/用户原文分离。具体数据边界与生命周期规则见[05国际化设计](05-voicelink-internationalization-design.md)。
+国际化从工程基础开始接入，首批为用户确认的简体中文与English。Android采用原生XML资源、AppCompat应用语言API、完整翻译及格式门禁；UI语言与ASR/用户原文分离。具体数据边界与生命周期规则见[05国际化设计](05-sayin-internationalization-design.md)。
 
 ### 9.1 Miuix与Yue主题
 
@@ -258,7 +260,7 @@ compose-icons-tabler = { module = "io.github.jinghu-moon.composeicons:icons-tabl
 
 本项目沿用其统一语义图标入口与Compose `ImageVector`方案，将最新官方 **Tabler v3.51.0** 中实际需要的图标生成到项目`designsystem/icon`源码。固定上游tag和commit **`58f60538fe2fab2e1459a09198f9bd3b033bf90e`**，保留MIT许可。工程基础已生成6个图标，原始SVG、MIT许可、SHA-256和生成器版本记录在`android/design/tabler/`，生成脚本位于`scripts/generate_tabler_icons.py`；无需本地Maven缓存或手机运行时图标依赖。
 
-应用页面只引用`VoiceLinkIcon`等语义入口，统一映射为`ImageVector`；普通图标使用24×24、2px描边的Outline，选中态确有需要时使用Filled。按需生成麦克风、键盘、电脑、连接、二维码、历史、设置等，补充`contentDescription`与独立触控区域。缺失语义先查Tabler或设计本地矢量，不自动回退Material图标。图标生成工具只参与开发构建，不成为手机运行时依赖。
+应用页面只引用`SayInIcon`等语义入口，统一映射为`ImageVector`；普通图标使用24×24、2px描边的Outline，选中态确有需要时使用Filled。按需生成麦克风、键盘、电脑、连接、二维码、历史、设置等，补充`contentDescription`与独立触控区域。缺失语义先查Tabler或设计本地矢量，不自动回退Material图标。图标生成工具只参与开发构建，不成为手机运行时依赖。
 
 ## 10. 依赖引入与实现顺序
 

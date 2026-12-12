@@ -15,7 +15,7 @@
 | 插入票据、表示层修订、单事务撤销 | `ui/DraftAssist.kt`（纯规则）与 `ui/SpeakSession.kt`（唯一草稿所有者） |
 | 当前剪贴板一次读取 | `data/ClipboardText.kt`（纯分类）与 `data/AndroidClipboard.kt`（平台适配） |
 | 短语库 | `data/PhraseLibrary.kt`（规则/编解码/串行所有者）、`data/PhraseStore.kt`（Keystore AES-GCM + AtomicFile）、`SayInApplication.phrases` |
-| 面板与入口 | `ui/assist/AssistPanel.kt`、`ui/SpeakPage.kt`、`ui/VoiceLinkScreens.kt`、`ui/VoiceLinkApp.kt` |
+| 面板与入口 | `ui/assist/AssistPanel.kt`、`ui/SpeakPage.kt`、`ui/SayInScreens.kt`、`ui/SayInApp.kt` |
 | 图标 | `android/design/tabler/{clipboard-text,plus,arrow-left,grip-vertical,photo}.svg` + 生成脚本与 `TablerVectors.kt` |
 | 文案 | `res/values/strings.xml`（英文）与 `res/values-b+zh+Hans/strings.xml`（简体中文），各 82 个新增键 |
 
@@ -67,7 +67,7 @@
 3. 确认窗口内读取剪贴板永远 `Unavailable`，导致清除始终被拒绝。改为确认后延迟到焦点恢复再校验快照并清除；确认回调不再携带无效的焦点布尔值。
 4. 3 个字的常用语保存返回 `TOO_LONG`：`PhraseCodec` 对测试种子里的非 UUID id 抛出 `IllegalArgumentException`，被 `commitIfItFits` 误当成容量超限。新增专用 `PhraseLibraryOverflow`，只有容量预算映射为 `TOO_LONG`，结构错误不再被掩盖。
 5. 确认框“默认焦点在取消”无法实现：Miuix `Button` 是 clickable 节点，触摸模式下不接受输入焦点。给安全按钮加显式 `focusable()` 与有界重试；面板入口返回焦点同理，并跨浮层拆除重试。
-6. 编辑器保存按钮被软键盘完全遮住（真机截图确认）。浮层窗口收不到 IME inset，改为由 `VoiceLinkContent` 在 Scaffold 消费前读取原始 IME 高度传给面板，面板高度与底部内边距同时预留该高度；新增设备测试断言保存按钮底边在键盘顶边之上。
+6. 编辑器保存按钮被软键盘完全遮住（真机截图确认）。浮层窗口收不到 IME inset，改为由 `SayInContent` 在 Scaffold 消费前读取原始 IME 高度传给面板，面板高度与底部内边距同时预留该高度；新增设备测试断言保存按钮底边在键盘顶边之上。
 7. 极窄高度既没有工具行也没有“更多”入口。改为工具行收起时菜单也提供组合入口，并放宽“更多”出现条件到可用高度 120dp。
 9. 首次真机确认后发现的面板细节：列表行改为单行；“清除全部”按钮与面板背景同色、底部内边距过小，看起来像在页面外；自绘行菜单与页面 Miuix 菜单动效不一致；编辑器把页面 IME 高度重复预留在浮层内，导致保存按钮被顶到顶部、输入框只剩一行。分别通过单行预览 + 药丸按钮与 16dp 内边距 + Miuix 菜单 + 去掉重复 IME 预留并让编辑区占满修复；均已用真机截图复核。
 8. 测试基底：种子短语 id 改为合法 UUID；编辑器流程等待键盘与布局稳定；覆盖窗口的合成触摸不稳定处改用同一语义动作，几何可达性由专门测试断言。

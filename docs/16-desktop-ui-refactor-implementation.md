@@ -2,7 +2,7 @@
 
 > 接收页与网络流程已由 [29 接收页重构](29-desktop-receive-ui-refactor.md) 更新：自动选择网络，取消应用内公用网络会话许可。本文保留当时界面、策略和验收记录。
 
-日期：2026-11-13。基于 [15 · 产品定位与 HTML 原型](15-desktop-product-purpose-and-ui-prototype.md)，已落地到 Rust / GPUI / Yue 原生程序。开发构建：`desktop/target/debug/voicelink-desktop.exe`。
+日期：2026-11-13。基于 [15 · 产品定位与 HTML 原型](15-desktop-product-purpose-and-ui-prototype.md)，已落地到 Rust / GPUI / Yue 原生程序。开发构建：`desktop/target/debug/sayin-desktop.exe`。
 
 ## 1. 本次完成的行为
 
@@ -92,7 +92,7 @@
 | --- | --- | --- |
 | Rust 回归 | `cargo test --workspace --all-targets --locked` | 83 passed，0 failed；[日志](research/16-native-tests.log) |
 | Rust 静态检查 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | 通过；[日志](research/16-clippy.log) |
-| 格式 | `cargo fmt -p voicelink-desktop -p voicelink-receiver -p voicelink-pairing -p voicelink-transport -- --check` | 通过；[日志](research/16-fmt.log) |
+| 格式 | `cargo fmt -p sayin-desktop -p sayin-receiver -p sayin-pairing -p sayin-transport -- --check` | 通过；[日志](research/16-fmt.log) |
 | 构建 | `cargo build --workspace --locked` | 通过；[日志](research/16-build.log) |
 | 国际化 | `python scripts/check_i18n.py` | 双语键与占位符完整；[日志](research/16-i18n.log) |
 | 依赖 | `python scripts/check_desktop_dependencies.py` | Kit 0.8.0、三个本地 patches、Yue 源摘要一致；[日志](research/16-dependencies.log) |
@@ -117,7 +117,7 @@ Computer Use 原生管道返回 `native pipe is unavailable ... os error 2`，�
 
 ## 7. 真机测试步骤
 
-使用 `desktop/target/debug/voicelink-desktop.exe`。这是开发 Debug 构建，不是安装包。保留现有默认数据目录；无需清空身份或重新生成凭据。以下步骤需要用户在目标应用放置光标，避免在聊天框/终端误发有意义的命令。
+使用 `desktop/target/debug/sayin-desktop.exe`。这是开发 Debug 构建，不是安装包。保留现有默认数据目录；无需清空身份或重新生成凭据。以下步骤需要用户在目标应用放置光标，避免在聊天框/终端误发有意义的命令。
 
 1. 启动电脑端，打开手机端。首次或网络变化时选择与手机连通的网卡；Public 仅勾选本次会话许可，不必改为专用网络。已有配对仍应保留。
 2. 新手机可扫码或输入配对码，二选一；电脑批准后自动待命，不再额外点开启。

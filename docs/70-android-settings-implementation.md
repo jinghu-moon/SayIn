@@ -6,7 +6,7 @@
 
 ## 1. 已交付
 
-新增 `android/app/src/main/java/seeyuer/sayin/ui/settings/Settings.kt`，把设置从 `VoiceLinkScreens.kt` 拆出，使用 Miuix `Card`、`ArrowPreference`、`SwitchPreference`、`WindowDropdownPreference`、`SmallTopAppBar`。
+新增 `android/app/src/main/java/seeyuer/sayin/ui/settings/Settings.kt`，把设置从 `SayInScreens.kt` 拆出，使用 Miuix `Card`、`ArrowPreference`、`SwitchPreference`、`WindowDropdownPreference`、`SmallTopAppBar`。
 
 一级页固定 5 组 13 项：
 

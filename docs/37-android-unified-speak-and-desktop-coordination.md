@@ -22,7 +22,7 @@
 - 历史页提供搜索、全部 / 已提交 / 待处理筛选、日期分组、正文复制与详情。手机记录的是自己实际发送的文字，不虚构电脑目标软件；执行时软件及图标仍由电脑历史展示。
 - 主题色 `#1f75db`；普通界面使用 Yue neutral，反馈使用 Yue success/warning/error；保留简中、English、明暗主题和系统应用语言设置。
 
-核心状态在 `SpeakSession`；`SayInApplication` 的进程级 ViewModelStore 提供唯一 `VoiceLinkViewModel`、仓库和云配置。页面及 Activity 不再拥有识别器，切页不创建第二条录音链路。进程死亡结束录音，恢复文字与请求身份，不伪装成仍在录音。
+核心状态在 `SpeakSession`；`SayInApplication` 的进程级 ViewModelStore 提供唯一 `SayInViewModel`、仓库和云配置。页面及 Activity 不再拥有识别器，切页不创建第二条录音链路。进程死亡结束录音，恢复文字与请求身份，不伪装成仍在录音。
 
 ## 发送与双端状态
 
@@ -108,10 +108,10 @@ python scripts/check_desktop_dependencies.py
 cargo test --workspace --all-targets --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo build --workspace --locked
-cargo fmt -p voicelink-desktop -p voicelink-receiver -p voicelink-pairing -p voicelink-transport -- --check
+cargo fmt -p sayin-desktop -p sayin-receiver -p sayin-pairing -p sayin-transport -- --check
 ```
 
-`-SkipBuild` 复用前一步已构建 APK 和既有 fixture；首次环境需先构建 `voicelink-transport --example android_fixture` 或不传此开关。脚本使用已存在的 root 授权更新安装，不改变设备安全策略。
+`-SkipBuild` 复用前一步已构建 APK 和既有 fixture；首次环境需先构建 `sayin-transport --example android_fixture` 或不传此开关。脚本使用已存在的 root 授权更新安装，不改变设备安全策略。
 
 [验证摘要](research/37-verification.json)。`refer/`、`docs/research/` 为既有忽略目录；本机截图和日志不自动进入 Git。以上为 37 阶段记录，当时保留此前未提交修改且未提交或推送；后续由主 agent 完成共同收尾与提交交付，见文末及 [40 实施记录](40-paired-host-discovery-and-reconnect.md)。
 

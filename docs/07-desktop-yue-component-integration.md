@@ -4,7 +4,7 @@
 
 ## 1. 已确认的选择
 
-电脑端使用本地 **`D:/100_Projects/110_Daily/Yue-GPUI-Component`**，组件入口为 **`yue-component`**，底层是GPUI Kit/Base。协议运行时、持久接收、串行Win32输入及窗口关闭后的核心生命周期继续依据[协议v2](01-voicelink-protocol-v2.md)。
+电脑端使用本地 **`D:/100_Projects/110_Daily/Yue-GPUI-Component`**，组件入口为 **`yue-component`**，底层是GPUI Kit/Base。协议运行时、持久接收、串行Win32输入及窗口关闭后的核心生命周期继续依据[协议v2](01-sayin-protocol-v2.md)。
 
 实际已读取该库的根Cargo配置、组件crate配置、README、`lib.rs`导出和最小消费者示例。当前本地组件版本为0.1.0，使用GPUI Kit0.8.0；这是本地源码的组合事实，不代表已经为VoiceLink构建通过，也不声称其版本是上游最新。
 

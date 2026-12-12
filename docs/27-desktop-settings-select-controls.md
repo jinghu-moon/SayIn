@@ -30,7 +30,7 @@
 - `cargo test --workspace --all-targets --locked`：104 项测试。
 - `cargo clippy --workspace --all-targets --locked -- -D warnings`。
 - `cargo build --workspace --locked`。
-- `cargo fmt -p voicelink-desktop -p voicelink-receiver -p voicelink-pairing -p voicelink-transport -- --check`。
+- `cargo fmt -p sayin-desktop -p sayin-receiver -p sayin-pairing -p sayin-transport -- --check`。
 - `python scripts/check_i18n.py`。
 - `python scripts/check_desktop_dependencies.py`。
 - `git diff --check`。

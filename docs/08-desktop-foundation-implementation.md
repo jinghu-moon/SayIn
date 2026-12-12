@@ -26,7 +26,7 @@
 
 ```powershell
 python scripts/check_desktop_dependencies.py
-cargo fmt -p voicelink-desktop --check
+cargo fmt -p sayin-desktop --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --all-targets --locked
 cargo build --locked

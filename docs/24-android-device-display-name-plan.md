@@ -28,7 +28,7 @@ adb -s dc39c31d shell run-as seeyuer.sayin /system/bin/getprop ro.product.vendor
 
 ## 根因与影响范围
 
-`android/app/src/main/java/seeyuer/sayin/data/VoiceLinkRepository.kt` 的 `Event.Open` 在首次配对时直接取 `Build.MODEL`，移除控制字符并截断后写入 `pair.name`。该字段本身不是商品名称 API，所以这台设备上报 `M2012K11AC`。
+`android/app/src/main/java/seeyuer/sayin/data/SayInRepository.kt` 的 `Event.Open` 在首次配对时直接取 `Build.MODEL`，移除控制字符并截断后写入 `pair.name`。该字段本身不是商品名称 API，所以这台设备上报 `M2012K11AC`。
 
 桌面端在批准配对时将名称保存到设备账本，历史再记录来源名称。普通重连的 `hello` 当前只有 `device_id` 和 `token`，没有名称刷新字段。因此仅替换首次配对表达式，不能修正用户已经配对的手机名称。
 

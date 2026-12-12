@@ -9,10 +9,11 @@
 | 工具 | 固定版本 |
 | --- | --- |
 | 构建JDK | Eclipse Temurin 25.0.5+8 LTS |
-| Kotlin / Compose编译器插件 | 2.4.21 |
-| AGP | 9.3.1（保留内置Kotlin） |
-| Gradle Wrapper | 9.7.0 |
-| SDK平台 / Build Tools | android-37.0 / 37.0.0 |
+| Kotlin / Compose 与 Serialization 编译器插件 | 2.5.0 |
+| AGP | 9.4.1（保留内置 Kotlin） |
+| Gradle Wrapper | 9.8.1 |
+| KSP | 2.3.15 |
+| SDK平台 / Build Tools | android-37.2 / 37.0.0 |
 | minSdk / targetSdk | 31 / 37 |
 | Java / Kotlin字节码目标 | 17 / 17 |
 
@@ -28,13 +29,13 @@
 python scripts/check_i18n.py
 ```
 
-默认JDK目录为`C:\Program Files\Eclipse Adoptium\jdk-25.0.5.8-hotspot`。安装位置不同时，通过当前进程的`VOICELINK_JDK_HOME`指定同版本JDK。Gradle daemon另通过`gradle/gradle-daemon-jvm.properties`限制为Temurin25，不依赖系统默认JDK21。
+默认JDK目录为`C:\Program Files\Eclipse Adoptium\jdk-25.0.5.8-hotspot`。安装位置不同时，通过当前进程的`SAYIN_JDK_HOME`指定同版本JDK。Gradle daemon另通过`gradle/gradle-daemon-jvm.properties`限制为Temurin25，不依赖系统默认JDK21。
 
 Android SDK位置由未提交的`local.properties`（`sdk.dir=...`）或环境变量提供。Android Studio打开本目录，Gradle JDK选择同一个Temurin25安装目录，使用项目Wrapper；不要自动升级AGP或Gradle到Kotlin完整支持范围之外。
 
 APK输出：`app/build/outputs/apk/debug/app-debug.apk`。
 
-手工配对使用共享 Rust JNI `voicelink-pairing`，构建前需安装 Rust `1.99.1` 的 `aarch64-linux-android` target 和 Android NDK `29.0.14206865`。Gradle 通过 Variant API 自动运行 `scripts/build_pairing_android.ps1`，当前仅打包 `arm64-v8a`。这与构建 JDK 及 JVM 字节码目标独立。
+手工配对使用共享 Rust JNI `sayin-pairing`，构建前需安装 Rust `1.99.1` 的 `aarch64-linux-android` target 和 Android NDK `29.0.14206865`。Gradle 通过 Variant API 自动运行 `scripts/build_pairing_android.ps1`，当前仅打包 `arm64-v8a`。这与构建 JDK 及 JVM 字节码目标独立。
 
 测试专用 x86_64 构建额外需要同工具链的 `x86_64-linux-android` target，只可对隔离 imageTest 显式启用：
 
@@ -49,21 +50,15 @@ APK输出：`app/build/outputs/apk/debug/app-debug.apk`。
 
 ## 设计资源
 
-`designsystem/YuePalette.kt`映射Yue原始neutral色阶，`VoiceLinkTheme.kt`显式定义全部Miuix颜色角色，不使用Monet。业务页面只引用`VoiceLinkIcon`语义入口。
+[`miuix-design`](miuix-design/README.md) 提供 Miuix 中性色主题、自绘分段器、页面切换动画与笔画勾选框。`SayInTheme.kt` 提供 SayIn 品牌蓝。业务图标使用 `SayInIcon`。
 
-Tabler v3.51.0 的原始 SVG、MIT 许可及 SHA-256 清单位于 `design/tabler/`。可重复生成，无需网络或额外 Python 依赖：
-
-```powershell
-python scripts/generate_tabler_icons.py
-```
-
-上述命令从仓库根目录执行。生成结果随源码保存，Android构建不要求安装Python。
+标准 Tabler 图标由 Maven Central 上的 `io.github.jinghu-moon:iconkit-tabler-outline:0.1.0` 提供，SayIn 自绘图标定义在 `SayInCustomVectors.kt`。新增业务图标时，在 `SayInIcon` 中添加语义名称并引用对应的 IconKit `ImageVector`。迁移前的 SVG、MIT 许可和来源校验和保存在 `design/tabler/`。
 
 ## 国际化
 
 首批支持简体中文与English，提供跟随系统选项。`values/strings.xml`是完整英文兜底，`values-b+zh+Hans/strings.xml`是简体翻译。Android系统/AppCompat统一保存应用语言，Compose宿主为`AppCompatActivity`；不要在DataStore或全局Locale中再维护另一份覆盖。
 
-新增用户可见文案时同时补齐两种语言，并执行`python scripts/check_i18n.py`及Lint；格式参数使用编号，数量使用复数资源。语言切换不能修改或发送用户原文。Debug生成`en-XA`/`ar-XB`测试资源，Release不生成伪翻译。完整约束与尚待真机验收的场景见[05国际化设计](../docs/05-voicelink-internationalization-design.md)。
+新增用户可见文案时同时补齐两种语言，并执行`python scripts/check_i18n.py`及Lint；格式参数使用编号，数量使用复数资源。语言切换不能修改或发送用户原文。Debug生成`en-XA`/`ar-XB`测试资源，Release不生成伪翻译。完整约束与尚待真机验收的场景见[05国际化设计](../docs/05-sayin-internationalization-design.md)。
 
 ## 当前边界
 
@@ -71,7 +66,7 @@ python scripts/generate_tabler_icons.py
 
 应用在没有可见入口且未录音时断开 WSS；用户主动录音期间由 microphone 前台服务维持会话。已接入有界系统 NSD/mDNS 找回已配对电脑；尚无 IPv6 或 Root 辅助模块。当前最低版本为 Android 12（API 31）。首页入口使用系统 SplashScreen，首帧就绪后以 200 ms 的字标轻放大和遮罩淡出过渡。通信仍要求系统 TLS 1.3。平台历史决策和验证见 [49](../docs/49-android-platform-support-and-validation.md)，通信实现见 [10 实施记录](../docs/10-secure-pairing-and-android-transport.md)。
 
-选型与协议依据见[03选型文档](../docs/03-android-technology-selection.md)和[01协议v2](../docs/01-voicelink-protocol-v2.md)。
+选型与协议依据见[03选型文档](../docs/03-android-technology-selection.md)和[01协议v2](../docs/01-sayin-protocol-v2.md)。
 
 ## 语音识别
 

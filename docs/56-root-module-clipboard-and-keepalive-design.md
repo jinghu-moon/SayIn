@@ -4,7 +4,7 @@
 
 工程进展：已按 PathGuard-Next 的组织方式建立独立 [root-helper](../root-helper/README.md)，骨架历史见 [59](59-root-helper-engineering-foundation.md)。用户随后明确选择 C++，当前独立采集、Root 控制和加密历史的真机范围见 [60](60-root-helper-native-clipboard-collection.md)；原 Kotlin DEX 已移除。应用签名鉴权 IPC 和保活仍未实现，因此不能把阶段 A 整体记为通过。
 
-本文件落实用户确认的两项能力：模块独立采集剪贴板，以及应用保活。非 Root 手机保持现有行为。源码调研依据见 [55](55-android-clipboard-projects-research.md)；[02](02-voicelink-root-assistant-plan.md) 是较早的快捷入口/工作会话方案，本次两项能力以本文为准，不要求用户额外开启限时工作会话。
+本文件落实用户确认的两项能力：模块独立采集剪贴板，以及应用保活。非 Root 手机保持现有行为。源码调研依据见 [55](55-android-clipboard-projects-research.md)；[02](02-sayin-root-assistant-plan.md) 是较早的快捷入口/工作会话方案，本次两项能力以本文为准，不要求用户额外开启限时工作会话。
 
 补充调研见 [57 · SvcHub 进程监督](57-svchub-process-supervision-research.md)。借鉴其开机入口与独立进程监督思路，不引入 SvcHub 依赖或通用 Root WebUI。PID 探活不能代替 App 就绪握手；实施必须保留原子实例锁、真实进程身份、恢复预算和用户停止语义，不能照搬 PID 文件加无限周期拉起。该调研没有改变本文的职责边界，也不代表模块已完成验证。
 
@@ -25,8 +25,8 @@
 
 1. `QuickEntryService` 只为用户启用的悬浮入口运行；依赖悬浮窗权限，退出为 `START_NOT_STICKY`。不能为保活强制开启悬浮球或借用这个服务。
 2. `RecordingService` 只在用户开始录音、系统接受 microphone 前台服务后工作。不能让它空转保活，更不能恢复进程后重新开麦。
-3. `SayInApplication` 通过唯一 Application 级 `VoiceLinkViewModel` 共享草稿、识别和连接。待命服务应取得这个所有者，不能另建 Repository 或 SpeakSession。
-4. `VoiceLinkViewModel.refreshConnection()` 当前仅在 Activity 可见或录音繁忙时请求连接。`VoiceLinkRepository.Event.Foreground(false)` 会取消网络监测并断开。**仅保住进程不会保住电脑连接。**
+3. `SayInApplication` 通过唯一 Application 级 `SayInViewModel` 共享草稿、识别和连接。待命服务应取得这个所有者，不能另建 Repository 或 SpeakSession。
+4. `SayInViewModel.refreshConnection()` 当前仅在 Activity 可见或录音繁忙时请求连接。`SayInRepository.Event.Foreground(false)` 会取消网络监测并断开。**仅保住进程不会保住电脑连接。**
 5. 草稿现为 150ms 合并落盘。进程突然被回收仍可能丢失最后尚未持久化的一小段编辑；模块不能把“能恢复进程”描述为“每个字均已同步保存”。
 
 首版需将连接需求与界面可见性拆开，维持已有草稿恢复、Outbox 查询和发送授权边界，而不是把后台假装成前台。
@@ -42,7 +42,7 @@ flowchart TB
     DAEMON <-->|鉴权本地 IPC| CLIENT[SayIn 模块客户端]
     CLIENT --> PANEL[现有剪贴板 / 常用语面板]
     DAEMON -->|有条件请求恢复| STANDBY[App 轻量待命服务]
-    STANDBY --> MODEL[唯一 VoiceLinkViewModel]
+    STANDBY --> MODEL[唯一 SayInViewModel]
     MODEL --> REPO[现有连接 / Outbox / 收据恢复]
     MODEL --> DRAFT[现有统一草稿]
 ```

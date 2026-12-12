@@ -977,7 +977,7 @@ K40 以 `verify_image_performance.ps1 -PauseProbe -Repeats 5 -SkipBuild -SkipIns
 
 #### M14、M19 K40 真实 LAN 原生输入与旧回执
 
-`scripts/verify_lan_ordering.ps1` 使用单独的 Windows Release 夹具、K40 的隔离 `imageTest` 包、真实物理 LAN、固定证书双 WSS 与 Room。构建桌面夹具时从 `desktop` 执行 `cargo build --release -p voicelink-receiver --example native_input_fixture -p voicelink-transport --example android_fixture --features voicelink-transport/receipt-replay-fixture --locked`。旧回执重发仅在带该 Cargo feature 且显式启用的夹具中触发。
+`scripts/verify_lan_ordering.ps1` 使用单独的 Windows Release 夹具、K40 的隔离 `imageTest` 包、真实物理 LAN、固定证书双 WSS 与 Room。构建桌面夹具时从 `desktop` 执行 `cargo build --release -p sayin-receiver --example native_input_fixture -p sayin-transport --example android_fixture --features sayin-transport/receipt-replay-fixture --locked`。旧回执重发仅在带该 Cargo feature 且显式启用的夹具中触发。
 
 - M14：生产原生粘贴路径在 RichEdit 产生一张图片。夹具把光标移到图片后并暂缓提交图片终态。K40 在图片为 `executing` 时发送文字，桌面账本在 31.03 秒真实等待前后均保留文字 `accepted`，`executable_at` 为空。放行后两条请求均进入 `injected`。RichEdit 保留一张图片并完整显示一份含中文、emoji 和字面 `{ENTER}` 的正文。原生调用两次，假输入调用零次。
 - M19：文字终态 `injected` 修订 `2` 已在手机持久化后，夹具通过同一会话的查询响应发回该请求先前实际生成的 `accepted` 修订 `0`。手机完成查询，Room 中的状态、修订、顺序和执行信息保持一致，实际历史卡片仍显示已提交，电脑输入次数仍为两次。
