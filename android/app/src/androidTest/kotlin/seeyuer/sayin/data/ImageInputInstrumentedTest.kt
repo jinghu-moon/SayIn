@@ -284,9 +284,9 @@ class ImageInputInstrumentedTest {
                 .map { after.historyImages[it.key]?.width })
         } finally {
             repository.close()
-            target.deleteDatabase(namespace + "outbox.db")
-            target.deleteSharedPreferences(namespace + "paired_host")
-            File(target.noBackupFilesDir, "images/${namespace}outbox").deleteRecursively()
+            target.deleteDatabase(namespace + "sayin-outbox.db")
+            target.deleteSharedPreferences(namespace + "sayin_paired_host")
+            imageStorageDirectory(context).deleteRecursively()
             source.deleteRecursively()
         }
     }
@@ -426,9 +426,9 @@ class ImageInputInstrumentedTest {
             }
         } finally {
             repository.close()
-            target.deleteDatabase(namespace + "outbox.db")
-            target.deleteSharedPreferences(namespace + "paired_host")
-            File(target.noBackupFilesDir, "images/${namespace}outbox").deleteRecursively()
+            target.deleteDatabase(namespace + "sayin-outbox.db")
+            target.deleteSharedPreferences(namespace + "sayin_paired_host")
+            imageStorageDirectory(context).deleteRecursively()
             source.deleteRecursively()
         }
     }
@@ -505,7 +505,7 @@ class ImageInputInstrumentedTest {
             }.imageDraft!!.image
             val paired=PairedHost(checkNotNull(ProtectedStore(context).load()))
             repository.foreground(false);waitFor{it.connection==Connection.OFFLINE};repository.close();delay(200)
-            val database=Room.databaseBuilder(context,OutboxDatabase::class.java,"outbox.db").addMigrations(OutboxDatabase.KEEP_LEDGER, OutboxDatabase.ADD_IMAGES, OutboxDatabase.ADD_HISTORY_DISPLAY, OutboxDatabase.ADD_V3_RECEIPT_FIELDS, OutboxDatabase.SCOPE_REQUEST_KEYS).build()
+            val database=Room.databaseBuilder(context,OutboxDatabase::class.java,"sayin-outbox.db").addMigrations(OutboxDatabase.KEEP_LEDGER, OutboxDatabase.ADD_IMAGES, OutboxDatabase.ADD_HISTORY_DISPLAY, OutboxDatabase.ADD_V3_RECEIPT_FIELDS, OutboxDatabase.SCOPE_REQUEST_KEYS).build()
             val pendingId=UUID.randomUUID().toString()
             try {
                 database.outbox().enqueue(OutboxItem(pendingId,paired.hostId,paired.deviceId,checkNotNull(prepared.target),
@@ -524,8 +524,8 @@ class ImageInputInstrumentedTest {
             assertEquals(1,repository.state.value.history.count{it.state=="injected"})
         } finally {
             repository.close();delay(200)
-            target.deleteDatabase(namespace+"outbox.db");target.deleteSharedPreferences(namespace+"paired_host")
-            File(target.noBackupFilesDir,"images/${namespace}outbox").deleteRecursively();source.delete()
+            target.deleteDatabase(namespace+"sayin-outbox.db");target.deleteSharedPreferences(namespace+"sayin_paired_host")
+            imageStorageDirectory(context).deleteRecursively();source.delete()
         }
     }
 }

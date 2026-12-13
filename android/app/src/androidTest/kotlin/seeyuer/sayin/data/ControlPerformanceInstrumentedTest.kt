@@ -97,7 +97,8 @@ class ControlPerformanceInstrumentedTest {
                     host.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                     val factory = viewModelFactory {
                         initializer {
-                            val speaking = SpeakSession(context).also {
+                            // Configuration belongs to the isolated application. Only transport storage is namespaced.
+                            val speaking = SpeakSession(target).also {
                                 it.selectSource(SpeakInputSource.Keyboard)
                                 it.changeSendMode(SpeakSendMode.Manual)
                             }

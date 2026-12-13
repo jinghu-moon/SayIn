@@ -22,6 +22,7 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import seeyuer.sayin.R
+import seeyuer.sayin.IsolatedActivityRule
 import seeyuer.sayin.designsystem.SayInTheme
 import seeyuer.sayin.ui.MobileHistoryPage
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -139,7 +140,8 @@ class LanReceiptInstrumentedTest {
 }
 
 class LanOrderingInstrumentedTest {
-    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule(order = 0) val foreground = IsolatedActivityRule()
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test fun queuedTextAfterNativeImageAndOlderReceiptAfterTerminal() = runBlocking {
         val args = InstrumentationRegistry.getArguments()

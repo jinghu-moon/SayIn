@@ -78,6 +78,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -1013,9 +1014,10 @@ private fun AssistHeader(
                 selected = tab,
                 onSelect = onTab,
                 label = { stringResource(if (it == AssistTab.Clipboard) R.string.assist_tab_clipboard else R.string.assist_tab_phrases) },
-                modifier = Modifier.weight(1f).height(48.dp),
+                // SegmentSelector reserves 4 dp above and below its touch targets.
+                modifier = Modifier.weight(1f).height(56.dp),
                 optionModifier = {
-                    Modifier.testTag(if (it == AssistTab.Clipboard) "assist-tab-clipboard" else "assist-tab-phrases")
+                    Modifier.heightIn(min = actionSize).testTag(if (it == AssistTab.Clipboard) "assist-tab-clipboard" else "assist-tab-phrases")
                 },
                 shape = CapsuleShapes.Standard,
             )
@@ -1028,7 +1030,7 @@ private fun AssistHeader(
                 Spacer(Modifier.width(actionSize))
             }
             if (tab == AssistTab.Clipboard || canAdd) {
-                IconButton(onClear, Modifier.size(actionSize).testTag(clearTag), enabled = canClear) {
+                IconButton(onClear, Modifier.size(actionSize).testTag(clearTag).semantics { if (!canClear) disabled() }, enabled = canClear) {
                     Icon(SayInIcon.Clear.vector, stringResource(R.string.assist_clear_all), Modifier.size(20.dp),
                         tint = if (canClear) MiuixTheme.colorScheme.onSurfaceSecondary
                                else MiuixTheme.colorScheme.onSurfaceSecondary.copy(alpha = 0.4f))

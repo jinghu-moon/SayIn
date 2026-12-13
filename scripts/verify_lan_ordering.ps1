@@ -52,7 +52,6 @@ try {
     $fixture = Get-Content -LiteralPath $fixtureFile -Raw | ConvertFrom-Json
     if ($fixture.address -notmatch '^\d+\.\d+\.\d+\.\d+$' -or $fixture.address -match '^127\.' -or $fixture.code -notmatch '^\d{8}$') { throw 'Unexpected fixture address or invitation' }
     Checked { & $adb -s $DeviceSerial shell input keyevent KEYCODE_WAKEUP }
-    Checked { & $adb -s $DeviceSerial shell am start -W -n "$package/androidx.activity.ComponentActivity" }
     $arguments = @('-s',$DeviceSerial,'shell','am','instrument','-w','-r','-e','timeout_msec','120000','-e','lanOrdering','true','-e','fixtureCode',$fixture.code,'-e','fixturePort',"$($fixture.port)",'-e','fixtureAddress',$fixture.address,'-e','imageSample',"$sampleDirectory/$sampleName",'-e','class','seeyuer.sayin.data.LanOrderingInstrumentedTest#queuedTextAfterNativeImageAndOlderReceiptAfterTerminal',"$package.test/androidx.test.runner.AndroidJUnitRunner")
     $instrument = Start-Process -FilePath $adb -ArgumentList $arguments -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $directory 'instrumentation.log') -RedirectStandardError (Join-Path $directory 'instrumentation-stderr.log')
     $timer = [Diagnostics.Stopwatch]::StartNew()
