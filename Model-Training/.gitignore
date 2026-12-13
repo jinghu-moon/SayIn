@@ -1,3 +1,8 @@
 /dataset/
 /prepared/
 __pycache__/
+
+# Local upstream checkouts and research material
+/FireRedASR/
+/FunASR/
+/refer/
