@@ -141,7 +141,7 @@ internal fun SayInApp(quick: Boolean = false, onExpand: (SettingsRoute?) -> Unit
         phrases = application.phrases,
         onSend = model::send,
         onSendSelection = model::sendSelection,
-        clearTargetRepository = repository,
+        inputRepository = repository,
         cloudSettings = application.cloudSettings,
         quick = quick, onExpand = onExpand, onDismiss = onDismiss, openSettings = openSettings, entryVersion = entryVersion,
         autoRecordVersion = autoRecordVersion,

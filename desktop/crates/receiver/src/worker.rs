@@ -22,7 +22,7 @@ use std::{
 
 pub trait InputAdapter: Send + 'static {
     #[cfg(windows)]
-    fn supports_clear_target(&self) -> bool {
+    fn supports_input_actions(&self) -> bool {
         false
     }
     fn preflight(&mut self, job: &Execution) -> std::result::Result<(), &'static str>;
@@ -58,35 +58,30 @@ enum Work {
     Prepare(Execution),
     Execute(Execution),
     #[cfg(windows)]
-    TargetAction(
-        Execution,
-        Box<PreparedTargetAction>,
-        Instant,
-        u64,
-        [Arc<AtomicBool>; 2],
-    ),
+    InputAction(Execution, Box<Prepared>, Instant, u64, [Arc<AtomicBool>; 2]),
 }
 
 #[cfg(windows)]
-enum PreparedTargetAction {
-    Clear(crate::windows_clear::PreparedClear),
-    Submit(crate::windows_submit::PreparedSubmit),
+use crate::windows::actions::Prepared;
+
+/// Starts when the inspection has finished and the action is issued.
+#[cfg(windows)]
+const ACTION_TTL: Duration = Duration::from_secs(60);
+
+#[cfg(windows)]
+fn unexpired(now: Instant, expires: Instant) -> bool {
+    now < expires
 }
 
-/// Lifetime of one desktop input-action ticket, measured from preflight.
 #[cfg(windows)]
-const TARGET_TICKET_TTL: Duration = Duration::from_secs(15);
-
-#[cfg(windows)]
-struct TargetActionTicket {
+struct PendingAction {
     session: String,
     id: String,
-    action: crate::protocol::TargetAction,
+    action: crate::protocol::InputAction,
     revision: String,
-    token: String,
     generation: u64,
     expires: Instant,
-    prepared: PreparedTargetAction,
+    prepared: Prepared,
 }
 
 impl Work {
@@ -94,7 +89,7 @@ impl Work {
         match self {
             Work::Prepare(job) | Work::Execute(job) => job,
             #[cfg(windows)]
-            Work::TargetAction(job, ..) => job,
+            Work::InputAction(job, ..) => job,
         }
     }
 }
@@ -107,7 +102,9 @@ struct Coordinator {
     shutting_down: bool,
     observers: Vec<notifications::Sender<()>>,
     #[cfg(windows)]
-    target_ticket: Option<TargetActionTicket>,
+    pending_action: Option<PendingAction>,
+    #[cfg(windows)]
+    inspection_epoch: u64,
 }
 
 impl Coordinator {
@@ -158,7 +155,7 @@ struct Handle {
     paused: Arc<InputGate>,
     closed: AtomicBool,
     #[cfg(windows)]
-    supports_clear_target: bool,
+    probe: Option<crate::windows::probe::Probe>,
 }
 impl Drop for Handle {
     fn drop(&mut self) {
@@ -183,16 +180,12 @@ pub struct Receiver {
 }
 
 impl Receiver {
-    /// Ledger creation/opening belongs off the GUI thread at service startup.
-    pub fn start(ledger: Ledger, mut adapter: impl InputAdapter) -> Result<Self> {
-        #[cfg(windows)]
-        let supports_clear_target = adapter.supports_clear_target();
-        let image_store = ledger.image_store.clone();
-        let (sender, commands) = mpsc::sync_channel::<Command>(64);
-        let (input, jobs) = mpsc::sync_channel::<Work>(1);
-        let paused = Arc::new(InputGate::new());
-        let input_paused = paused.clone();
-        let results = sender.clone();
+    fn spawn_input(
+        mut adapter: impl InputAdapter,
+        jobs: mpsc::Receiver<Work>,
+        input_paused: Arc<InputGate>,
+        results: mpsc::SyncSender<Command>,
+    ) -> std::io::Result<thread::JoinHandle<()>> {
         thread::Builder::new()
             .name("sayin-input".into())
             .spawn(move || {
@@ -231,24 +224,23 @@ impl Receiver {
                         }
                         Work::Execute(job) => job,
                         #[cfg(windows)]
-                        Work::TargetAction(job, prepared, expires, generation, ended) => {
-                            let outcome = match *prepared {
-                                PreparedTargetAction::Clear(clear) => clear.execute(
-                                    job.id(),
-                                    expires,
-                                    &input_paused,
-                                    generation,
-                                    &ended,
-                                ),
-                                PreparedTargetAction::Submit(submit) => {
-                                    submit.execute(expires, || {
+                        Work::InputAction(job, prepared, expires, generation, ended) => {
+                            // A provider or action panic cannot establish whether
+                            // input was inserted. Never retry it or lose Finished.
+                            let outcome =
+                                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                    prepared.execute(expires, || {
                                         input_paused.snapshot() == generation
                                             && ended
                                                 .iter()
                                                 .all(|flag| !flag.load(Ordering::Acquire))
                                     })
-                                }
-                            };
+                                }))
+                                .unwrap_or(
+                                    InputOutcome::Uncertain {
+                                        reason: "input_worker_panicked",
+                                    },
+                                );
                             if results.send(Command::Finished(job, outcome)).is_err() {
                                 break;
                             }
@@ -286,12 +278,28 @@ impl Receiver {
                         break;
                     }
                 }
-            })?;
+            })
+    }
+
+    /// Ledger creation/opening belongs off the GUI thread at service startup.
+    pub fn start(ledger: Ledger, adapter: impl InputAdapter) -> Result<Self> {
+        #[cfg(windows)]
+        let probe = adapter
+            .supports_input_actions()
+            .then(crate::windows::probe::Probe::start)
+            .transpose()?;
+        let image_store = ledger.image_store.clone();
+        let (sender, commands) = mpsc::sync_channel::<Command>(64);
+        let (input, jobs) = mpsc::sync_channel::<Work>(1);
+        let paused = Arc::new(InputGate::new());
+        Self::spawn_input(adapter, jobs, paused.clone(), sender.clone())?;
         let coordinator_paused = paused.clone();
         thread::Builder::new().name("sayin-ledger".into()).spawn(move || {
             let mut owner = Coordinator { ledger, paused: coordinator_paused, input, in_flight:false, shutting_down:false, observers:Vec::new(),
                 #[cfg(windows)]
-                target_ticket: None,
+                pending_action: None,
+                #[cfg(windows)]
+                inspection_epoch: 0,
             };
             let mut pending = None;
             let mut shutdown_reply=None;
@@ -389,7 +397,7 @@ impl Receiver {
                 paused,
                 closed: AtomicBool::new(false),
                 #[cfg(windows)]
-                supports_clear_target,
+                probe,
             }),
         })
     }
@@ -600,131 +608,167 @@ impl Receiver {
     }
 
     #[cfg(windows)]
-    pub fn supports_clear_target(&self) -> bool {
-        self.handle.supports_clear_target
+    pub fn supports_input_actions(&self) -> bool {
+        self.handle.probe.is_some()
     }
 
     #[cfg(windows)]
-    pub async fn prepare_target_action(
+    pub async fn inspect_input(
         &self,
-        action: crate::protocol::TargetAction,
+        action: crate::protocol::InputAction,
         session: Session,
-        id: String,
-    ) -> Result<(String, String)> {
-        if !self.supports_clear_target() {
-            return Err(Error::Protocol("CLEAR_UNSUPPORTED"));
-        }
+        preview: bool,
+    ) -> Result<crate::input_action::Inspection> {
+        use crate::{
+            input_action::{FocusedInputSnapshot, Inspection},
+            windows::probe::PREVIEW_BUDGET,
+        };
+        let probe = self
+            .handle
+            .probe
+            .as_ref()
+            .ok_or(Error::Protocol("unsupported"))?;
         let owner_session = session.clone();
-        let (revision, generation) = self
+        let (revision, generation, epoch) = self
             .call(move |owner| {
                 if owner.paused.is_paused() || owner.shutting_down {
-                    return Err(Error::Protocol("CLEAR_PAUSED"));
+                    return Err(Error::Protocol("input_paused"));
                 }
-                owner.target_ticket = None;
-                Ok((
-                    owner.ledger.clear_scope(&owner_session)?.state_rev,
-                    owner.paused.snapshot(),
-                ))
+                let revision = owner.ledger.input_scope(&owner_session)?.state_rev;
+                owner.pending_action = None;
+                owner.inspection_epoch = owner.inspection_epoch.wrapping_add(1);
+                Ok((revision, owner.paused.snapshot(), owner.inspection_epoch))
             })
             .await?;
-        let (response, wait) = oneshot::channel();
-        thread::Builder::new()
-            .name("sayin-target-action-prepare".into())
-            .spawn(move || {
-                use crate::protocol::TargetAction;
-                let prepared = match action {
-                    TargetAction::Clear => crate::windows_clear::prepare().map(|clear| {
-                        let application = clear.application.clone();
-                        (PreparedTargetAction::Clear(clear), application)
-                    }),
-                    TargetAction::Submit => crate::windows_submit::prepare().map(|submit| {
-                        let application = submit.application.clone();
-                        (PreparedTargetAction::Submit(submit), application)
-                    }),
-                };
-                let _ =
-                    response.send(prepared.map(|(prepared, name)| {
-                        (prepared, name, Instant::now() + TARGET_TICKET_TTL)
-                    }));
-            })?;
-        let (prepared, application, expires) = wait.await.map_err(|_| Error::Unavailable)??;
-        self.call(move |owner| {
-            if owner.paused.snapshot() != generation
-                || owner.ledger.clear_scope(&session)?.state_rev != revision
-            {
-                return Err(Error::Protocol("CLEAR_CHANGED"));
-            }
-            let token = uuid::Uuid::new_v4().to_string();
-            owner.target_ticket = Some(TargetActionTicket {
-                session: session.id().into(),
-                id,
-                action,
-                revision,
-                token: token.clone(),
-                generation,
-                expires,
-                prepared,
+        let start = Instant::now();
+        let hint = crate::windows::focus::foreground_hint();
+        let gate = self.handle.paused.clone();
+        let ended = session.ended();
+        let active_session = ended.clone();
+        let (snapshot, observed) = probe
+            .run(start + PREVIEW_BUDGET, move |client| {
+                let mut snapshot = preview.then_some(FocusedInputSnapshot::Unavailable);
+                let result = (|| {
+                    let window = crate::windows_input::foreground()?;
+                    if gate.snapshot() != generation
+                        || ended.load(Ordering::Acquire)
+                        || window.0 != hint.0
+                        || crate::windows::focus::foreground_hint() != hint
+                    {
+                        return Err(Error::Protocol("target_changed"));
+                    }
+                    crate::windows::actions::prepare(client, window, action, &mut snapshot)
+                })();
+                if matches!(result, Err(Error::Protocol("target_changed"))) {
+                    snapshot = preview.then_some(FocusedInputSnapshot::Unavailable);
+                }
+                (snapshot, result)
+            })
+            .await
+            .unwrap_or_else(|| {
+                (
+                    preview.then_some(FocusedInputSnapshot::Unavailable),
+                    Err(Error::Protocol("probe_timeout")),
+                )
             });
-            Ok((token, application))
+        // Never transfer the display copy to the SQLite owner or pending action.
+        let outcome = self
+            .call(move |owner| {
+                if owner.shutting_down
+                    || owner.paused.snapshot() != generation
+                    || owner.inspection_epoch != epoch
+                    || owner.ledger.input_scope(&session)?.state_rev != revision
+                {
+                    return Err(Error::Protocol("target_changed"));
+                }
+                Ok(observed.map(|mut prepared| {
+                    let method = prepared.method();
+                    let availability = prepared.availability();
+                    let surface = prepared.surface();
+                    let application = std::mem::take(&mut prepared.application);
+                    let id = uuid::Uuid::new_v4().to_string();
+                    owner.pending_action = Some(PendingAction {
+                        session: session.id().into(),
+                        id: id.clone(),
+                        action,
+                        revision,
+                        generation,
+                        expires: Instant::now() + ACTION_TTL,
+                        prepared,
+                    });
+                    crate::input_action::ActionPlan {
+                        id,
+                        surface,
+                        application,
+                        method,
+                        availability,
+                    }
+                }))
+            })
+            .await?;
+        if preview
+            && (active_session.load(Ordering::Acquire)
+                || self.handle.paused.snapshot() != generation
+                || matches!(
+                    snapshot,
+                    Some(FocusedInputSnapshot::Readable { .. } | FocusedInputSnapshot::Empty)
+                ) && crate::windows::focus::foreground_hint() != hint)
+        {
+            return Err(Error::Protocol("target_changed"));
+        }
+        Ok(Inspection {
+            snapshot,
+            action: outcome,
         })
-        .await
     }
 
     #[cfg(windows)]
-    pub async fn commit_target_action(
+    pub async fn execute_input(
         &self,
-        action: crate::protocol::TargetAction,
         session: Session,
         id: String,
-        token: String,
         disconnected: Arc<AtomicBool>,
     ) -> Result<Receipt> {
-        crate::protocol::validate_uuid(&token)?;
         self.mutate(move |owner| {
-            if let Some(receipt) =
-                owner
-                    .ledger
-                    .previous_target_action(action, &session, &id, Some(&token))?
-            {
-                return Ok(receipt);
+            if let Some(receipt) = owner.ledger.query(&session, &id)? {
+                return if receipt.action.is_some() {
+                    Ok(receipt)
+                } else {
+                    Err(Error::Protocol("ID_CONFLICT"))
+                };
             }
-            if owner.in_flight {
-                return Err(Error::Protocol("CLEAR_BUSY"));
-            }
-            let ticket = owner
-                .target_ticket
+            let pending = owner
+                .pending_action
                 .as_ref()
-                .filter(|ticket| {
-                    ticket.session == session.id()
-                        && ticket.token == token
-                        && ticket.id == id
-                        && ticket.action == action
-                })
-                .ok_or(Error::Protocol("CLEAR_CHANGED"))?;
-            if ticket.generation != owner.paused.snapshot()
-                || Instant::now() >= ticket.expires
+                .filter(|pending| pending.session == session.id() && pending.id == id)
+                .ok_or(Error::Protocol("target_changed"))?;
+            if !unexpired(Instant::now(), pending.expires) {
+                owner.pending_action = None;
+                return Err(Error::Protocol("action_expired"));
+            }
+            let pending = owner.pending_action.take().expect("matched action");
+            if pending.generation != owner.paused.snapshot()
                 || disconnected.load(Ordering::Acquire)
                 || owner.shutting_down
             {
-                return Err(Error::Protocol("CLEAR_CHANGED"));
+                return Err(Error::Protocol("target_changed"));
             }
-            let ticket = owner
-                .target_ticket
-                .take()
-                .expect("matched target action ticket");
-            let job = owner.ledger.begin_target_action(
-                action,
+            if owner.in_flight {
+                return Err(Error::Protocol("input_busy"));
+            }
+            let job = owner.ledger.begin_input(
+                pending.action,
                 &session,
                 id.clone(),
-                &token,
-                &ticket.revision,
+                pending.prepared.method().key(),
+                &pending.revision,
             )?;
             owner.in_flight = true;
-            if let Err(error) = owner.input.try_send(Work::TargetAction(
+            if let Err(error) = owner.input.try_send(Work::InputAction(
                 job,
-                Box::new(ticket.prepared),
-                ticket.expires,
-                ticket.generation,
+                Box::new(pending.prepared),
+                pending.expires,
+                pending.generation,
                 [disconnected, session.ended()],
             )) {
                 let job = match error {
@@ -740,28 +784,11 @@ impl Receiver {
                     },
                 );
             }
-            owner
-                .ledger
-                .previous_target_action(action, &session, &id, None)?
-                .ok_or(Error::Unavailable)
+            owner.ledger.query(&session, &id)?.ok_or(Error::Unavailable)
         })
         .await
     }
 
-    #[cfg(windows)]
-    pub async fn query_target_action(
-        &self,
-        action: crate::protocol::TargetAction,
-        session: Session,
-        id: String,
-    ) -> Result<Option<Receipt>> {
-        self.call(move |owner| {
-            owner
-                .ledger
-                .previous_target_action(action, &session, &id, None)
-        })
-        .await
-    }
     pub fn image_store(&self) -> Option<crate::images::storage::ImageStore> {
         self.handle.image_store.clone()
     }
@@ -948,5 +975,197 @@ impl Receiver {
             owner.ledger.revoke(&device)
         })
         .await
+    }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn stalled_probe_returns_no_action_and_never_delivers_late_text() {
+    use crate::{input_action::FocusedInputSnapshot, protocol::InputAction};
+    use futures_lite::future::{block_on, poll_once};
+    let (ledger, session, _, directory) = crate::ledger::tests::fixture();
+    block_on(async {
+        let receiver =
+            Receiver::start(ledger, crate::windows_input::NativeInput::default()).unwrap();
+        let state = receiver.pause().await.unwrap();
+        receiver
+            .enable_foreground_input(state.state_rev, false)
+            .await
+            .unwrap();
+        let probe = receiver.handle.probe.as_ref().unwrap();
+        let (hold, release) = mpsc::channel::<()>();
+        let (started, active) = mpsc::channel();
+        // Occupy the sole provider thread. The actual inspection can only
+        // queue and expire, never touch the machine's real foreground.
+        let mut busy = Box::pin(
+            probe.run(Instant::now() + Duration::from_secs(5), move |_| {
+                started.send(()).unwrap();
+                let _ = release.recv();
+            }),
+        );
+        assert!(poll_once(&mut busy).await.is_none());
+        active.recv_timeout(Duration::from_secs(2)).unwrap();
+        let inspect =
+            |preview| receiver.inspect_input(InputAction::Clear, session.clone(), preview);
+        let reply = inspect(true).await.unwrap();
+        assert!(matches!(
+            reply.snapshot,
+            Some(FocusedInputSnapshot::Unavailable)
+        ));
+        assert!(matches!(
+            reply.action,
+            Err(Error::Protocol("probe_timeout"))
+        ));
+        let private = inspect(false).await.unwrap();
+        assert!(private.snapshot.is_none() && private.action.is_err());
+        drop(hold);
+        assert_eq!(busy.await, Some(()));
+        assert!(
+            receiver
+                .call(|owner| Ok(owner.pending_action.is_none()))
+                .await
+                .unwrap()
+        );
+        assert!(
+            receiver
+                .history(Default::default())
+                .await
+                .unwrap()
+                .entries
+                .is_empty()
+        );
+        receiver.shutdown().await.unwrap();
+    });
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+/// B13: use the real job loop in isolation. A lost Finished would otherwise
+/// leave the coordinator waiting for in_flight even during shutdown.
+#[cfg(all(test, windows))]
+#[test]
+fn action_panic_finishes_as_uncertain_and_keeps_serial_worker_alive() {
+    use crate::protocol::{InputAction, State};
+    let (mut ledger, session, _, directory) = crate::ledger::tests::fixture();
+    let id = uuid::Uuid::new_v4().to_string();
+    let revision = ledger.state().unwrap().state_rev;
+    let job = ledger
+        .begin_input(
+            InputAction::Submit,
+            &session,
+            id.clone(),
+            "enter",
+            &revision,
+        )
+        .unwrap();
+    let gate = Arc::new(InputGate::new());
+    assert!(gate.reopen(gate.snapshot()));
+    let (input, jobs) = mpsc::sync_channel(1);
+    let (results, replies) = mpsc::sync_channel(1);
+    let worker = Receiver::spawn_input(
+        crate::windows_input::NativeInput::default(),
+        jobs,
+        gate.clone(),
+        results,
+    )
+    .unwrap();
+    input
+        .send(Work::InputAction(
+            job,
+            Box::new(Prepared::panic_fixture()),
+            Instant::now() + ACTION_TTL,
+            gate.snapshot(),
+            [Arc::new(AtomicBool::new(false)), session.ended()],
+        ))
+        .unwrap();
+    let Command::Finished(job, outcome) = replies.recv_timeout(Duration::from_secs(3)).unwrap()
+    else {
+        panic!("missing action completion");
+    };
+    assert!(matches!(
+        outcome,
+        InputOutcome::Uncertain {
+            reason: "input_worker_panicked"
+        }
+    ));
+    assert!(!worker.is_finished());
+    drop(input);
+    worker.join().unwrap();
+    assert_eq!(ledger.finish(&job, outcome).unwrap().st, State::Uncertain);
+    assert_eq!(
+        ledger.query(&session, &id).unwrap().unwrap().st,
+        State::Uncertain
+    );
+    drop(ledger);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn slow_focus_probe_cannot_block_the_ledger_or_ordinary_text() {
+    use crate::protocol::State;
+    use futures_lite::future::{block_on, poll_once};
+
+    struct TextAdapter;
+    impl InputAdapter for TextAdapter {
+        fn supports_input_actions(&self) -> bool {
+            true
+        }
+        fn preflight(&mut self, _: &Execution) -> std::result::Result<(), &'static str> {
+            Ok(())
+        }
+        fn execute(&mut self, _: &Execution, _: &InputGate) -> InputOutcome {
+            InputOutcome::Injected { method: "unicode" }
+        }
+    }
+    let (ledger, session, target, directory) = crate::ledger::tests::fixture();
+    let receiver = Receiver::start(ledger, TextAdapter).unwrap();
+    let (release, blocked) = mpsc::channel();
+    let (started, active) = mpsc::channel();
+    block_on(async {
+        let revision = receiver.state().await.unwrap().state_rev;
+        receiver.resume(revision, false).await.unwrap();
+        let probe = receiver.handle.probe.as_ref().unwrap();
+        let mut pending = Box::pin(
+            probe.run(Instant::now() + Duration::from_secs(4), move |_| {
+                started.send(()).unwrap();
+                blocked.recv_timeout(Duration::from_secs(3)).unwrap();
+            }),
+        );
+        assert!(poll_once(&mut pending).await.is_none());
+        active.recv_timeout(Duration::from_secs(2)).unwrap();
+        let request = crate::ledger::tests::submit(&session, &target, "ordinary".into());
+        let id = request.id.clone();
+        receiver.submit(session.clone(), request).await.unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let receipt = receiver
+                .query(session.clone(), id.clone())
+                .await
+                .unwrap()
+                .unwrap();
+            if receipt.st == State::Injected {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "text stalled at {:?}",
+                receipt.st
+            );
+            async_io::Timer::after(Duration::from_millis(10)).await;
+        }
+        release.send(()).unwrap();
+        assert_eq!(pending.await, Some(()));
+    });
+    block_on(receiver.shutdown()).unwrap();
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn input_lifetime_is_monotonic_and_excludes_sixty_seconds() {
+    let start = Instant::now();
+    let expires = start + ACTION_TTL;
+    for (ms, valid) in [(59_999, true), (60_000, false), (60_001, false)] {
+        assert_eq!(unexpired(start + Duration::from_millis(ms), expires), valid);
     }
 }

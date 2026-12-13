@@ -19,7 +19,11 @@ import seeyuer.sayin.designsystem.icon.SayInIcon
  * the user's order and visibility are stored in [DraftTools].
  */
 @Serializable
-internal enum class DraftTool(val id: String, @StringRes val labelRes: Int) {
+internal enum class DraftTool(
+    val id: String,
+    @StringRes val labelRes: Int,
+    @StringRes val toolLabelRes: Int = labelRes,
+) {
     Assist("assist", R.string.assist_open),
     Image("image", R.string.settings_draft_tool_image),
     Translate("translate", R.string.settings_draft_tool_translate),
@@ -34,8 +38,10 @@ internal enum class DraftTool(val id: String, @StringRes val labelRes: Int) {
     InsertNewline("insert_newline", R.string.draft_tool_insert_newline),
     SelectParagraph("select_paragraph", R.string.draft_tool_select_paragraph),
     Paste("paste", R.string.assist_paste),
-    ClearTarget("clear_target", R.string.clear_target_title),
-    SubmitTarget("submit_target", R.string.submit_target_title),
+    @kotlinx.serialization.SerialName("ClearTarget")
+    ClearInput("input_clear", R.string.input_clear_title, R.string.input_clear_tool),
+    @kotlinx.serialization.SerialName("SubmitTarget")
+    SubmitInput("input_submit", R.string.input_submit_title, R.string.input_submit_tool),
     ;
 
     fun icon(surface: DraftToolSurface): SayInIcon = when (this) {
@@ -53,8 +59,8 @@ internal enum class DraftTool(val id: String, @StringRes val labelRes: Int) {
         InsertNewline -> SayInIcon.Pilcrow
         SelectParagraph -> SayInIcon.CursorText
         Paste -> SayInIcon.ClipboardPlain
-        ClearTarget -> if (surface == DraftToolSurface.Page) SayInIcon.DesktopInputClear else SayInIcon.Eraser
-        SubmitTarget -> if (surface == DraftToolSurface.Page) SayInIcon.DesktopInputEnter else SayInIcon.Send
+        ClearInput -> if (surface == DraftToolSurface.Page) SayInIcon.DesktopInputClear else SayInIcon.Eraser
+        SubmitInput -> if (surface == DraftToolSurface.Page) SayInIcon.DesktopInputEnter else SayInIcon.Send
     }
 }
 
@@ -74,8 +80,8 @@ internal fun DraftTool.testTag(): String = when (this) {
     DraftTool.InsertNewline -> "insert-newline"
     DraftTool.SelectParagraph -> "select-paragraph"
     DraftTool.Paste -> "paste-draft"
-    DraftTool.ClearTarget -> "clear-target"
-    DraftTool.SubmitTarget -> "submit-target"
+    DraftTool.ClearInput -> "input-clear"
+    DraftTool.SubmitInput -> "input-submit"
 }
 
 /** Identity plus the user's visibility choice; the list position is the user's order. */
@@ -142,13 +148,13 @@ internal const val QUICK_DRAFT_TOOL_LIMIT = 5
 internal const val DRAFT_TOOL_SIDE_CHOICE_MAX = 3
 
 internal fun defaultDraftTools(): List<DraftToolEntry> =
-    DraftTool.entries.map { DraftToolEntry(it, it != DraftTool.ClearTarget && it != DraftTool.SubmitTarget) }
+    DraftTool.entries.map { DraftToolEntry(it, it != DraftTool.ClearInput && it != DraftTool.SubmitInput) }
 
 /** First-run quick profile: keep the page's first visible tools, hide the rest, keep the order. */
 internal fun defaultQuickDraftTools(full: List<DraftToolEntry> = defaultDraftTools()): List<DraftToolEntry> {
     var shown = 0
     return full.map { entry ->
-        val visible = entry.tool != DraftTool.ClearTarget && entry.tool != DraftTool.SubmitTarget &&
+        val visible = entry.tool != DraftTool.ClearInput && entry.tool != DraftTool.SubmitInput &&
             entry.visible && shown < QUICK_DRAFT_TOOL_LIMIT
         if (visible) shown++
         entry.copy(visible = visible)

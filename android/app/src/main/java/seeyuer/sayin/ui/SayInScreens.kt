@@ -97,7 +97,7 @@ internal fun SayInContent(
     autoRecordVersion: Int = 0,
     connectionPage: (@Composable () -> Unit)? = null,
     onSendSelection: (() -> Unit)? = null,
-    clearTargetRepository: seeyuer.sayin.data.SayInRepository? = null,
+    inputRepository: seeyuer.sayin.data.SayInRepository? = null,
 ) {
     var pageName by rememberSaveable { mutableStateOf(MobilePage.Speak.name) }
     val page = MobilePage.valueOf(pageName)
@@ -228,7 +228,7 @@ internal fun SayInContent(
                 when (currentPage) {
                     MobilePage.Speak -> SpeakPage(state, session, phrases, onSend,
                         onSendSelection = onSendSelection,
-                        clearTargetRepository = clearTargetRepository,
+                        inputRepository = inputRepository,
                         autoRecordVersion = autoRecordVersion,
                         cloudConfig = cloudState.config.takeIf { !cloudState.busy && cloudState.issue != seeyuer.sayin.asr.CloudIssue.Storage },
                         onConfigureCloud = { openSettingsPage(SettingsRoute.Cloud) },

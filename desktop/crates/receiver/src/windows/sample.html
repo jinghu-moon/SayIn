@@ -1,0 +1,88 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>SayIn disposable input form</title>
+<style>input, [contenteditable] { border: 1px solid; padding: 12px; margin: 8px; min-height: 24px; }</style>
+<input id="plain" value="sample">
+<div id="rich" contenteditable role="textbox">sample <b>bold</b></div>
+<div id="document" contenteditable role="document">document text</div>
+<div id="inline" contenteditable role="textbox"><img alt="" width="32" height="32"></div>
+<div id="named" contenteditable role="textbox"><img alt="sample attachment" width="32" height="32"></div>
+<input id="external"><img alt="attachment" width="32" height="32">
+<input id="secret" type="password" value="synthetic">
+<div id="mixed" contenteditable role="textbox">left<img alt="test1" width="32" height="32">mid<img alt="test2" width="32" height="32">right</div>
+<div id="pair" contenteditable role="textbox"><img alt="test1" width="32" height="32"><img alt="test2" width="32" height="32"></div>
+<div id="partial" contenteditable role="textbox">safe<img alt="test3" width="32" height="32"></div>
+<textarea id="long"></textarea>
+<textarea id="suffix"></textarea>
+<script>
+document.getElementById("suffix").value = "文".repeat(5000) + "A";
+document.getElementById("long").value = "字".repeat(65537);
+const images = [...document.images];
+const attachment = document.getElementById("external").nextElementSibling;
+for (const image of images) {
+  image.src = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Crect width='32' height='32' fill='blue'/%3E%3C/svg%3E";
+}
+let checking = false;
+let enter = 0, backspace = 0, selectAll = 0;
+document.addEventListener("keydown", e => {
+  if (e.key === "Enter") { enter++; e.preventDefault(); }
+  if (e.key === "Backspace") backspace++;
+  if (e.key.toLowerCase() === "a" && e.ctrlKey) {
+    selectAll++;
+    if (e.target.id === "partial") {
+      e.preventDefault();
+      const range = document.createRange();
+      range.setStart(e.target.firstChild, 0);
+      range.setEnd(e.target.firstChild, 1);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    }
+  }
+});
+function check(id) {
+  checking = true;
+  const field = document.getElementById(id);
+  const count = field.querySelectorAll('img').length;
+  const text = (field.value ?? field.textContent).length;
+  const external = document.getElementById("external").nextElementSibling === attachment && attachment.isConnected;
+  document.title = ['FIXTURE_TITLE',id,'observed',text,count,enter,backspace,selectAll,Number(external)].join('-');
+}
+function show(id) {
+  if (id === "rebuilt" && !document.getElementById(id)) {
+    const old = document.getElementById("plain");
+    const replacement = old.cloneNode(true);
+    replacement.id = id;
+    old.replaceWith(replacement);
+  }
+  const tag = 'FIXTURE_TITLE-' + id;
+  if (!images.every(img => img.naturalWidth === 32)) return;
+  if (checking) {
+    checking = false;
+    enter = backspace = selectAll = 0;
+  }
+  const field = document.getElementById(id === "swapped" ? "pair" : id === "edited" ? "suffix" : id);
+  // Keep focus on the requested fixture field without repeating a mutation.
+  if (document.title === tag) {
+    if (document.hasFocus() && document.activeElement !== field) field.focus();
+    return;
+  }
+  if (id === "swapped") {
+    const first = field.querySelector('img');
+    first.replaceWith(first.cloneNode(true));
+  }
+  if (id === "edited") field.value = "文".repeat(5000) + "B";
+  field.setAttribute('aria-label', tag);
+  field.focus();
+  if (document.activeElement === field) document.title = tag;
+}
+function nextStep() {
+  const step = document.createElement('script');
+  step.src = 'step.js?' + Date.now();
+  step.onload = step.onerror = () => {
+    step.remove();
+    setTimeout(nextStep, 100);
+  };
+  document.head.appendChild(step);
+}
+nextStep();
+</script>

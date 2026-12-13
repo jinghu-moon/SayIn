@@ -743,6 +743,9 @@ private fun DraftToolbarSettings(
     val visible = shown.filter { it.visible }
     val tileHeight = 82.dp
     val gap = 8.dp
+    // Keep every tool label within five glyphs per line; longer names wrap instead of shrinking
+    // the shared card grid or truncating at the old two-line limit.
+    val toolLabelMaxWidth = with(LocalDensity.current) { (11.sp * 5f).toDp() + 2.dp }
     fun toggleTool(tool: DraftTool) {
         if (drag != null) return
         DraftTools.updateProfile(context, surface) { profile ->
@@ -1063,11 +1066,12 @@ private fun DraftToolbarSettings(
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            stringResource(entry.tool.labelRes),
+                            stringResource(entry.tool.toolLabelRes),
+                            modifier = Modifier.widthIn(max = toolLabelMaxWidth),
                             style = MiuixTheme.textStyles.main.copy(fontSize = 11.sp, lineHeight = 13.sp),
                             color = if (hiddenTile) colors.onSurfaceSecondary.copy(alpha = .42f)
                             else colors.onSurface,
-                            textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }

@@ -1,3 +1,5 @@
+//! Independent negative control for UIA SetValue latency and native undo loss.
+//! Uses only its own disposable controls. Production actions never use SetValue.
 use std::{
     error::Error,
     fs,

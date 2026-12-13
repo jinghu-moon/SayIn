@@ -42,10 +42,10 @@ use tokio_tungstenite::{
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-#[cfg(windows)]
-mod clear_target;
 mod foreground;
 mod image_channel;
+#[cfg(windows)]
+mod input_actions;
 #[cfg(test)]
 mod tests;
 
@@ -1039,16 +1039,15 @@ async fn authenticated(
     let mut display = foreground::Display::default();
     let image_binding = image_channel::ControlBinding::new(shared, &session)?;
     #[cfg(windows)]
-    let clear_connection = clear_target::Connection::default();
+    let input_connection = input_actions::Connection::default();
     let mut capabilities = vec!["text", "auto_text", "control", "query"];
     if shared.receiver.image_store().is_some() {
         capabilities.push("image");
         capabilities.push("image_path_batch");
     }
     #[cfg(windows)]
-    if shared.receiver.supports_clear_target() {
-        capabilities.push("input.clear.v1");
-        capabilities.push("input.submit.v1");
+    if shared.receiver.supports_input_actions() {
+        capabilities.push("input.actions.v1");
     }
     send(socket,&json!({"v":3,"t":"welcome","session_id":session.id(),"host_id":shared.identity.host_id,
         "host_name":shared.computer_name,"host_kind":shared.computer_kind,"pair_id":session.device(),"state_rev":control.state_rev,
@@ -1088,7 +1087,7 @@ async fn authenticated(
                     rate: &mut control_rate,
                     first_application: &mut first_application,
                     #[cfg(windows)]
-                    clear_connection: &clear_connection,
+                    input_connection: &input_connection,
                     #[cfg(feature = "receipt-replay-fixture")]
                     old_receipt: &mut old_receipt,
                 };
@@ -1136,6 +1135,10 @@ async fn send_state(socket: &mut Socket, session: &Session, control: &ControlSta
     .await
 }
 async fn send_receipt(socket: &mut Socket, session: &Session, receipt: &Receipt) -> Result<()> {
+    #[cfg(windows)]
+    if let Some(action) = receipt.action {
+        return input_actions::send_result(socket, session, receipt, action).await;
+    }
     let session_id = Uuid::parse_str(session.id()).map_err(|_| Error::Protocol("INVALID_ID"))?;
     let id = Uuid::parse_str(&receipt.id).map_err(|_| Error::Protocol("INVALID_ID"))?;
     let state = match receipt.st {
@@ -1253,7 +1256,7 @@ struct DispatchState<'a> {
     rate: &'a mut Rate,
     first_application: &'a mut bool,
     #[cfg(windows)]
-    clear_connection: &'a clear_target::Connection,
+    input_connection: &'a input_actions::Connection,
     #[cfg(feature = "receipt-replay-fixture")]
     old_receipt: &'a mut Option<Receipt>,
 }
@@ -1279,9 +1282,7 @@ async fn dispatch(
         }
     }
     if kind == "submit" {
-        let mut legacy = value.clone();
-        legacy["v"] = json!(2);
-        let submit = Submit::decode(&serde_json::to_vec(&legacy)?)?;
+        let submit = Submit::decode(&serde_json::to_vec(value)?)?;
         let receipt = shared.receiver.submit(session.clone(), submit).await?;
         send_receipt(socket, session, &receipt).await?;
         #[cfg(feature = "receipt-replay-fixture")]
@@ -1304,24 +1305,8 @@ async fn dispatch(
     }
     state.rate.take()?;
     #[cfg(windows)]
-    if matches!(
-        kind,
-        "input.clear.prepare"
-            | "input.clear"
-            | "input.clear.query"
-            | "input.submit.prepare"
-            | "input.submit"
-            | "input.submit.query"
-    ) {
-        return clear_target::dispatch(
-            shared,
-            socket,
-            session,
-            value,
-            kind,
-            state.clear_connection,
-        )
-        .await;
+    if matches!(kind, "input.inspect" | "input.execute") {
+        return input_actions::dispatch(shared, socket, session, value, kind, state).await;
     }
     if kind == "ping" {
         let nonce = field(value, "nonce")?;

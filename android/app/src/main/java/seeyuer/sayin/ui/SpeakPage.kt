@@ -68,8 +68,8 @@ import seeyuer.sayin.data.AndroidClipboard
 import seeyuer.sayin.data.ClipboardRead
 import seeyuer.sayin.data.Connection
 import seeyuer.sayin.data.ClientState
-import seeyuer.sayin.data.ClearTargetPhase
-import seeyuer.sayin.data.clearTargetBusy
+import seeyuer.sayin.data.InputEvent
+import seeyuer.sayin.data.inputBusy
 import seeyuer.sayin.data.DesktopInputAction
 import seeyuer.sayin.data.receptionScope
 import seeyuer.sayin.data.PhraseLibrary
@@ -105,7 +105,7 @@ internal fun SpeakPage(
     openPhrases: Boolean = false,
     onPhrasesOpened: () -> Unit = {},
     onSendSelection: (() -> Unit)? = null,
-    clearTargetRepository: seeyuer.sayin.data.SayInRepository? = null,
+    inputRepository: seeyuer.sayin.data.SayInRepository? = null,
 ) {
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
@@ -130,21 +130,7 @@ internal fun SpeakPage(
     var assistTab by remember { mutableStateOf(AssistTab.Clipboard) }
     var assistNotice by remember { mutableStateOf<Int?>(null) }
     var toolNotice by remember { mutableStateOf<Int?>(null) }
-    var clearTargetId by remember { mutableStateOf<String?>(null) }
-    var desktopInputAction by remember { mutableStateOf(DesktopInputAction.Clear) }
-    val clearResult = state.clearTarget
-    LaunchedEffect(clearResult?.id, clearResult?.phase, clearTargetId) {
-        if (clearTargetId == null && clearResult != null) {
-            toolNotice = when (clearResult.phase) {
-                ClearTargetPhase.Cleared -> R.string.clear_target_cleared
-                ClearTargetPhase.ClearRequested -> R.string.clear_target_requested
-                ClearTargetPhase.SubmitRequested -> R.string.submit_target_requested
-                ClearTargetPhase.Unknown, ClearTargetPhase.Uncertain ->
-                    if (clearResult.action == DesktopInputAction.Submit) R.string.submit_target_unknown else R.string.clear_target_unknown
-                else -> toolNotice
-            }
-        }
-    }
+    var inputRef by remember { mutableStateOf<String?>(null) }
     var showSendMode by remember(toolSurface) { mutableStateOf(false) }
     var openSendSettingsOnDismiss by remember(toolSurface) { mutableStateOf(false) }
     var showEngine by remember { mutableStateOf(false) }
@@ -161,7 +147,7 @@ internal fun SpeakPage(
     var permissionGranted by remember { mutableStateOf(false) }
     var startAfterPermission by remember { mutableStateOf(false) }
     var resumed by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
-    val clearTargetAvailable = pageActive && resumed && !connectionOpen
+    val inputAvailable = pageActive && resumed && !connectionOpen
     val draft = session.displayedDraft
     val draftCount = remember(draft.text, draft.selection) { draftCharacterCount(draft) }
     val asr = session.asr
@@ -170,7 +156,7 @@ internal fun SpeakPage(
     val normalized = remember(draft.text) { runCatching { normalizedText(draft.text) }.getOrNull() }
     val effectiveSendMode = session.effectiveSendMode()
     val automaticPolicy = effectiveSendMode == SpeakSendMode.Automatic
-    val sendable = !state.clearTargetBusy && normalized != null && draft.text.isNotBlank() && (draft.composition == null || automaticPolicy) && !session.requestLocked && !session.draftRestoring &&
+    val sendable = !state.inputBusy && normalized != null && draft.text.isNotBlank() && (draft.composition == null || automaticPolicy) && !session.requestLocked && !session.draftRestoring &&
         !session.draftStorageIssue && session.canSendRepresentation
     val preparing = session.preparingToRecord
     val activeCountdown = session.interaction.countdown
@@ -436,8 +422,8 @@ internal fun SpeakPage(
         DraftTool.InsertNewline -> pageActive && resumed && !connectionOpen && session.canInsertNewline
         DraftTool.SelectParagraph -> pageActive && resumed && !connectionOpen && session.canSelectParagraph
         DraftTool.Paste -> pageActive && resumed && !connectionOpen && session.draftEditable
-        DraftTool.ClearTarget, DraftTool.SubmitTarget -> clearTargetRepository != null && clearTargetAvailable && !busy && !locked &&
-            !state.imageBusy && !state.imagePreparing && !state.clearTargetBusy
+        DraftTool.ClearInput, DraftTool.SubmitInput -> inputRepository != null && inputAvailable && !busy && !locked &&
+            !state.imageBusy && !state.imagePreparing && !state.inputBusy
     }
     fun toolProgress(tool: DraftTool): Boolean = when (tool) {
         DraftTool.Translate -> session.translation.running || session.translationPreparing
@@ -476,7 +462,7 @@ internal fun SpeakPage(
             }
         }
     }
-    fun runTool(tool: DraftTool) {
+    fun runTool(tool: DraftTool, force: Boolean = false) {
         session.cancelAutoSend()
         when (tool) {
             DraftTool.Assist -> openAssist()
@@ -501,13 +487,12 @@ internal fun SpeakPage(
             DraftTool.InsertNewline -> if (toolEnabled(tool)) session.insertNewline()
             DraftTool.SelectParagraph -> if (toolEnabled(tool) && session.toggleParagraphSelection()) focus.requestFocus()
             DraftTool.Paste -> if (toolEnabled(tool)) pasteDraft()
-            DraftTool.ClearTarget, DraftTool.SubmitTarget -> if (toolEnabled(tool)) {
-                session.cancelAutoSend()
+            DraftTool.ClearInput, DraftTool.SubmitInput -> if (toolEnabled(tool) && inputRef == null) {
                 keyboard?.hide()
                 focusManager.clearFocus()
-                desktopInputAction = if (tool == DraftTool.SubmitTarget) DesktopInputAction.Submit else DesktopInputAction.Clear
-                clearTargetId = java.util.UUID.randomUUID().toString().also {
-                    clearTargetRepository?.prepareDesktopInput(it, state.receptionScope, desktopInputAction)
+                val action = if (tool == DraftTool.SubmitInput) DesktopInputAction.Submit else DesktopInputAction.Clear
+                inputRef = java.util.UUID.randomUUID().toString().also {
+                    inputRepository?.input(InputEvent.Inspect(it, action, state.receptionScope, force))
                 }
             }
         }
@@ -670,6 +655,10 @@ internal fun SpeakPage(
                         Modifier.testTag("draft-tools"),
                     ) { tool ->
                         when (tool) {
+                            DraftTool.ClearInput, DraftTool.SubmitInput -> InputToolButton(
+                                tool, toolSurface, toolEnabled(tool), onClick = { runTool(tool) },
+                                onLongClick = { runTool(tool, force = true) },
+                            )
                             DraftTool.Engine -> RecognitionEngineShortcut(
                                 currentEngine, toolEnabled(tool), tool.testTag(),
                                 onClick = { runTool(tool) },
@@ -936,13 +925,13 @@ internal fun SpeakPage(
             },
         )
     }
-    ClearTargetSheet(
-        id = clearTargetId,
-        action = desktopInputAction,
+    InputActionSheet(
+        ref = inputRef,
         state = state,
-        available = clearTargetAvailable && !busy && !locked,
-        repository = clearTargetRepository,
-        onIdChange = { clearTargetId = it },
+        available = inputAvailable && !busy && !locked,
+        send = { inputRepository?.input(it) },
+        changeRef = { inputRef = it },
+        connect = onConnect,
     )
     RecognitionEngineBottomSheet(
         show = showEngine,

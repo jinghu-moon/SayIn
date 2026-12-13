@@ -183,6 +183,10 @@ impl InputWindow {
 
 #[derive(Clone, Debug)]
 pub enum InputOutcome {
+    /// Non-replayable action. Only verified empty readback can set cleared.
+    Action {
+        cleared: bool,
+    },
     Injected {
         method: &'static str,
     },
@@ -294,6 +298,12 @@ fn state_from_db(state: &str) -> rusqlite::Result<State> {
 
 pub(crate) fn receipt(row: &Row<'_>) -> rusqlite::Result<Receipt> {
     Ok(Receipt {
+        action: match row.get::<_, Option<String>>("action_kind")?.as_deref() {
+            None => None,
+            Some("clear") => Some(crate::protocol::InputAction::Clear),
+            Some("submit") => Some(crate::protocol::InputAction::Submit),
+            _ => return Err(rusqlite::Error::InvalidQuery),
+        },
         id: row.get(0)?,
         order: row.get::<_, i64>(1)?.to_string(),
         st: state_from_db(&row.get::<_, String>(2)?)?,
@@ -369,7 +379,7 @@ impl Ledger {
         if existing_database {
             let version: u32 =
                 database.pragma_query_value(None, "user_version", |row| row.get(0))?;
-            if !matches!(version, 1..=7) {
+            if !matches!(version, 1..=8) {
                 return Err(Error::Protocol("LEDGER_SCHEMA_UNSUPPORTED"));
             }
             let pair_table = if version < 7 { "devices" } else { "pairs" };
@@ -505,7 +515,7 @@ impl Ledger {
             .pragma_query_value(None, "user_version", |r| r.get(0))?;
         if version == 3 {
             ledger.database.execute_batch("BEGIN IMMEDIATE; ALTER TABLE message_history ADD COLUMN deleted_at INTEGER; CREATE INDEX history_deleted ON message_history(deleted_at) WHERE deleted_at IS NOT NULL; CREATE INDEX history_received ON message_history(received_at); CREATE TABLE history_policy(singleton INTEGER PRIMARY KEY CHECK(singleton=1),enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),days INTEGER CHECK(days IN (7,30))) STRICT; INSERT INTO history_policy VALUES(1,1,NULL); PRAGMA user_version=4; COMMIT;")?;
-        } else if !matches!(version, 4..=7) {
+        } else if !matches!(version, 4..=8) {
             return Err(Error::Protocol("LEDGER_SCHEMA_UNSUPPORTED"));
         }
         ledger
@@ -686,6 +696,27 @@ impl Ledger {
         if state_triggers != 5 {
             return Err(Error::Protocol("LEDGER_SCHEMA_CORRUPT"));
         }
+        if version < 8 {
+            // Preserve existing pair IDs, immutable receipt ownership and revisions.
+            // This is the only place where the pre-v8 method labels are decoded.
+            let tx = ledger.database.transaction()?;
+            tx.execute_batch(
+                "ALTER TABLE receipts ADD COLUMN action_kind TEXT CHECK(action_kind IN ('clear','submit'));
+                 DROP TRIGGER receipt_terminal_immutable;
+                 UPDATE receipts SET action_kind=CASE WHEN method='submit_target' THEN 'submit' ELSE 'clear' END,
+                     confirmed=CASE WHEN method='clear_target' AND state='injected' THEN 1 ELSE 0 END,
+                     method='unknown'
+                     WHERE method IN ('clear_target','clear_target_unverified','submit_target');
+                 CREATE TRIGGER receipt_terminal_immutable BEFORE UPDATE ON receipts
+                 WHEN OLD.state IN ('injected','failed','cancelled','expired','uncertain_acknowledged')
+                 BEGIN SELECT RAISE(ABORT,'STATE_CONFLICT'); END;
+                 PRAGMA user_version=8;"
+            )?;
+            tx.commit()?;
+        }
+        ledger
+            .database
+            .prepare("SELECT action_kind FROM receipts LIMIT 0")?;
         ledger.recover()?;
         ledger.refresh_hold_deadlines()?;
         ledger.expire_pending(ledger.now())?;
@@ -751,15 +782,8 @@ impl Ledger {
         let hold_expires_at = self.hold_expiry();
         let tx = self.database.transaction()?;
         tx.execute("UPDATE receipts SET request_rev=CAST(request_rev+1 AS INTEGER),state='uncertain',reason='restart_during_input',
-                    uncertain_scope=CASE WHEN method IS 'clear_target' THEN NULL ELSE 'global' END,
+                    uncertain_scope='global',
                     input_window_mac=NULL,executable_at=NULL,hold_expires_at=NULL,payload=NULL,bytes=0 WHERE state='executing'", [])?;
-        // Clear-result frames never carry a review scope. Preserve the receipt's
-        // outcome and revision while removing the old input gate metadata.
-        tx.execute(
-            "UPDATE receipts SET uncertain_scope=NULL,input_window_mac=NULL
-                    WHERE state='uncertain' AND uncertain_scope='global' AND method='clear_target'",
-            [],
-        )?;
         tx.execute(
             "UPDATE receipts SET request_rev=CAST(request_rev+1 AS INTEGER),state='expired',reason='restart_confirmation',executable_at=NULL,hold_expires_at=NULL,payload=NULL,bytes=0
              WHERE state='accepted'",
@@ -822,12 +846,12 @@ impl Ledger {
             |row| row.get(0),
         )?;
         let mut statement = self.database.prepare(
-            "SELECT id,accept_order,state,reason,method,uncertain_scope,request_rev,execution_stage,confirmed FROM receipts ORDER BY accept_order DESC LIMIT 100")?;
+            "SELECT id,accept_order,state,reason,method,uncertain_scope,request_rev,execution_stage,confirmed,action_kind FROM receipts ORDER BY accept_order DESC LIMIT 100")?;
         let recent = statement
             .query_map([], receipt)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let blocked = self.database.query_row(
-            "SELECT id,accept_order,state,reason,method,uncertain_scope,request_rev,execution_stage,confirmed FROM receipts INDEXED BY pending_order WHERE state IN ('accepted','held','executing') ORDER BY accept_order LIMIT 1", [], receipt
+            "SELECT id,accept_order,state,reason,method,uncertain_scope,request_rev,execution_stage,confirmed,action_kind FROM receipts INDEXED BY pending_order WHERE state IN ('accepted','held','executing') ORDER BY accept_order LIMIT 1", [], receipt
         ).optional()?.filter(|r| r.st == State::Held);
         Ok(ReceiverSnapshot {
             control: self.state()?,
@@ -967,7 +991,8 @@ impl Ledger {
         let tx = self.database.transaction()?;
         let pending: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM receipts
-             WHERE pair_id=?1 AND state IN ('accepted','held','executing','uncertain'))",
+             WHERE pair_id=?1 AND (state IN ('accepted','held','executing')
+                 OR (state='uncertain' AND (uncertain_scope IS NOT NULL OR action_kind IS NOT 'clear'))))",
             [old_pair],
             |row| row.get(0),
         )?;
@@ -983,7 +1008,8 @@ impl Ledger {
         tx.execute(
             "INSERT INTO transferred_receipts(pair_id,id,source_order)
              SELECT ?1,id,accept_order FROM receipts
-             WHERE pair_id=?2 AND state IN ('injected','failed','cancelled','expired','uncertain_acknowledged')
+             WHERE pair_id=?2 AND (state IN ('injected','failed','cancelled','expired','uncertain_acknowledged')
+                 OR (state='uncertain' AND action_kind='clear' AND uncertain_scope IS NULL))
              UNION ALL
              SELECT ?1,id,source_order FROM transferred_receipts WHERE pair_id=?2",
             params![new_pair, old_pair],
@@ -1123,12 +1149,6 @@ impl Ledger {
     fn submit_at(&mut self, session: &Session, submit: &Submit, now: Instant) -> Result<Receipt> {
         self.authorize(session)?;
         submit.validate()?;
-        if matches!(
-            submit.op,
-            Operation::Key { .. } | Operation::ClearTarget | Operation::SubmitTarget
-        ) {
-            return Err(Error::Protocol("UNSUPPORTED"));
-        }
         if submit.session_id != session.id {
             return Err(Error::Protocol("STALE_SESSION"));
         }
@@ -1270,6 +1290,7 @@ impl Ledger {
             resource.accept();
         }
         Ok(Receipt {
+            action: None,
             id: submit.id.clone(),
             order,
             st: state,
@@ -1292,70 +1313,40 @@ impl Ledger {
         self.find(&session.device, id)
     }
 
-    pub(crate) fn clear_scope(&self, session: &Session) -> Result<ControlState> {
+    pub(crate) fn input_scope(&self, session: &Session) -> Result<ControlState> {
         self.authorize(session)?;
         let state = self.state()?;
         if state.active_device_id.as_deref() != Some(session.device()) {
-            return Err(Error::Protocol("CLEAR_INACTIVE_DEVICE"));
+            return Err(Error::Protocol("inactive_device"));
         }
         if state.paused || state.target.is_none() || self.review_ticket()?.is_some() {
-            return Err(Error::Protocol("CLEAR_PAUSED"));
+            return Err(Error::Protocol("input_paused"));
         }
         Ok(state)
     }
 
-    fn action_fingerprint(&self, action: crate::protocol::TargetAction, ticket: &str) -> Vec<u8> {
-        use crate::protocol::TargetAction;
-        let domain: &[u8] = match action {
-            TargetAction::Clear => b"clear-target-ticket",
-            TargetAction::Submit => b"submit-target-ticket",
-        };
-        self.mac(domain, ticket.as_bytes())
-    }
-
-    pub(crate) fn previous_target_action(
-        &self,
-        action: crate::protocol::TargetAction,
-        session: &Session,
-        id: &str,
-        ticket: Option<&str>,
-    ) -> Result<Option<Receipt>> {
-        self.authorize(session)?;
-        validate_uuid(id)?;
-        let Some(receipt) = self.find(session.device(), id)? else {
-            return Ok(None);
-        };
-        if !receipt
-            .method
-            .as_deref()
-            .is_some_and(|method| action.owns(method))
-        {
-            return Err(Error::Protocol("ID_CONFLICT"));
-        }
-        if let Some(ticket) = ticket {
-            let original: Vec<u8> = self.database.query_row(
-                "SELECT payload_mac FROM receipts WHERE pair_id=?1 AND id=?2",
-                params![session.device(), id],
-                |row| row.get(0),
-            )?;
-            if original != self.action_fingerprint(action, ticket) {
-                return Err(Error::Protocol("ID_CONFLICT"));
-            }
-        }
-        Ok(Some(receipt))
-    }
-
-    pub(crate) fn begin_target_action(
+    pub(crate) fn begin_input(
         &mut self,
-        action: crate::protocol::TargetAction,
+        action: crate::protocol::InputAction,
         session: &Session,
         id: String,
-        ticket: &str,
+        method: &str,
         revision: &str,
     ) -> Result<Execution> {
-        let control = self.clear_scope(session)?;
+        validate_uuid(&id)?;
+        if !matches!(
+            (action, method),
+            (crate::protocol::InputAction::Submit, "enter")
+                | (
+                    crate::protocol::InputAction::Clear,
+                    "native_replace" | "selection_delete" | "keyboard_clear" | "terminal_escape"
+                )
+        ) {
+            return Err(Error::Protocol("INVALID_REQUEST"));
+        }
+        let control = self.input_scope(session)?;
         if control.state_rev != revision {
-            return Err(Error::Protocol("CLEAR_CHANGED"));
+            return Err(Error::Protocol("target_changed"));
         }
         if self.transferred_source(session.device(), &id)?.is_some() {
             return Err(Error::Protocol("ID_CONFLICT"));
@@ -1367,7 +1358,7 @@ impl Ledger {
             |row| row.get(0),
         )?;
         if pending != 0 {
-            return Err(Error::Protocol("CLEAR_BUSY"));
+            return Err(Error::Protocol("input_busy"));
         }
         let count: i64 = self.database.query_row(
             "SELECT receipt_count-cancel_count FROM pairs WHERE id=?1",
@@ -1378,16 +1369,16 @@ impl Ledger {
             return Err(Error::Protocol("RECEIPT_LIMIT"));
         }
         self.database.execute(
-            "INSERT INTO receipts(pair_id,id,payload_mac,original_target,execute_target,state,method,execution_stage,confirmed)
-             VALUES(?1,?2,?3,?4,?4,'executing',?5,'prepared',0)",
-            params![session.device(), id, self.action_fingerprint(action, ticket), target, action.method()],
+            "INSERT INTO receipts(pair_id,id,payload_mac,original_target,execute_target,state,method,execution_stage,confirmed,action_kind)
+             VALUES(?1,?2,?3,?4,?4,'executing',?5,'prepared',0,?6)",
+            params![session.device(), id, self.mac(b"input.actions.v1",format!("{}:{id}:{method}",action.key()).as_bytes()), target, method,action.key()],
         )?;
         Ok(Execution {
             device: session.device().into(),
             id,
             request_rev: 0,
             target,
-            operation: action.operation(),
+            operation: Operation::Input { action },
             image_authorization: None,
             batch_session_ended: None,
         })
@@ -1407,7 +1398,7 @@ impl Ledger {
     }
 
     fn find(&self, device: &str, id: &str) -> Result<Option<Receipt>> {
-        let mut result = self.database.query_row("SELECT id,accept_order,state,reason,method,uncertain_scope,request_rev,execution_stage,confirmed FROM receipts WHERE pair_id=?1 AND id=?2", params![device,id], receipt).optional()?;
+        let mut result = self.database.query_row("SELECT id,accept_order,state,reason,method,uncertain_scope,request_rev,execution_stage,confirmed,action_kind FROM receipts WHERE pair_id=?1 AND id=?2", params![device,id], receipt).optional()?;
         if let Some(receipt) = &mut result {
             // Only the same authenticated device's retained history can supply
             // display metadata. Never look up the current foreground process.
@@ -1865,10 +1856,8 @@ impl Ledger {
             return Ok(false);
         }
         let method = method.unwrap_or(match job.operation() {
-            Operation::Key { .. } => "key",
             Operation::Image { .. } | Operation::ImageBatchFinish { .. } => "clipboard_image_path",
-            Operation::ClearTarget => "clear_target",
-            Operation::SubmitTarget => "submit_target",
+            Operation::Input { .. } => return Err(Error::Protocol("STATE_CONFLICT")),
             Operation::Text { .. } | Operation::AutoText { .. } => "unicode",
         });
         let stage = "prepared";
@@ -1888,6 +1877,13 @@ impl Ledger {
 
     pub fn finish(&mut self, job: &Execution, outcome: InputOutcome) -> Result<Receipt> {
         let (state, reason, method, stage, confirmed) = match outcome {
+            InputOutcome::Action { cleared } => {
+                if !matches!(job.operation(),Operation::Input{action} if !cleared || *action==crate::protocol::InputAction::Clear)
+                {
+                    return Err(Error::Protocol("STATE_CONFLICT"));
+                }
+                (State::Injected, None, None, "input_submitted", cleared)
+            }
             InputOutcome::Injected { method } => {
                 let stage = match job.operation() {
                     Operation::Image { .. } if method == crate::protocol::IMAGE_SAVED_METHOD => {
@@ -1925,11 +1921,23 @@ impl Ledger {
         let review_hold_expires_at = self.hold_expiry();
         let result = (|| -> Result<()> {
             let tx = self.database.transaction()?;
-            // Clear has its own terminal result. It never opens an input review
-            // or changes the text/image reception scope.
-            let uncertainty = if state == State::Uncertain
-                && !matches!(job.operation(), Operation::ClearTarget)
-            {
+            // A failed readback alone has no unresolved keyboard state.
+            // Lost focus, incomplete release, panic and interrupted execution
+            // must still be reviewed locally.
+            let readback_only = matches!(
+                job.operation(),
+                Operation::Input {
+                    action: crate::protocol::InputAction::Clear
+                }
+            ) && matches!(
+                reason,
+                Some(
+                    "clear_readback_not_empty"
+                        | "clear_readback_unavailable"
+                        | "clear_native_delete_unconfirmed"
+                )
+            );
+            let uncertainty = if state == State::Uncertain && !readback_only {
                 let known_window = tx.query_row(
                     "SELECT input_window_mac IS NOT NULL FROM receipts WHERE pair_id=?1 AND id=?2",
                     params![job.device, job.id],
@@ -1996,7 +2004,7 @@ impl Ledger {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     struct TestProtector;
     impl Protector for TestProtector {
@@ -2007,7 +2015,7 @@ mod tests {
             Ok(Zeroizing::new(input.to_vec()))
         }
     }
-    fn fixture() -> (Ledger, Session, String, std::path::PathBuf) {
+    pub(crate) fn fixture() -> (Ledger, Session, String, std::path::PathBuf) {
         let directory =
             std::env::temp_dir().join(format!("sayin-ledger-limits-{}", Uuid::new_v4()));
         std::fs::create_dir(&directory).unwrap();
@@ -2027,9 +2035,9 @@ mod tests {
         ledger.resume(&state.state_rev, false).unwrap();
         (ledger, session, target, directory)
     }
-    fn submit(session: &Session, target: &str, text: String) -> Submit {
+    pub(crate) fn submit(session: &Session, target: &str, text: String) -> Submit {
         Submit {
-            v: 2,
+            v: 3,
             t: "submit".into(),
             session_id: session.id.clone(),
             id: Uuid::new_v4().to_string(),
@@ -2078,13 +2086,124 @@ mod tests {
     }
 
     #[test]
-    fn unverified_clear_keeps_reception_open_and_recovers_without_review() {
-        use crate::protocol::TargetAction::Clear;
+    fn schema_seven_preserves_action_results_without_guessing_the_old_button_or_key() {
+        use crate::protocol::InputAction::{Clear, Submit};
+        let (mut ledger, session, _, directory) = fixture();
+        let pair = session.device().to_owned();
+        let revision = ledger.state().unwrap().state_rev;
+        let mut previous = Vec::new();
+        for (action, method, legacy, confirmed) in [
+            (Clear, "native_replace", "clear_target", true),
+            (Clear, "keyboard_clear", "clear_target_unverified", false),
+            (Submit, "enter", "submit_target", false),
+        ] {
+            let id = Uuid::new_v4().to_string();
+            let job = ledger
+                .begin_input(action, &session, id.clone(), method, &revision)
+                .unwrap();
+            ledger
+                .database
+                .execute(
+                    "UPDATE receipts SET method=?1 WHERE id=?2",
+                    params![legacy, id],
+                )
+                .unwrap();
+            ledger
+                .finish(&job, InputOutcome::Action { cleared: confirmed })
+                .unwrap();
+            previous.push((
+                ledger.query(&session, &id).unwrap().unwrap(),
+                action,
+                confirmed,
+            ));
+        }
+        ledger
+            .database
+            .execute_batch("ALTER TABLE receipts DROP COLUMN action_kind; PRAGMA user_version=7;")
+            .unwrap();
+        drop(ledger);
+        let mut upgraded = Ledger::open(
+            &directory.join("test.db"),
+            Zeroizing::new(vec![1; 32]),
+            Box::new(TestProtector),
+        )
+        .unwrap();
+        let session = upgraded.authenticate(&pair, &[2; 32]).unwrap();
+        for (old, action, confirmed) in previous {
+            let receipt = upgraded.query(&session, &old.id).unwrap().unwrap();
+            assert_eq!(receipt.order, old.order);
+            assert_eq!(receipt.request_rev, old.request_rev);
+            assert_eq!(receipt.action, Some(action));
+            assert_eq!(receipt.confirmed, Some(confirmed));
+            assert_eq!(receipt.method.as_deref(), Some("unknown"));
+            assert!(
+                upgraded
+                    .database
+                    .execute("UPDATE receipts SET method='enter' WHERE id=?1", [&old.id])
+                    .is_err()
+            );
+        }
+        drop(upgraded);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// B11: a readback-only uncertainty is final and transferable.
+    #[test]
+    fn readback_only_clear_allows_pair_replacement_after_restart() {
+        use crate::protocol::InputAction::Clear;
+        let (mut ledger, session, _, directory) = fixture();
+        let pair = session.device().to_owned();
+        let revision = ledger.state().unwrap().state_rev;
+        let replacement = Uuid::new_v4().to_string();
+        let id = Uuid::new_v4().to_string();
+        let job = ledger
+            .begin_input(Clear, &session, id.clone(), "selection_delete", &revision)
+            .unwrap();
+        ledger
+            .finish(
+                &job,
+                InputOutcome::Uncertain {
+                    reason: "clear_readback_not_empty",
+                },
+            )
+            .unwrap();
+        let check = |ledger: &mut Ledger| {
+            let receipt = ledger.find(&pair, &id).unwrap().unwrap();
+            assert_eq!(receipt.st, State::Uncertain);
+            assert!(receipt.uncertain_scope.is_none());
+            assert!(ledger.review_ticket().unwrap().is_none());
+            ledger.verify_pair_token(&pair, &[2; 32]).unwrap();
+        };
+        check(&mut ledger);
+        drop(ledger);
+        let mut ledger = Ledger::open(
+            &directory.join("test.db"),
+            Zeroizing::new(vec![1; 32]),
+            Box::new(TestProtector),
+        )
+        .unwrap();
+        check(&mut ledger);
+        ledger
+            .replace_pair_by_token(&pair, &[2; 32], &replacement, &[3; 32], String::new())
+            .unwrap();
+        let next = ledger.authenticate(&replacement, &[3; 32]).unwrap();
+        let transferred = ledger.query(&next, &id).unwrap().unwrap();
+        assert_eq!(transferred.action, Some(Clear));
+        assert_eq!(transferred.st, State::Uncertain);
+        assert!(transferred.uncertain_scope.is_none());
+        assert!(ledger.verify_pair_token(&pair, &[2; 32]).is_err());
+        drop(ledger);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn only_interrupted_clear_requires_review_on_restart() {
+        use crate::protocol::InputAction::Clear;
         let (mut ledger, session, target, directory) = fixture();
         let revision = ledger.state().unwrap().state_rev;
         let id = Uuid::new_v4().to_string();
         let job = ledger
-            .begin_target_action(Clear, &session, id.clone(), "ticket", &revision)
+            .begin_input(Clear, &session, id.clone(), "selection_delete", &revision)
             .unwrap();
         ledger
             .finish(
@@ -2097,19 +2216,16 @@ mod tests {
         assert!(!ledger.state().unwrap().paused);
         assert_eq!(ledger.state().unwrap().state_rev, revision);
         assert!(ledger.review_ticket().unwrap().is_none());
-        let receipt = ledger
-            .previous_target_action(Clear, &session, &id, Some("ticket"))
-            .unwrap()
-            .unwrap();
+        let receipt = ledger.query(&session, &id).unwrap().unwrap();
         assert_eq!(receipt.st, State::Uncertain);
         assert!(receipt.uncertain_scope.is_none());
         let interrupted = Uuid::new_v4().to_string();
         ledger
-            .begin_target_action(
+            .begin_input(
                 Clear,
                 &session,
                 interrupted.clone(),
-                "second ticket",
+                "keyboard_clear",
                 &revision,
             )
             .unwrap();
@@ -2118,14 +2234,6 @@ mod tests {
             ledger.submit(&session, &message).unwrap().st,
             State::Accepted
         );
-        // Simulate an earlier build's global review flag before reopening.
-        ledger
-            .database
-            .execute(
-                "UPDATE receipts SET uncertain_scope='global' WHERE id=?1",
-                [&id],
-            )
-            .unwrap();
         drop(ledger);
         let mut ledger = Ledger::open(
             &directory.join("test.db"),
@@ -2133,16 +2241,21 @@ mod tests {
             Box::new(TestProtector),
         )
         .unwrap();
-        assert!(ledger.review_ticket().unwrap().is_none());
         assert_eq!(
             ledger.state().unwrap().pause_reason.as_deref(),
-            Some("startup")
+            Some("outcome_review_required")
         );
-        for request in [id, interrupted] {
-            let receipt = ledger.find(session.device(), &request).unwrap().unwrap();
-            assert_eq!(receipt.st, State::Uncertain);
-            assert!(receipt.uncertain_scope.is_none());
-        }
+        let complete = ledger.find(session.device(), &id).unwrap().unwrap();
+        assert_eq!(complete.st, State::Uncertain);
+        assert!(complete.uncertain_scope.is_none());
+        let unknown = ledger
+            .find(session.device(), &interrupted)
+            .unwrap()
+            .unwrap();
+        assert_eq!(unknown.st, State::Uncertain);
+        assert_eq!(unknown.uncertain_scope, Some(UncertainScope::Global));
+        let review = ledger.review_ticket().unwrap().unwrap();
+        ledger.acknowledge_uncertain(&review).unwrap();
         let state = ledger.bind_target(&Uuid::new_v4().to_string()).unwrap();
         assert!(!ledger.resume(&state.state_rev, false).unwrap().paused);
         drop(ledger);
@@ -2151,38 +2264,32 @@ mod tests {
 
     #[test]
     fn unverifiable_clear_result_stays_bound_to_its_clear_request() {
-        use crate::protocol::{
-            CLEAR_UNVERIFIED_METHOD,
-            TargetAction::{Clear, Submit},
-        };
+        use crate::protocol::InputAction::{Clear, Submit};
         let (mut ledger, session, _target, directory) = fixture();
         let revision = ledger.state().unwrap().state_rev;
         let id = Uuid::new_v4().to_string();
         let job = ledger
-            .begin_target_action(Clear, &session, id.clone(), "ticket", &revision)
+            .begin_input(Clear, &session, id.clone(), "selection_delete", &revision)
             .unwrap();
         let finished = ledger
-            .finish(
-                &job,
-                InputOutcome::Injected {
-                    method: CLEAR_UNVERIFIED_METHOD,
-                },
-            )
+            .finish(&job, InputOutcome::Action { cleared: false })
             .unwrap();
         assert_eq!(finished.st, State::Injected);
-        let receipt = ledger
-            .previous_target_action(Clear, &session, &id, Some("ticket"))
-            .unwrap()
-            .unwrap();
+        let receipt = ledger.query(&session, &id).unwrap().unwrap();
         assert_eq!(receipt.st, State::Injected);
-        assert_eq!(receipt.method.as_deref(), Some(CLEAR_UNVERIFIED_METHOD));
-        for (action, ticket) in [(Submit, None), (Clear, Some("other"))] {
-            assert!(matches!(
-                ledger.previous_target_action(action, &session, &id, ticket),
-                Err(Error::Protocol("ID_CONFLICT"))
-            ));
-        }
-        assert!(!Submit.owns(CLEAR_UNVERIFIED_METHOD));
+        assert_eq!(receipt.action, Some(Clear));
+        assert_eq!(receipt.method.as_deref(), Some("selection_delete"));
+        assert_eq!(receipt.confirmed, Some(false));
+        assert!(
+            ledger
+                .begin_input(Submit, &session, id.clone(), "selection_delete", &revision)
+                .is_err()
+        );
+        assert!(
+            ledger
+                .begin_input(Clear, &session, id.clone(), "enter", &revision)
+                .is_err()
+        );
         assert!(!ledger.state().unwrap().paused);
         assert!(ledger.review_ticket().unwrap().is_none());
         drop(ledger);
@@ -2193,7 +2300,7 @@ mod tests {
     fn only_observed_partial_unicode_text_with_a_known_window_is_target_scoped() {
         use crate::{
             images::{ImageMetadata, ImageMime, ImageReference},
-            protocol::{KeyName, TextSource},
+            protocol::{InputAction, TextSource},
         };
         let operations = [
             Operation::Text {
@@ -2204,8 +2311,11 @@ mod tests {
                 text: "text".into(),
                 application: "Editor".into(),
             },
-            Operation::Key {
-                name: KeyName::Enter,
+            Operation::Input {
+                action: InputAction::Submit,
+            },
+            Operation::Input {
+                action: InputAction::Clear,
             },
             Operation::Image {
                 batch: None,
@@ -2248,36 +2358,32 @@ mod tests {
     }
 
     #[test]
-    fn submitted_action_is_bound_to_its_ticket_and_uncertainty_requires_local_review() {
-        use crate::protocol::TargetAction::{Clear, Submit};
+    fn submitted_action_is_bound_to_method_and_uncertainty_requires_review() {
+        use crate::protocol::InputAction::{Clear, Submit};
         let (mut ledger, session, target, directory) = fixture();
         let revision = ledger.state().unwrap().state_rev;
         let id = Uuid::new_v4().to_string();
-        let mut old_key = submit(&session, &target, "draft".into());
-        old_key.op = Operation::Key {
-            name: crate::protocol::KeyName::Enter,
-        };
-        assert!(matches!(
-            ledger.submit(&session, &old_key),
-            Err(Error::Protocol("UNSUPPORTED"))
-        ));
+        let mut forged = submit(&session, &target, "draft".into());
+        for action in [Clear, Submit] {
+            forged.op = Operation::Input { action };
+            assert!(matches!(
+                ledger.submit(&session, &forged),
+                Err(Error::Protocol("UNSUPPORTED"))
+            ));
+        }
         let job = ledger
-            .begin_target_action(Submit, &session, id.clone(), "ticket", &revision)
+            .begin_input(Submit, &session, id.clone(), "enter", &revision)
             .unwrap();
-        assert!(matches!(
-            ledger.previous_target_action(Clear, &session, &id, Some("ticket")),
-            Err(Error::Protocol("ID_CONFLICT"))
-        ));
-        assert!(matches!(
-            ledger.previous_target_action(Submit, &session, &id, Some("other")),
-            Err(Error::Protocol("ID_CONFLICT"))
-        ));
-        assert_eq!(
+        assert!(
             ledger
-                .previous_target_action(Submit, &session, &id, Some("ticket"))
-                .unwrap()
-                .unwrap()
-                .st,
+                .begin_input(Clear, &session, id.clone(), "enter", &revision)
+                .is_err()
+        );
+        let current = ledger.query(&session, &id).unwrap().unwrap();
+        assert_eq!(current.action, Some(Submit));
+        assert_eq!(current.method.as_deref(), Some("enter"));
+        assert_eq!(
+            ledger.query(&session, &id).unwrap().unwrap().st,
             State::Executing
         );
         ledger
@@ -2288,13 +2394,28 @@ mod tests {
                 },
             )
             .unwrap();
-        let receipt = ledger
-            .previous_target_action(Submit, &session, &id, Some("ticket"))
-            .unwrap()
-            .unwrap();
+        let receipt = ledger.query(&session, &id).unwrap().unwrap();
         assert_eq!(receipt.st, State::Uncertain);
         assert_eq!(receipt.uncertain_scope, Some(UncertainScope::Global));
         assert!(ledger.review_ticket().unwrap().is_some());
+        // Corrupt scope metadata must not make a submit transferable as a readback-only clear.
+        ledger
+            .database
+            .execute(
+                "UPDATE receipts SET uncertain_scope=NULL WHERE id=?1",
+                [&id],
+            )
+            .unwrap();
+        assert!(matches!(
+            ledger.replace_pair_by_token(
+                session.device(),
+                &[2; 32],
+                &Uuid::new_v4().to_string(),
+                &[3; 32],
+                String::new()
+            ),
+            Err(Error::Protocol("PAIR_REPLACE_BLOCKED"))
+        ));
         drop(ledger);
         std::fs::remove_dir_all(directory).unwrap();
     }

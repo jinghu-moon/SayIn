@@ -13,14 +13,14 @@ class DraftToolsTest {
         assertEquals(expected, ids(normalizeDraftTools(null)))
         assertEquals(expected, ids(normalizeDraftTools("")))
         assertEquals(expected, ids(normalizeDraftTools("   ")))
-        assertEquals(listOf(DraftTool.ClearTarget, DraftTool.SubmitTarget), normalizeDraftTools(null).filterNot { it.visible }.map { it.tool })
+        assertEquals(listOf(DraftTool.ClearInput, DraftTool.SubmitInput), normalizeDraftTools(null).filterNot { it.visible }.map { it.tool })
     }
 
     @Test fun storedOrderAndVisibilityArePreserved() {
         val entries = normalizeDraftTools("clear=1,copy=0,assist=1,image=1,translate=1,polish=1")
         assertEquals(
             listOf("clear", "copy", "assist", "image", "translate", "polish",
-                "send_mode", "engine", "save_phrase", "share", "send_selection", "insert_newline", "select_paragraph", "paste", "clear_target", "submit_target"),
+                "send_mode", "engine", "save_phrase", "share", "send_selection", "insert_newline", "select_paragraph", "paste", "input_clear", "input_submit"),
             ids(entries),
         )
         assertFalse(entries.single { it.tool == DraftTool.Copy }.visible)
@@ -30,7 +30,7 @@ class DraftToolsTest {
         val entries = normalizeDraftTools("bogus=1,clear=1,clear=0,assist=2,image=1")
         assertEquals(
             listOf("clear", "image", "assist", "translate", "polish", "copy",
-                "send_mode", "engine", "save_phrase", "share", "send_selection", "insert_newline", "select_paragraph", "paste", "clear_target", "submit_target"),
+                "send_mode", "engine", "save_phrase", "share", "send_selection", "insert_newline", "select_paragraph", "paste", "input_clear", "input_submit"),
             ids(entries),
         )
         assertTrue("the first occurrence wins", entries.single { it.tool == DraftTool.Clear }.visible)
@@ -41,18 +41,18 @@ class DraftToolsTest {
         val entries = normalizeDraftTools("clear=0,copy=0")
         assertEquals(
             listOf("clear", "copy", "assist", "image", "translate", "polish",
-                "send_mode", "engine", "save_phrase", "share", "send_selection", "insert_newline", "select_paragraph", "paste", "clear_target", "submit_target"),
+                "send_mode", "engine", "save_phrase", "share", "send_selection", "insert_newline", "select_paragraph", "paste", "input_clear", "input_submit"),
             ids(entries),
         )
         assertFalse(entries.single { it.tool == DraftTool.Clear }.visible)
         assertFalse(entries.single { it.tool == DraftTool.Copy }.visible)
-        assertTrue(entries.filter { it.tool !in setOf(DraftTool.Clear, DraftTool.Copy, DraftTool.ClearTarget, DraftTool.SubmitTarget) }.all { it.visible })
+        assertTrue(entries.filter { it.tool !in setOf(DraftTool.Clear, DraftTool.Copy, DraftTool.ClearInput, DraftTool.SubmitInput) }.all { it.visible })
     }
 
     @Test fun entirelyInvalidValueFallsBackToDefaults() {
         val entries = normalizeDraftTools("garbage,,=1,nope=nope")
         assertEquals(DraftTool.entries.map { it.id }, ids(entries))
-        assertEquals(listOf(DraftTool.ClearTarget, DraftTool.SubmitTarget), entries.filterNot { it.visible }.map { it.tool })
+        assertEquals(listOf(DraftTool.ClearInput, DraftTool.SubmitInput), entries.filterNot { it.visible }.map { it.tool })
     }
 
     @Test fun encodeKeepsEveryToolAndRoundTrips() {
@@ -71,13 +71,13 @@ class DraftToolsTest {
             DraftToolEntry(DraftTool.InsertNewline, true),
             DraftToolEntry(DraftTool.SelectParagraph, false),
             DraftToolEntry(DraftTool.Paste, true),
-            DraftToolEntry(DraftTool.ClearTarget, true),
-            DraftToolEntry(DraftTool.SubmitTarget, true),
+            DraftToolEntry(DraftTool.ClearInput, true),
+            DraftToolEntry(DraftTool.SubmitInput, true),
         )
         val encoded = encodeDraftTools(source)
         assertEquals(
             "clear=0,copy=1,assist=0,image=1,translate=0,polish=1," +
-                "send_mode=0,engine=1,save_phrase=0,share=1,send_selection=1,insert_newline=1,select_paragraph=0,paste=1,clear_target=1,submit_target=1",
+                "send_mode=0,engine=1,save_phrase=0,share=1,send_selection=1,insert_newline=1,select_paragraph=0,paste=1,input_clear=1,input_submit=1",
             encoded,
         )
         assertEquals(source, normalizeDraftTools(encoded))
@@ -95,7 +95,7 @@ class DraftToolsTest {
         val moved = moveDraftTool(entries, DraftTool.Clear, DraftTool.Assist)
         assertEquals(
             listOf("clear", "assist", "image", "translate", "polish", "copy",
-                "send_mode", "engine", "save_phrase", "share", "send_selection", "insert_newline", "select_paragraph", "paste", "clear_target", "submit_target"),
+                "send_mode", "engine", "save_phrase", "share", "send_selection", "insert_newline", "select_paragraph", "paste", "input_clear", "input_submit"),
             ids(moved),
         )
         assertTrue(moved.first().visible)
@@ -116,7 +116,7 @@ class DraftToolsTest {
         val entries = normalizeDraftTools(null)
         assertEquals(
             listOf("image", "assist", "translate", "polish", "copy", "clear",
-                "send_mode", "engine", "save_phrase", "share", "send_selection", "insert_newline", "select_paragraph", "paste", "clear_target", "submit_target"),
+                "send_mode", "engine", "save_phrase", "share", "send_selection", "insert_newline", "select_paragraph", "paste", "input_clear", "input_submit"),
             ids(moveDraftTool(entries, DraftTool.Assist, DraftTool.Image)),
         )
         assertEquals(entries, moveDraftTool(entries, DraftTool.Assist, DraftTool.Assist))

@@ -78,69 +78,19 @@ async fn astragram_preflight_uses_the_focused_composer() {
     send(&mut client, json!({"v":3,"t":"hello","name":"Submit preflight","pair_id":paired["pair_id"],"token":paired["token"]})).await;
     let welcome = next(&mut client, "welcome").await;
     let caps = welcome["capabilities"].as_array().unwrap();
-    assert!(caps.contains(&json!("input.submit.v1")));
+    assert!(caps.contains(&json!("input.actions.v1")));
     assert!(!caps.contains(&json!("key_enter")));
     let session = welcome["session_id"].as_str().unwrap();
     query_ready(&mut client, session).await;
-    let id = Uuid::new_v4().to_string();
-    send(
-        &mut client,
-        json!({"v":3,"t":"input.submit.prepare","session_id":session,"ref":id}),
-    )
-    .await;
-    let result = next(&mut client, "input.submit.result").await;
-    assert_eq!(result["ref"], id);
-    if std::env::var_os("SAYIN_TEST_ASTRAGRAM_NONEMPTY").is_some() {
-        assert_eq!(result["status"], "ready", "{result}");
-        assert_eq!(result["application"], "AstraGram");
-        assert!(result.get("text").is_none());
-        let other_id = Uuid::new_v4().to_string();
-        send(&mut client, json!({"v":3,"t":"input.submit","session_id":session,"ref":other_id,"ticket":result["ticket"]})).await;
-        assert_eq!(
-            next(&mut client, "input.submit.result").await["status"],
-            "rejected"
-        );
-        send(&mut client, json!({"v":3,"t":"input.clear","session_id":session,"ref":id,"ticket":result["ticket"]})).await;
-        assert_eq!(
-            next(&mut client, "input.clear.result").await["status"],
-            "rejected"
-        );
-        send(
-            &mut client,
-            json!({"v":3,"t":"input.submit.query","session_id":session,"ref":id}),
-        )
-        .await;
-        assert_eq!(
-            next(&mut client, "input.submit.result").await["status"],
-            "not_found"
-        );
-        if std::env::var_os("SAYIN_TEST_ASTRAGRAM_SEND_ONCE").is_some() {
-            send(&mut client, json!({"v":3,"t":"input.submit","session_id":session,"ref":id,"ticket":result["ticket"]})).await;
-            assert_eq!(
-                next(&mut client, "input.submit.result").await["status"],
-                "executing"
-            );
-            let done = timeout(Duration::from_secs(4), async {
-                loop {
-                    tokio::time::sleep(Duration::from_millis(250)).await;
-                    send(
-                        &mut client,
-                        json!({"v":3,"t":"input.submit.query","session_id":session,"ref":id}),
-                    )
-                    .await;
-                    let receipt = next(&mut client, "input.submit.result").await;
-                    if receipt["status"] != "executing" {
-                        break receipt;
-                    }
-                }
-            })
-            .await
-            .unwrap();
-            assert_eq!(done["status"], "submit_requested_unverified", "{done}");
-        }
-    } else {
-        assert_eq!(result["status"], "already_empty", "{result}");
-        assert!(result.get("ticket").is_none());
+    let (id, result) = prepare_action(&mut client, session, "submit").await;
+    assert_eq!(result["availability"], "ready");
+    assert_eq!(result["application"], "AstraGram");
+    assert_eq!(result["method"], "enter");
+    if std::env::var_os("SAYIN_TEST_ASTRAGRAM_NONEMPTY").is_some()
+        && std::env::var_os("SAYIN_TEST_ASTRAGRAM_SEND_ONCE").is_some()
+    {
+        let done = commit_action(&mut client, session, "submit", &id).await;
+        assert_eq!(done["status"], "requested");
     }
     drop(client);
     service.shutdown().await.unwrap();
@@ -148,23 +98,17 @@ async fn astragram_preflight_uses_the_focused_composer() {
 }
 
 #[tokio::test]
-#[ignore = "requires the foreground PowerShell integration with synthetic, unsubmitted input"]
-async fn clear_target_uses_authenticated_control_and_durable_receipts() {
-    clear_focused_input_over_wss("PowerShell", None, None).await;
-}
-
-#[tokio::test]
 #[ignore = "requires a foreground Edge test profile with a focused synthetic input"]
-async fn clear_target_uses_the_focused_edge_edit() {
+async fn input_action_uses_the_focused_edge_edit() {
     let action = std::env::var("SAYIN_CLEAR_FIXTURE_ACTION").ok();
     let expected = match action.as_deref() {
-        Some("focus" | "edit") => Some("clear_target_changed"),
+        Some("focus" | "edit") => Some("target_changed"),
         // A page that swallows Ctrl+A is selected through the field's own
         // text provider; deletion still requires the verified full selection.
         Some("intercept") => None,
         Some("intercept_delete") => Some("clear_readback_not_empty"),
-        Some("password") => Some("CLEAR_PASSWORD"),
-        Some("read_only") => Some("CLEAR_READ_ONLY"),
+        Some("password") => Some("protected_field"),
+        Some("read_only") => Some("read_only"),
         Some("post_delete_focus") => None,
         Some(other) => panic!("Unknown clear fixture action {other}"),
         None => None,
@@ -174,27 +118,30 @@ async fn clear_target_uses_the_focused_edge_edit() {
 
 #[tokio::test]
 #[ignore = "requires the foreground Notepad3 synthetic-document fixture"]
-async fn clear_target_uses_the_focused_notepad3_document() {
+async fn input_action_uses_the_focused_notepad3_document() {
     let action = std::env::var("SAYIN_CLEAR_FIXTURE_ACTION").ok();
     let expected = match action.as_deref() {
-        Some("focus" | "edit") => Some("clear_target_changed"),
-        Some("read_only") => Some("CLEAR_READ_ONLY"),
-        Some("empty") => Some("CLEAR_ALREADY_EMPTY"),
+        Some("focus" | "edit") => Some("target_changed"),
+        Some("read_only") => Some("read_only"),
+        Some("empty") => Some("clear_no_content"),
         Some(other) => panic!("Unknown clear fixture action {other}"),
         None => None,
     };
     clear_focused_input_over_wss("Notepad3", action.as_deref(), expected).await;
 }
 
-#[path = "support/input_field_target.rs"]
-mod input_field_target;
+#[path = "support/input_action_fixture.rs"]
+mod input_action_fixture;
 
-/// Child-process entry for `generic_input_actions_use_the_focused_field`.
+#[path = "support/input_action_cases.rs"]
+mod input_action_cases;
+
+/// Child-process entry for the generic and P2 desktop input-action scenarios.
 #[test]
-#[ignore = "fixture window process for the generic input-action test"]
+#[ignore = "fixture window process for desktop input-action tests"]
 fn input_field_fixture_target() {
-    if let Some(directory) = std::env::var_os(input_field_target::TARGET_VARIABLE) {
-        input_field_target::run(directory.into());
+    if let Some(directory) = std::env::var_os(input_action_fixture::TARGET_VARIABLE) {
+        input_action_fixture::run(directory.into());
     }
 }
 
@@ -216,10 +163,10 @@ impl FieldFixture {
                 "--nocapture",
                 "--test-threads=1",
             ])
-            .env(input_field_target::TARGET_VARIABLE, &directory)
+            .env(input_action_fixture::TARGET_VARIABLE, &directory)
             .spawn()
             .unwrap();
-        let fixture = Self {
+        let mut fixture = Self {
             child,
             directory,
             step: 0,
@@ -228,10 +175,13 @@ impl FieldFixture {
         fixture
     }
 
-    async fn wait(&self, name: &str, limit: Duration) {
+    async fn wait(&mut self, name: &str, limit: Duration) {
         let path = self.directory.join(name);
         timeout(limit, async {
             while !path.is_file() {
+                if let Some(status) = self.child.try_wait().unwrap() {
+                    panic!("fixture exited before {name}: {status}");
+                }
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         })
@@ -242,7 +192,9 @@ impl FieldFixture {
     /// Focus a fixture control in the foreground. The first step waits for
     /// the window to become foreground, which Windows may require a click for.
     async fn step(&mut self, command: &str) {
-        fs::write(self.directory.join(format!("step-{}", self.step)), command).unwrap();
+        let pending = self.directory.join("command.pending");
+        fs::write(&pending, command).unwrap();
+        fs::rename(pending, self.directory.join(format!("step-{}", self.step))).unwrap();
         let limit = Duration::from_secs(if self.step == 0 { 60 } else { 5 });
         if self.step == 0 {
             println!("Waiting for the SayIn fixture window to be in front; click it if needed.");
@@ -252,14 +204,17 @@ impl FieldFixture {
     }
 
     fn read(&self, name: &str) -> String {
-        fs::read_to_string(self.directory.join(name)).unwrap_or_default()
+        fs::read_to_string(self.directory.join(name))
+            .unwrap_or_else(|e| panic!("fixture {name}: {e}"))
     }
 
     /// Keys reach the window asynchronously after the receipt. Wait briefly
     /// for the published content, then hold it to the expected value.
     async fn expect(&self, name: &str, check: impl Fn(&str) -> bool) {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
-        while !check(&self.read(name)) && tokio::time::Instant::now() < deadline {
+        while !fs::read_to_string(self.directory.join(name)).is_ok_and(|v| check(&v))
+            && tokio::time::Instant::now() < deadline
+        {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         let value = self.read(name);
@@ -283,42 +238,52 @@ impl Drop for FieldFixture {
 }
 
 async fn prepare_action(client: &mut Socket, session: &str, kind: &str) -> (String, Value) {
-    let id = Uuid::new_v4().to_string();
-    send(
-        client,
-        json!({"v":3,"t":format!("input.{kind}.prepare"),"session_id":session,"ref":id}),
-    )
-    .await;
-    let result = next(client, &format!("input.{kind}.result")).await;
-    assert_eq!(result["ref"], id);
-    assert!(result.get("text").is_none(), "{result}");
-    (id, result)
+    inspect_action(client, session, kind, false).await
 }
 
-async fn commit_action(
+async fn inspect_action(
     client: &mut Socket,
     session: &str,
     kind: &str,
-    id: &str,
-    ticket: &Value,
-) -> Value {
-    let result_type = format!("input.{kind}.result");
+    preview: bool,
+) -> (String, Value) {
+    let reference = Uuid::new_v4().to_string();
+    send(client,json!({"v":3,"t":"input.inspect","session_id":session,"ref":reference,"action":kind,"preview":preview})).await;
+    let result = next(client, "input.inspected").await;
+    assert_eq!(result["ref"], reference);
+    assert_eq!(result["action"], kind);
+    assert_eq!(result.get("snapshot").is_some(), preview);
+    assert!(
+        result.get("ticket").is_none()
+            && result.get("text").is_none()
+            && result.get("ttl_ms").is_none()
+    );
+    let id = result["id"].as_str().unwrap_or_default().to_string();
+    if result["availability"] == "blocked" {
+        assert!(result.get("id").is_none())
+    } else {
+        sayin_receiver::protocol::validate_uuid(&id).unwrap();
+        assert_ne!(reference, id);
+    }
+    (id, result)
+}
+
+async fn commit_action(client: &mut Socket, session: &str, kind: &str, id: &str) -> Value {
     send(
         client,
-        json!({"v":3,"t":format!("input.{kind}"),"session_id":session,"ref":id,"ticket":ticket}),
+        json!({"v":3,"t":"input.execute","session_id":session,"id":id}),
     )
     .await;
-    let mut result = next(client, &result_type).await;
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    while result["status"] == "executing" && tokio::time::Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(150)).await;
-        send(
-            client,
-            json!({"v":3,"t":format!("input.{kind}.query"),"session_id":session,"ref":id}),
-        )
-        .await;
-        result = next(client, &result_type).await;
+    let mut result = next(client, "input.result").await;
+    if result["status"] == "executing" {
+        assert_eq!(result["request_rev"], "0");
+        assert_eq!(result["id"], id);
+        result = next(client, "input.result").await;
     }
+    assert_eq!(result["action"], kind);
+    assert_eq!(result["id"], id);
+    assert_eq!(result["request_rev"], "1");
+    assert!(result.get("snapshot").is_none() && result.get("text").is_none());
     result
 }
 
@@ -351,17 +316,73 @@ async fn generic_input_actions_use_the_focused_field() {
     query_ready(&mut client, &session).await;
     let mut fixture = FieldFixture::start().await;
 
+    // First half of a replay test. Only one Enter may reach the disposable
+    // window even when the second execute races the committed terminal result.
+    fixture.step("line once").await;
+    fixture.step("reset-counts").await;
+    let (id, ready) = inspect_action(&mut client, &session, "submit", true).await;
+    assert_eq!(ready["snapshot"]["text"], "once");
+    let execute = json!({"v":3,"t":"input.execute","session_id":session,"id":id});
+    send(&mut client, execute.clone()).await;
+    send(&mut client, execute).await;
+    assert_eq!(
+        next(&mut client, "input.result").await["status"],
+        "executing"
+    );
+    let mut result = next(&mut client, "input.result").await;
+    if result["status"] == "executing" {
+        result = next(&mut client, "input.result").await;
+    }
+    assert_eq!(result["status"], "requested");
+    let (stale, _) = prepare_action(&mut client, &session, "clear").await;
+    drop(client);
+    let mut client = socket(&invitation).await;
+    send(&mut client,json!({"v":3,"t":"hello","name":"Input action fixture","pair_id":paired["pair_id"],"token":paired["token"]})).await;
+    let welcome = next(&mut client, "welcome").await;
+    assert_ne!(welcome["session_id"], session);
+    let session = welcome["session_id"].as_str().unwrap().to_owned();
+    send(
+        &mut client,
+        json!({"v":3,"t":"query","session_id":session,"ref":Uuid::new_v4().to_string(),"ids":[id]}),
+    )
+    .await;
+    result["session_id"] = json!(session);
+    assert_eq!(next(&mut client, "input.result").await, result);
+    next(&mut client, "queried").await;
+    send(
+        &mut client,
+        json!({"v":3,"t":"input.execute","session_id":session,"id":stale}),
+    )
+    .await;
+    assert_eq!(
+        next(&mut client, "input.result").await["reason"],
+        "target_changed"
+    );
+    let observed = fixture.snapshot().await;
+    assert_eq!(observed["keys"]["enter"], 1);
+    assert_eq!(observed["line"], "once");
+    assert!(
+        receiver
+            .history(Default::default())
+            .await
+            .unwrap()
+            .entries
+            .is_empty()
+    );
     // A caret-only custom input: clear keys are sent but cannot be read back.
     fixture.step("canvas hello canvas").await;
     let (id, ready) = prepare_action(&mut client, &session, "clear").await;
-    assert_eq!(ready["status"], "ready", "{ready}");
+    assert_eq!(ready["availability"], "confirm_required");
+    assert_eq!(ready["method"], "keyboard_clear");
+    fixture.expect("canvas.txt", |s| s == "hello canvas").await;
+    assert_eq!(ready["snapshot"], Value::Null);
     assert!(!ready["application"].as_str().unwrap().is_empty());
-    let done = commit_action(&mut client, &session, "clear", &id, &ready["ticket"]).await;
-    assert_eq!(done["status"], "clear_requested_unverified", "{done}");
+    let done = commit_action(&mut client, &session, "clear", &id).await;
+    assert_eq!(done["status"], "requested", "{done}");
     fixture.expect("canvas.txt", str::is_empty).await;
     // A duplicate confirmation returns the durable receipt without new keys.
     fixture.step("canvas kept").await;
-    let again = commit_action(&mut client, &session, "clear", &id, &ready["ticket"]).await;
+    let again = commit_action(&mut client, &session, "clear", &id).await;
     assert_eq!(again, done);
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(fixture.read("canvas.txt"), "kept");
@@ -369,9 +390,9 @@ async fn generic_input_actions_use_the_focused_field() {
     // Enter submits the custom input's own content.
     fixture.step("canvas send me").await;
     let (id, ready) = prepare_action(&mut client, &session, "submit").await;
-    assert_eq!(ready["status"], "ready", "{ready}");
-    let done = commit_action(&mut client, &session, "submit", &id, &ready["ticket"]).await;
-    assert_eq!(done["status"], "submit_requested_unverified", "{done}");
+    assert_eq!(ready["availability"], "ready", "{ready}");
+    let done = commit_action(&mut client, &session, "submit", &id).await;
+    assert_eq!(done["status"], "requested", "{done}");
     fixture
         .expect("events.txt", |events| events == "submit:send me\n")
         .await;
@@ -379,49 +400,53 @@ async fn generic_input_actions_use_the_focused_field() {
     // Moving focus after preflight rejects the action before any key.
     fixture.step("canvas stay").await;
     let (id, ready) = prepare_action(&mut client, &session, "clear").await;
-    assert_eq!(ready["status"], "ready", "{ready}");
+    assert_eq!(ready["availability"], "confirm_required", "{ready}");
     fixture.step("button").await;
-    let done = commit_action(&mut client, &session, "clear", &id, &ready["ticket"]).await;
+    let done = commit_action(&mut client, &session, "clear", &id).await;
     assert_eq!(done["status"], "rejected", "{done}");
-    assert_eq!(done["reason"], "clear_target_changed", "{done}");
+    assert_eq!(done["reason"], "target_changed", "{done}");
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(fixture.read("canvas.txt"), "stay");
 
     // A focused control that is not a text input is refused for both actions.
     for kind in ["clear", "submit"] {
         let (_, refused) = prepare_action(&mut client, &session, kind).await;
-        assert_eq!(refused["status"], "rejected", "{refused}");
-        let reason = format!("{}_NO_INPUT", kind.to_ascii_uppercase());
-        assert_eq!(refused["reason"], reason.as_str(), "{refused}");
-        assert!(refused.get("ticket").is_none());
+        assert_eq!(refused["availability"], "blocked", "{refused}");
+        assert_eq!(refused["reason"], "no_input", "{refused}");
+        assert!(refused.get("id").is_none());
     }
 
     // A readable EDIT keeps the verified path: selection check and read-back.
     fixture.step("line edit draft").await;
     let (id, ready) = prepare_action(&mut client, &session, "clear").await;
-    assert_eq!(ready["status"], "ready", "{ready}");
-    let done = commit_action(&mut client, &session, "clear", &id, &ready["ticket"]).await;
+    assert_eq!(ready["availability"], "ready", "{ready}");
+    let done = commit_action(&mut client, &session, "clear", &id).await;
     assert_eq!(done["status"], "cleared", "{done}");
     fixture.expect("line.txt", str::is_empty).await;
-    let (_, empty) = prepare_action(&mut client, &session, "clear").await;
-    assert_eq!(empty["status"], "already_empty", "{empty}");
+    let (empty_id, empty) = prepare_action(&mut client, &session, "clear").await;
+    assert_eq!(empty["availability"], "ready", "{empty}");
+    assert_eq!(empty["method"], "native_replace");
+    let no_op = commit_action(&mut client, &session, "clear", &empty_id).await;
+    assert_eq!(no_op["status"], "rejected");
+    assert_eq!(no_op["reason"], "clear_no_content");
+    fixture.expect("line.txt", str::is_empty).await;
 
     // Editing a readable field after preflight rejects the submission.
     fixture.step("line first").await;
     let (id, ready) = prepare_action(&mut client, &session, "submit").await;
-    assert_eq!(ready["status"], "ready", "{ready}");
+    assert_eq!(ready["availability"], "ready", "{ready}");
     fixture.step("set-line second").await;
-    let done = commit_action(&mut client, &session, "submit", &id, &ready["ticket"]).await;
+    let done = commit_action(&mut client, &session, "submit", &id).await;
     assert_eq!(done["status"], "rejected", "{done}");
-    assert_eq!(done["reason"], "submit_target_changed", "{done}");
+    assert_eq!(done["reason"], "target_changed", "{done}");
 
     // In a multiline editor, Enter is the application's newline: the receipt
     // still claims only that the key was sent.
     fixture.step("notes body").await;
     let (id, ready) = prepare_action(&mut client, &session, "submit").await;
-    assert_eq!(ready["status"], "ready", "{ready}");
-    let done = commit_action(&mut client, &session, "submit", &id, &ready["ticket"]).await;
-    assert_eq!(done["status"], "submit_requested_unverified", "{done}");
+    assert_eq!(ready["availability"], "ready", "{ready}");
+    let done = commit_action(&mut client, &session, "submit", &id).await;
+    assert_eq!(done["status"], "requested", "{done}");
     fixture
         .expect("notes.txt", |notes| notes.contains("\r\n"))
         .await;
@@ -442,6 +467,13 @@ async fn clear_focused_input_over_wss(
     expected: Option<&str>,
 ) {
     use sayin_receiver::windows_input::NativeInput;
+    let check_fixture = || {
+        if let Ok(expected) = std::env::var("SAYIN_CLEAR_FIXTURE_HWND") {
+            // SAFETY: When automated, only target the launched synthetic window.
+            let active = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+            assert_eq!(active.0 as usize, expected.parse::<usize>().unwrap());
+        }
+    };
 
     let directory = Directory::new();
     let receiver =
@@ -464,31 +496,24 @@ async fn clear_focused_input_over_wss(
         welcome["capabilities"]
             .as_array()
             .unwrap()
-            .contains(&json!("input.clear.v1"))
+            .contains(&json!("input.actions.v1"))
     );
     let session = welcome["session_id"].as_str().unwrap();
     query_ready(&mut client, session).await;
-    let id = Uuid::new_v4().to_string();
-    send(
-        &mut client,
-        json!({"v":3,"t":"input.clear.prepare","session_id":session,"ref":id}),
-    )
-    .await;
-    let ready = next(&mut client, "input.clear.result").await;
-    if matches!(action, Some("password" | "read_only" | "empty")) {
-        let status = if action == Some("empty") {
-            "already_empty"
-        } else {
-            "rejected"
-        };
-        assert_eq!(ready["status"], status, "{ready}");
+    check_fixture();
+    let (id, ready) = inspect_action(&mut client, session, "clear", true).await;
+    if matches!(action, Some("password" | "read_only")) {
+        assert_eq!(ready["availability"], "blocked");
+        if action == Some("password") {
+            assert_eq!(ready["snapshot"], json!({"kind":"password"}));
+        }
         assert_eq!(ready["reason"], expected.unwrap(), "{ready}");
         drop(client);
         service.shutdown().await.unwrap();
         receiver.shutdown().await.unwrap();
         return;
     }
-    assert_eq!(ready["status"], "ready", "{ready}");
+    assert_eq!(ready["availability"], "ready", "{ready}");
     assert_eq!(ready["application"], application);
     assert!(ready.get("text").is_none());
     if matches!(action, Some("focus" | "edit")) {
@@ -502,18 +527,16 @@ async fn clear_focused_input_over_wss(
         .await
         .unwrap();
     }
-    let commit =
-        json!({"v":3,"t":"input.clear","session_id":session,"ref":id,"ticket":ready["ticket"]});
+    if action != Some("focus") {
+        check_fixture();
+    }
+    let commit = json!({"v":3,"t":"input.execute","session_id":session,"id":id});
     send(&mut client, commit.clone()).await;
-    let executing = next(&mut client, "input.clear.result").await;
-    assert_eq!(executing["status"], "executing", "{executing}");
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    send(
-        &mut client,
-        json!({"v":3,"t":"input.clear.query","session_id":session,"ref":id}),
-    )
-    .await;
-    let cleared = next(&mut client, "input.clear.result").await;
+    let executing = next(&mut client, "input.result").await;
+    assert_eq!(executing["status"], "executing");
+    let cleared = next(&mut client, "input.result").await;
+    assert_eq!(cleared["method"], ready["method"]);
+    assert_eq!(cleared["request_rev"], "1");
     if let Some(reason) = expected {
         let status = if action == Some("intercept_delete") {
             "uncertain"
@@ -526,7 +549,7 @@ async fn clear_focused_input_over_wss(
         assert_eq!(cleared["status"], "cleared", "{cleared}");
     }
     send(&mut client, commit).await;
-    assert_eq!(next(&mut client, "input.clear.result").await, cleared);
+    assert_eq!(next(&mut client, "input.result").await, cleared);
     if action == Some("intercept_delete") {
         let snapshot = receiver.snapshot().await.unwrap();
         assert!(!snapshot.control.paused);
@@ -534,11 +557,11 @@ async fn clear_focused_input_over_wss(
         assert!(receiver.review_history().await.unwrap().is_none());
         send(
             &mut client,
-            json!({"v":3,"t":"input.clear.query","session_id":session,"ref":id}),
+            json!({"v":3,"t":"query","session_id":session,"ref":Uuid::new_v4().to_string(),"ids":[id]}),
         )
         .await;
         assert_eq!(
-            next(&mut client, "input.clear.result").await["status"],
+            next(&mut client, "input.result").await["status"],
             "uncertain"
         );
     }
@@ -1209,22 +1232,53 @@ async fn code_and_qr_bootstrap_reach_pinned_tls_local_approval_and_durable_submi
             .unwrap()
             .contains(&json!("key_enter"))
     );
-    let key_id = Uuid::new_v4().to_string();
-    send(&mut socket, json!({"v":3,"t":"submit","session_id":session,"id":key_id,"target":target,"op":{"kind":"key","name":"enter"}})).await;
-    let rejected = next(&mut socket, "err").await;
-    assert_eq!(rejected["ref"], key_id);
-    assert_eq!(rejected["code"], "UNSUPPORTED");
+    // Neither arbitrary keys nor the internal action type can be decoded as
+    // ordinary submissions. Both must fail before a receipt can be created.
+    for op in [
+        json!({"kind":"key","name":"enter"}),
+        json!({"kind":"input","action":"submit"}),
+    ] {
+        let key_id = Uuid::new_v4().to_string();
+        send(
+            &mut socket,
+            json!({"v":3,"t":"submit","session_id":session,"id":key_id,"target":target,"op":op}),
+        )
+        .await;
+        let rejected = next(&mut socket, "err").await;
+        assert_eq!(rejected["ref"], key_id);
+        assert_eq!(rejected["code"], "INVALID_REQUEST");
+    }
     let ref_id = Uuid::new_v4().to_string();
-    let ticket = Uuid::new_v4().to_string();
+    for extra in [
+        json!({"action":"submit"}),
+        json!({"method":"enter"}),
+        json!({"ticket":"obsolete"}),
+    ] {
+        let mut frame = json!({"v":3,"t":"input.execute","session_id":session,"id":ref_id});
+        frame
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        send(&mut socket, frame).await;
+        assert_eq!(next(&mut socket, "err").await["code"], "INVALID_REQUEST");
+    }
     send(
         &mut socket,
-        json!({"v":3,"t":"input.submit","session_id":session,"ref":ref_id,"ticket":ticket}),
+        json!({"v":3,"t":"input.submit.prepare","session_id":session,"ref":ref_id}),
     )
     .await;
-    let rejected = next(&mut socket, "input.submit.result").await;
+    assert_eq!(next(&mut socket, "err").await["code"], "UNSUPPORTED");
+    send(
+        &mut socket,
+        json!({"v":3,"t":"input.execute","session_id":session,"id":ref_id}),
+    )
+    .await;
+    let rejected = next(&mut socket, "input.result").await;
+    assert_eq!(rejected["id"], ref_id);
     assert_eq!(rejected["status"], "rejected");
-    assert_eq!(rejected["ref"], ref_id);
     assert_eq!(calls.load(Ordering::SeqCst), 0);
+    // Let the 10/s control rate limit replenish after malformed frame tests.
+    tokio::time::sleep(Duration::from_millis(600)).await;
     let missing = Uuid::new_v4().to_string();
     let missing_ref = Uuid::new_v4().to_string();
     send(

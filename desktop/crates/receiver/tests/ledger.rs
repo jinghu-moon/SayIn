@@ -1301,6 +1301,7 @@ fn schema_seven_upgrade_preserves_pair_receipt_history_and_deduplication() {
              ALTER TABLE pairs RENAME TO devices;
              ALTER TABLE receipts DROP COLUMN request_rev;
              ALTER TABLE receipts DROP COLUMN execution_stage;
+             ALTER TABLE receipts DROP COLUMN action_kind;
              ALTER TABLE receipts DROP COLUMN confirmed;
              DROP INDEX uncertain_windows;
              DROP INDEX uncertain_receipts;
@@ -1421,7 +1422,7 @@ fn schema_seven_upgrade_preserves_pair_receipt_history_and_deduplication() {
         let installed: u32 = database
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(installed, 7);
+        assert_eq!(installed, 8);
         let counts = database
             .query_row(
                 "SELECT receipt_count,cancel_count,pending_count FROM pairs WHERE id=?1",
@@ -2223,7 +2224,7 @@ fn new_ledger_creates_schema_seven_with_pair_key_and_execution_fields() {
     let version: u32 = db
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 7);
+    assert_eq!(version, 8);
     let row: (String, i64, Option<String>, Option<i64>, Option<String>, Option<i64>) = db.query_row(
         "SELECT pair_id,request_rev,execution_stage,confirmed,uncertain_scope,hold_expires_at FROM receipts WHERE id=?1",
         [&message.id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?))

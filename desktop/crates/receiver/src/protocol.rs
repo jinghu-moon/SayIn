@@ -1,4 +1,4 @@
-//! Strict v2 decoding and immutable payload normalization.
+//! Strict v3 decoding and immutable payload normalization.
 use crate::{Error, Result};
 use serde::{
     Deserialize, Serialize,
@@ -25,9 +25,6 @@ pub enum Operation {
         text: String,
         application: String,
     },
-    Key {
-        name: KeyName,
-    },
     Image {
         image: crate::images::ImageReference,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -37,10 +34,11 @@ pub enum Operation {
     ImageBatchFinish {
         batch: ImageBatch,
     },
-    #[serde(rename = "clear_target")]
-    ClearTarget,
-    #[serde(rename = "submit_target")]
-    SubmitTarget,
+    /// Internal execution only. Cannot be supplied in a submit frame.
+    #[serde(skip)]
+    Input {
+        action: InputAction,
+    },
 }
 
 pub const MAX_IMAGE_BATCH_SIZE: usize = 10;
@@ -70,35 +68,19 @@ impl ImageBatch {
     }
 }
 
-/// Clear keys reached a focused field whose content cannot be read back.
-pub const CLEAR_UNVERIFIED_METHOD: &str = "clear_target_unverified";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TargetAction {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InputAction {
     Clear,
     Submit,
 }
 
-impl TargetAction {
-    pub(crate) fn operation(self) -> Operation {
+impl InputAction {
+    pub(crate) fn key(self) -> &'static str {
         match self {
-            Self::Clear => Operation::ClearTarget,
-            Self::Submit => Operation::SubmitTarget,
+            Self::Clear => "clear",
+            Self::Submit => "submit",
         }
-    }
-
-    /// Method recorded when the action begins. Clear and submit results keep
-    /// it, except an unverifiable clear, which records its own method.
-    pub(crate) fn method(self) -> &'static str {
-        match self {
-            Self::Clear => "clear_target",
-            Self::Submit => "submit_target",
-        }
-    }
-
-    /// Whether a receipt method belongs to this action.
-    pub fn owns(self, method: &str) -> bool {
-        method == self.method() || (self == Self::Clear && method == CLEAR_UNVERIFIED_METHOD)
     }
 }
 
@@ -109,12 +91,6 @@ pub enum TextSource {
     Asr,
     Manual,
     Favorite,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum KeyName {
-    Enter,
 }
 
 impl Operation {
@@ -137,6 +113,9 @@ impl Operation {
         self.text().map_or(0, str::len)
     }
     pub fn validate(&self) -> Result<()> {
+        if matches!(self, Self::Input { .. }) {
+            return Err(Error::Protocol("UNSUPPORTED"));
+        }
         if let Some(batch) = self.image_batch() {
             batch.validate()?;
         }
@@ -200,7 +179,7 @@ pub struct Submit {
 impl Submit {
     pub fn new(session_id: String, id: String, target: String, op: Operation) -> Self {
         Self {
-            v: 2,
+            v: 3,
             t: "submit".into(),
             session_id,
             id,
@@ -210,7 +189,7 @@ impl Submit {
     }
 
     pub fn validate(&self) -> Result<()> {
-        if self.v != 2 || self.t != "submit" {
+        if self.v != 3 || self.t != "submit" {
             return Err(Error::Protocol("VERSION_OR_OPERATION"));
         }
         validate_uuid(&self.id)?;
@@ -373,6 +352,8 @@ impl State {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Receipt {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<InputAction>,
     pub id: String,
     pub order: String,
     pub st: State,

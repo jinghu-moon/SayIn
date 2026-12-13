@@ -3,25 +3,19 @@ pub mod application_icon;
 pub mod application_name;
 pub mod gate;
 pub mod images;
+#[cfg(windows)]
+pub mod input_action;
 pub mod ledger;
 pub mod protocol;
 pub mod protocol_v3;
 #[cfg(windows)]
-mod windows_clear;
-#[cfg(windows)]
-mod windows_clear_edit;
-#[cfg(windows)]
-mod windows_clear_scintilla;
+mod windows;
 #[cfg(windows)]
 pub mod windows_clipboard;
 #[cfg(windows)]
 pub mod windows_delivery;
 #[cfg(windows)]
-mod windows_field;
-#[cfg(windows)]
 pub mod windows_input;
-#[cfg(windows)]
-mod windows_submit;
 pub mod worker;
 
 #[derive(Debug, thiserror::Error)]

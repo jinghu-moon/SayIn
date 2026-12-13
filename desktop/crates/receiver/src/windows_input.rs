@@ -7,6 +7,7 @@ use crate::{
     protocol::{
         IMAGE_PATH_METHOD, IMAGE_SAVED_METHOD, ImageBatch, MAX_IMAGE_BATCH_SIZE, Operation,
     },
+    windows::keyboard::{keyboard, releases, send, shortcut},
     windows_delivery::{ImageDeliveryMode, SharedDeliverySettings},
     worker::InputAdapter,
 };
@@ -44,9 +45,7 @@ use windows::{
         },
         UI::{
             Input::KeyboardAndMouse::{
-                GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
-                KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN,
-                VK_SHIFT,
+                GetAsyncKeyState, INPUT, INPUT_0, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
             },
             WindowsAndMessaging::{
                 GUITHREADINFO, GetForegroundWindow, GetGUIThreadInfo, GetWindowTextW,
@@ -325,7 +324,15 @@ impl NativeInput {
     }
 }
 
-pub(crate) fn focused_control((window, process, _, _): (usize, u32, u64, u32)) -> Result<usize> {
+pub(crate) fn focused_control(window: (usize, u32, u64, u32)) -> Result<usize> {
+    let (focus, owner) = focus_owner(window.0)?;
+    if owner != window.1 {
+        return Err(Error::Protocol("FOCUS_CHANGED"));
+    }
+    Ok(focus)
+}
+
+pub(crate) fn focus_owner(window: usize) -> Result<(usize, u32)> {
     // SAFETY: Query the target GUI thread and check the returned HWND's process.
     unsafe {
         let mut info = GUITHREADINFO {
@@ -341,11 +348,37 @@ pub(crate) fn focused_control((window, process, _, _): (usize, u32, u64, u32)) -
         if info.hwndActive.0 as usize != window
             || info.hwndFocus.0.is_null()
             || GetWindowThreadProcessId(info.hwndFocus, Some(&mut owner)) == 0
-            || owner != process
+            || owner == 0
         {
             return Err(Error::Protocol("FOCUS_CHANGED"));
         }
-        Ok(info.hwndFocus.0 as usize)
+        Ok((info.hwndFocus.0 as usize, owner))
+    }
+}
+
+/// A hosted input can be owned by a different process. Require the same
+/// session and integrity checks as the foreground process, and bind its birth time.
+pub(crate) fn input_process(process: u32, session: u32) -> Result<u64> {
+    // SAFETY: Query-only process handle, closed on every result path.
+    unsafe {
+        let mut target_session = 0;
+        ProcessIdToSessionId(process, &mut target_session).map_err(platform)?;
+        if target_session != session || process == GetCurrentProcessId() {
+            return Err(Error::Protocol("SESSION_CHANGED"));
+        }
+        let handle =
+            OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process).map_err(platform)?;
+        let result = (|| {
+            if !input_integrity_allows(
+                process_integrity(GetCurrentProcess())?,
+                process_integrity(handle)?,
+            ) {
+                return Err(Error::Protocol("ELEVATED_TARGET"));
+            }
+            process_creation(handle)
+        })();
+        let _ = CloseHandle(handle);
+        result
     }
 }
 
@@ -624,34 +657,6 @@ fn session_is_active(session: u32) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn keyboard(code: u16, unicode: bool, up: bool) -> INPUT {
-    let flags = if unicode {
-        KEYEVENTF_UNICODE
-    } else {
-        Default::default()
-    } | if up {
-        KEYEVENTF_KEYUP
-    } else {
-        Default::default()
-    };
-    INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: if unicode {
-                    VIRTUAL_KEY(0)
-                } else {
-                    VIRTUAL_KEY(code)
-                },
-                wScan: if unicode { code } else { 0 },
-                dwFlags: flags,
-                time: 0,
-                dwExtraInfo: 0,
-            },
-        },
-    }
-}
-
 fn events(operation: &Operation) -> Vec<INPUT> {
     match operation {
         Operation::Text { text, .. } | Operation::AutoText { text, .. } => text
@@ -659,37 +664,16 @@ fn events(operation: &Operation) -> Vec<INPUT> {
             .flat_map(|code| [keyboard(code, true, false), keyboard(code, true, true)])
             .collect(),
         Operation::Image { .. } => paste_events(),
-        Operation::Key { .. }
-        | Operation::ClearTarget
-        | Operation::SubmitTarget
-        | Operation::ImageBatchFinish { .. } => Vec::new(),
+        Operation::Input { .. } | Operation::ImageBatchFinish { .. } => Vec::new(),
     }
 }
 
 fn paste_events() -> Vec<INPUT> {
-    vec![
-        keyboard(VK_CONTROL.0, false, false),
-        keyboard(0x56, false, false),
-        keyboard(0x56, false, true),
-        keyboard(VK_CONTROL.0, false, true),
-    ]
-}
-
-/// Only release keys still down in the accepted prefix of our Ctrl+V batch.
-/// Never submit another key-down or release a key we did not press.
-fn paste_release_events(inserted: usize) -> Vec<INPUT> {
-    match inserted {
-        1 | 3 => vec![keyboard(VK_CONTROL.0, false, true)],
-        2 => vec![
-            keyboard(0x56, false, true),
-            keyboard(VK_CONTROL.0, false, true),
-        ],
-        _ => Vec::new(),
-    }
+    shortcut(0x56).to_vec()
 }
 
 impl InputAdapter for NativeInput {
-    fn supports_clear_target(&self) -> bool {
+    fn supports_input_actions(&self) -> bool {
         true
     }
 
@@ -715,10 +699,7 @@ impl InputAdapter for NativeInput {
         self.application = None;
         self.image = None;
         self.paste_focus = None;
-        if matches!(
-            job.operation(),
-            Operation::Key { .. } | Operation::ClearTarget | Operation::SubmitTarget
-        ) {
+        if matches!(job.operation(), Operation::Input { .. }) {
             return Err("unsupported");
         }
         let image = if let Operation::Image { image, .. } = job.operation() {
@@ -1008,9 +989,7 @@ impl InputAdapter for NativeInput {
             };
         }
         InputTiming::mark(&mut timing, "send_guard");
-        // SAFETY: A bounded initialized INPUT array is passed with the exact
-        // native structure size. Text is submitted literally or via the guarded clipboard.
-        let inserted = unsafe { SendInput(&events, std::mem::size_of::<INPUT>() as i32) } as usize;
+        let inserted = send(&events);
         InputTiming::mark(&mut timing, "send_input");
         let count = events.len();
         // Clear scans containing the transient plaintext after the native call.
@@ -1032,10 +1011,7 @@ impl InputAdapter for NativeInput {
             fast_paste && published.as_ref().is_some_and(|value| !value.unchanged());
         if inserted != count || !same_target || clipboard_changed {
             if published.is_some() && inserted < count {
-                let release = paste_release_events(inserted);
-                unsafe {
-                    SendInput(&release, std::mem::size_of::<INPUT>() as i32);
-                }
+                send(releases(&shortcut(0x56), inserted));
             }
             if !fast_paste && same_target && matches!(job.operation(), Operation::Text { .. }) {
                 return InputOutcome::PartialUnicode;
@@ -1070,14 +1046,11 @@ fn preflight_reason(error: Error) -> &'static str {
     }
 }
 
-pub(crate) fn application_at(
-    identity: (usize, u32, u64, u32),
-) -> Result<crate::history::TargetApplication> {
-    // SAFETY: Bounded query buffers, owned process handle, no cross-process text
-    // messaging. Metadata is accepted only while the validated identity matches.
+pub(crate) fn executable_path(pid: u32) -> Result<String> {
+    // SAFETY: Bounded query buffer, owned process handle.
     unsafe {
         let process =
-            OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, identity.1).map_err(platform)?;
+            OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).map_err(platform)?;
         let mut path = vec![0u16; 32768];
         let mut length = path.len() as u32;
         let result = QueryFullProcessImageNameW(
@@ -1088,9 +1061,18 @@ pub(crate) fn application_at(
         );
         let _ = CloseHandle(process);
         result.map_err(platform)?;
+        Ok(String::from_utf16_lossy(&path[..length as usize]))
+    }
+}
+
+pub(crate) fn application_at(
+    identity: (usize, u32, u64, u32),
+) -> Result<crate::history::TargetApplication> {
+    let executable = executable_path(identity.1)?;
+    // SAFETY: Bounded title query, checked again against the captured window.
+    unsafe {
         let mut title = [0u16; 1024];
         let count = GetWindowTextW(HWND(identity.0 as *mut _), &mut title).max(0) as usize;
-        let executable = String::from_utf16_lossy(&path[..length as usize]);
         let display =
             crate::application_icon::ApplicationDisplay::capture(std::path::Path::new(&executable));
         if foreground()? != identity {
@@ -1143,7 +1125,9 @@ mod tests {
             (3, vec![VK_CONTROL.0]),
             (4, vec![]),
         ] {
-            let release = paste_release_events(inserted);
+            use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT_KEYBOARD, KEYEVENTF_KEYUP};
+            let chord = shortcut(0x56);
+            let release = releases(&chord, inserted);
             let codes = release
                 .iter()
                 .map(|event| {
@@ -1251,7 +1235,13 @@ mod tests {
                 assert_eq!(pair[0].Anonymous.ki.wScan, code);
                 assert_eq!(pair[1].Anonymous.ki.wScan, code);
                 assert_eq!(pair[0].Anonymous.ki.wVk.0, 0);
-                assert!(pair[1].Anonymous.ki.dwFlags.contains(KEYEVENTF_KEYUP));
+                assert!(
+                    pair[1]
+                        .Anonymous
+                        .ki
+                        .dwFlags
+                        .contains(windows::Win32::UI::Input::KeyboardAndMouse::KEYEVENTF_KEYUP)
+                );
             }
         }
     }

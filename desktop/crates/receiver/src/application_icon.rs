@@ -16,24 +16,30 @@ pub struct ApplicationDisplay {
 }
 
 impl ApplicationDisplay {
-    pub fn capture(path: &Path) -> Option<Self> {
+    pub(crate) fn capture_name(path: &Path) -> Option<String> {
         let name = crate::application_name::display_name(path).or_else(|| {
             path.file_stem()?
                 .to_str()
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)
         })?;
+        Self::valid_name(&name).then_some(name)
+    }
+
+    pub fn capture(path: &Path) -> Option<Self> {
         let display = Self {
-            name,
+            name: Self::capture_name(path)?,
             icon_webp: webp(path),
         };
         display.valid().then_some(display)
     }
 
+    fn valid_name(name: &str) -> bool {
+        !name.trim().is_empty() && name.chars().count() <= 96 && !name.chars().any(char::is_control)
+    }
+
     pub fn valid(&self) -> bool {
-        !self.name.trim().is_empty()
-            && self.name.chars().count() <= 96
-            && !self.name.chars().any(char::is_control)
+        Self::valid_name(&self.name)
             && self.icon_webp.as_ref().is_none_or(|bytes| {
                 bytes.len() <= MAX_ICON_BYTES
                     && image::ImageReader::new(std::io::Cursor::new(bytes))

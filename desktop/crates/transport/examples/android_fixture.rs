@@ -196,6 +196,7 @@ struct NativeFixture {
     benchmark: bool,
     expected_text: Option<&'static str>,
     fast_paste: bool,
+    uses_clipboard: bool,
     image_then_text: bool,
     path_receipt: bool,
     two_phones: bool,
@@ -261,9 +262,7 @@ impl InputAdapter for NativeFixture {
                 reason: "fixture_not_foreground",
             };
         }
-        if (self.fast_paste || self.image_then_text || self.path_receipt)
-            && !fixture_clipboard(false).unwrap_or(false)
-        {
+        if self.uses_clipboard && !fixture_clipboard(false).unwrap_or(false) {
             return InputOutcome::Failed {
                 reason: "fixture_clipboard_in_use",
             };
@@ -599,18 +598,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if (long_text && !native_text) || (fast_paste && !long_text) {
         return Err("Fast paste requires a disposable native long-text target".into());
     }
-    if fast_paste && !fixture_clipboard(false)? {
-        return Err("Fast-paste verification needs an empty system clipboard".into());
-    }
     let image_then_text = std::env::args().any(|arg| arg == "--image-then-text");
     let path_receipt = std::env::args().any(|arg| arg == "--image-path-receipt");
-    if image_then_text && (native_text || path_receipt || !fixture_clipboard(false)?) {
-        return Err("Mixed native verification needs RichEdit and an empty clipboard".into());
+    if image_then_text && (native_text || path_receipt) {
+        return Err("Mixed native verification needs RichEdit".into());
     }
     let expected_text =
         (native_text || image_then_text).then_some(if long_text { LONG_TEXT } else { SHORT_TEXT });
     let disposable =
         native_text || image_then_text || std::env::args().any(|arg| arg == "--native-target");
+    let uses_clipboard = disposable && (!native_text || fast_paste || path_receipt);
+    if uses_clipboard && !fixture_clipboard(false)? {
+        return Err("Native clipboard verification needs an empty clipboard".into());
+    }
     let benchmark = std::env::args().any(|arg| arg == "--benchmark");
     if (disposable && benchmark) || receipt_budget {
         log::set_logger(&RegistrationLog).map_err(|_| "registration logger already set")?;
@@ -689,6 +689,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             benchmark,
             expected_text,
             fast_paste,
+            uses_clipboard,
             image_then_text,
             path_receipt,
             two_phones,
@@ -949,7 +950,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     service.shutdown().await?;
-    let clipboard_cleanup = if fast_paste || image_then_text || disposable && path_receipt {
+    let clipboard_cleanup = if uses_clipboard {
         fixture_clipboard(true).map(|_| ())
     } else {
         Ok(())
