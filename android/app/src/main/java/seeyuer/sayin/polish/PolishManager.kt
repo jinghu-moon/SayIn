@@ -18,6 +18,7 @@ import seeyuer.sayin.config.PolishPreferences
 import seeyuer.sayin.config.PolishProfile
 import seeyuer.sayin.config.ServiceAccount
 import seeyuer.sayin.config.ServiceSecret
+import seeyuer.sayin.config.allowsDeepSeekAsr
 import seeyuer.sayin.config.canonicalPolishUrl
 import seeyuer.sayin.config.updateCore
 import seeyuer.sayin.config.userConfiguration
@@ -259,8 +260,11 @@ internal class PolishManager(context: Context, private val scope: CoroutineScope
             val compatible = translation.accounts.filter { (provider, id) ->
                 id != account.id || provider.endpoint(account.polishConfig(profile, eligibilityOnly = true)) != null
             }
+            val asr = current.core.asr
+            val asrAccounts = if (scope.allowsDeepSeekAsr) asr.accounts else asr.accounts.filterValues { it != account.id }
             current.copy(
-                core = current.core.copy(polish = preferences, translation = translation.copy(accounts = compatible)),
+                core = current.core.copy(polish = preferences, translation = translation.copy(accounts = compatible),
+                    asr = asr.copy(accounts = asrAccounts)),
                 accounts = current.accounts.filterNot { it.id == account.id } + account,
             )
         }
@@ -274,8 +278,10 @@ internal class PolishManager(context: Context, private val scope: CoroutineScope
             val preferences = before.copy(profiles = before.profiles.filterNot { it.accountId == id },
                 activeId = active, auto = before.auto && active != null)
             val translation = current.core.translation
+            val asr = current.core.asr
             current.copy(
-                core = current.core.copy(polish = preferences, translation = translation.copy(accounts = translation.accounts.filterValues { it != id })),
+                core = current.core.copy(polish = preferences, translation = translation.copy(accounts = translation.accounts.filterValues { it != id }),
+                    asr = asr.copy(accounts = asr.accounts.filterValues { it != id })),
                 accounts = current.accounts.filterNot { it.id == id },
             )
         }

@@ -17,6 +17,9 @@
 - [P0、P1 升级前基线](108-desktop-input-actions-baseline.md) · [P2 缺陷复现](109-desktop-input-actions-p2.md)
 - [P3 焦点和 UIA](110-desktop-input-actions-p3.md) · [P4 快照和内嵌对象](111-desktop-input-actions-p4.md) · [P5 清空和提交](112-desktop-input-actions-p5.md) · [P6 终端](113-desktop-input-actions-p6.md)
 - [P7 协议与账本](114-desktop-input-actions-p7.md) · [P8 手机弹窗](115-desktop-input-actions-p8.md) · [P9 双端回归](116-desktop-input-actions-p9.md) · [P10 交付](117-desktop-input-actions-p10.md)
+- [终端当前行清除与 Codex 验证](118-terminal-line-clear.md)
+- [Edge 中文上屏后的提交与清空共用核对规则](119-input-ime-review.md)
+- [清空和提交弹窗的图标来源及真机验证](120-input-action-icons.md)
 
 ------
 
@@ -875,7 +878,7 @@ enum FocusedInputSnapshot {
 | `Readable`    | 检测到正文或内嵌对象                   | 正文预览、对象胶囊 |
 | `Empty`       | 已读取到的编辑范围没有文字或可识别对象 | 未检测到文字内容   |
 | `Password`    | 已识别为密码输入框                     | 锁图标、内容已隐藏 |
-| `Unavailable` | 无法可靠获取正文、超时、终端等         | 暂无法预览当前内容 |
+| `Unavailable` | 无法可靠获取正文、超时、终端等         | 普通输入框提示无法预览，终端省略预览卡 |
 
 ### 纯图片必须属于 Readable
 
@@ -1433,10 +1436,7 @@ Windows Terminal 负责显示和输入事件转发。
 }
 ```
 
-手机显示：
-
-> 暂无法预览当前内容
->  请在电脑上核对终端中的命令。
+手机端的终端弹窗省略预览卡和「不再询问」行。提交时提醒用户先在电脑上核对命令，清空时显示所选按键及影响。两种操作都需当次确认。
 
 不读取终端滚屏，也不通过最后一行、提示符正则表达式等方式猜测当前命令。
 
@@ -1497,7 +1497,7 @@ PowerShell PSReadLine 的 Windows 编辑模式中，默认 Escape 绑定 `Revert
 
 #### 普通无脚本模式
 
-对于能够绑定具体输入表面的终端，在清空弹窗中提供明确的单次 Esc 操作。
+对于能够绑定具体输入表面的终端，普通命令行默认一次 Esc。需要编辑当前行时，可在分段器选择「清除当前行」，本次改用 End → Ctrl+U。明确的 Codex 标识可以预选清行，隐藏标题时仍可手动选择。两种方式互斥，只有点「清空」才执行，不能自动依次尝试。
 
 例如：
 
@@ -1505,7 +1505,7 @@ PowerShell PSReadLine 的 Windows 编辑模式中，默认 Escape 绑定 `Revert
 >  Windows Terminal
 >  将按一次 Esc，可能清除当前命令或退出当前操作。
 
-确认按钮显示「按下 Esc」。
+确认按钮统一显示「清空」。弹窗说明展示本次操作将使用的按键。End → Ctrl+U 在 Codex 默认编辑状态下只覆盖当前逻辑行，位于空行时可能合并到上一行。
 
 特点：
 
@@ -1546,9 +1546,11 @@ PowerShell PSReadLine 的 Windows 编辑模式中，默认 Escape 绑定 `Revert
 
 弹窗文案建议：
 
-> **执行当前终端输入？**
->  Windows Terminal
->  将按下回车，可能立即执行命令。
+> **提交终端输入**　Windows Terminal
+>
+> 请先在电脑上核对当前命令。
+>
+> 按下回车可能立即执行命令。
 
 确认按钮为「按下回车」。
 
@@ -1576,13 +1578,15 @@ PowerShell PSReadLine 的 Windows 编辑模式中，默认 Escape 绑定 `Revert
 | Windows Terminal + PowerShell | 默认不读取 | 明确确认一次 Esc         | 绑定窗格后 Enter         |
 | 传统 PowerShell 控制台        | 默认不读取 | 明确确认一次 Esc         | 验证输入表面后 Enter     |
 | CMD                           | 默认不读取 | Esc 可能清行             | Enter                    |
+| Codex CLI 普通编辑状态        | 不读取     | End → Ctrl+U 清当前逻辑行 | 明确确认 Enter           |
 | Windows Terminal + WSL        | 默认不读取 | 不承诺 Esc 清行          | 明确确认 Enter           |
 | VS Code 内嵌终端              | 默认不读取 | 可靠识别后有限支持       | 可靠识别后 Enter         |
 | Visual Studio 嵌入终端        | 默认不读取 | 依据 WPFTermControl 能力 | 绑定后 Enter             |
 | JetBrains 终端                | 默认不读取 | 需实际控件验证           | 需实际控件验证           |
 | WezTerm / Alacritty           | 默认不读取 | 仅绑定具体输入表面后 Esc | 纯终端无细粒度 UIA 时可确认主窗口后 Enter |
 | PuTTY / SSH                   | 默认不读取 | 不承诺清行               | 按实际宿主判断，纯终端主窗口符合上节条件时可确认后 Enter |
-| Vim / TUI / 密码提示          | 不读取     | 识别到时拒绝             | 识别到时拒绝             |
+| 其他 TUI / Vim               | 不读取     | 无通用清行保证           | 仅限明确确认的输入表面   |
+| 已识别的密码提示              | 不读取     | 拒绝                     | 拒绝                     |
 
 这套设计能取消手动脚本依赖，同时不会将终端历史或者猜测出的命令当成可信输入框内容。
 
@@ -1619,8 +1623,8 @@ PowerShell PSReadLine 的 Windows 编辑模式中，默认 Escape 绑定 `Revert
 ### 模块一：标题、目标胶囊、风险说明
 
 - 左侧标题；
-- 右侧电脑名称和应用名称；
-- 应用图标按当前预检身份匹配；
+- 右侧胶囊仅展示应用图标和预检返回的应用名称，尚无预检应用名时隐藏；
+- 应用名称和图标均取自本次预检，缺少有效图标时使用通用图标，不借用实时前台通知中的图标；
 - 一行简短风险说明；
 - 不展示技术票据和倒计时。
 
@@ -1743,6 +1747,8 @@ NeutralMiuixTheme(
 
 两次独立点击之间前台应用发生变化时，按新焦点正常检查并沿用偏好。缺少 TextEditPattern 导致 IME 状态未知也不单独触发确认。一次动作内焦点、接收范围或可校验正文改变时，原动作失效，不得挪到新目标。
 
+Chromium 的非空组字范围在中文上屏后仍可能存在。此时普通输入框提交和可核验全选的清空共用一次明确确认，用户可以核对候选词并继续。其他提供程序明确报告正在组字时仍阻止动作。判定依据与实测见 [119](119-input-ime-review.md)。
+
 免确认时，用户主动点击后省略弹窗。电脑端仍校验配对会话、活动设备和接收闸门，并执行去重、目标复核及输入保护。预览无需另行授权。
 
 ------
@@ -1834,6 +1840,7 @@ submit
   "id": "<action_uuid>",
   "action": "clear",
   "application": "微信",
+  "icon_webp": "<base64_webp>",
   "surface": "rich_text",
   "method": "selection_delete",
   "availability": "ready",
@@ -1865,6 +1872,7 @@ submit
   "id": "<action_uuid>",
   "action": "submit",
   "application": "Microsoft Edge",
+  "icon_webp": "<base64_webp>",
   "surface": "editable_text",
   "method": "enter",
   "availability": "ready",
@@ -1914,6 +1922,12 @@ submit
   }
 }
 ```
+
+终端清空时，`action=clear`、`surface=terminal`、`availability=confirm_required`。`id` 对应 `method`，`alternate_id` 对应另一种终端清空方式，仅限 `terminal_escape` 和 `terminal_line` 之间切换。两者共享一次目标绑定和 60 秒有效期。消费其一后另一 ID 失效，提交、普通输入框及仅识别宿主窗口的目标不提供备选 ID。
+
+仅当 `surface` 为 `editable_text` 或 `rich_text` 且方法为 `submit/enter` 或 `clear/selection_delete` 时，允许 `availability=confirm_ime_uncertain`。手机必须显示当次核对提示，禁止自动执行，也不更新免确认偏好。确认后仍只发送原动作 ID。
+
+弹窗的 `icon_webp` 是可选展示字段，来自与 `application` 相同的可执行文件。沿用 48×48 WebP、原始图标数据至多 4,096 字节、整帧至多 8,192 字节的约束。无图标、超时或超出预算时可省略或为 null。无预览但需要强制确认时也尝试提供图标。图标不影响动作授权。
 
 ### F. 确认执行
 
@@ -2175,6 +2189,7 @@ uncertain_scope
 | clear          | selection_delete | requested |
 | submit         | enter            | requested |
 | clear          | terminal_escape  | requested |
+| clear          | terminal_line    | requested |
 | submit         | enter            | uncertain |
 
 实际 SQLite 可以复用已有 `state`、`method` 等列，新增必要的类型字段即可，不要求重复存储相同信息。
@@ -2801,7 +2816,7 @@ P3 至 P8 可以按照测试驱动方式逐层替换，最终不保留两套生�
 | 普通提交               | 统一一次 Enter                                   |
 | AstraGram 原生发送按钮 | 移除，接受提交语义随应用设置变化                 |
 | 终端预览               | 默认不读取                                       |
-| 无脚本终端清空         | 已验证终端输入表面上明确确认一次 Esc             |
+| 无脚本终端清空         | 已验证终端输入表面上明确选择一次 Esc 或 End → Ctrl+U |
 | 终端提交               | 每次明确确认一次 Enter，纯第三方终端按 8.5 节允许主窗口绑定 |
 | 终端免确认             | 不允许                                           |
 | UIA 依赖               | 暂不引入参考库，集中封装现有 Windows API         |

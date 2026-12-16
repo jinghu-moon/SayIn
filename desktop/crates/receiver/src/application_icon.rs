@@ -91,16 +91,49 @@ pub fn webp(path: &Path) -> Option<Vec<u8>> {
 #[cfg(windows)]
 fn extract(path: &Path) -> Option<Vec<u8>> {
     let icon = win_icon_extractor::extract_icon_best(path, ICON_EDGE).ok()?;
-    let mut bytes = Vec::new();
-    image::codecs::webp::WebPEncoder::new_lossless(&mut bytes)
-        .encode(
-            &icon.rgba,
-            icon.width,
-            icon.height,
-            image::ExtendedColorType::Rgba8,
-        )
-        .ok()?;
-    (bytes.len() <= MAX_ICON_BYTES).then_some(bytes)
+    if (icon.width, icon.height) != (ICON_EDGE, ICON_EDGE) {
+        return None;
+    }
+    encode_icon(&icon.rgba)
+}
+
+#[cfg(any(windows, test))]
+fn encode_icon(rgba: &[u8]) -> Option<Vec<u8>> {
+    let encode = |pixels: &[u8]| {
+        let mut bytes = Vec::new();
+        image::codecs::webp::WebPEncoder::new_lossless(&mut bytes)
+            .encode(
+                pixels,
+                ICON_EDGE,
+                ICON_EDGE,
+                image::ExtendedColorType::Rgba8,
+            )
+            .ok()?;
+        (bytes.len() <= MAX_ICON_BYTES).then_some(bytes)
+    };
+    if let Some(original) = encode(rgba) {
+        return Some(original);
+    }
+    // Gradient-heavy icons can exceed the wire budget. Round RGB only,
+    // always from the original, preserving every alpha value and both endpoints.
+    let mut reduced = rgba.to_vec();
+    for levels in [127_u32, 63, 31] {
+        for (src, dst) in rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(reduced.as_chunks_mut::<4>().0)
+        {
+            for channel in 0..3 {
+                let step = (u32::from(src[channel]) * levels + 127) / 255;
+                dst[channel] = ((step * 255 + levels / 2) / levels) as u8;
+            }
+        }
+        if let Some(bytes) = encode(&reduced) {
+            return Some(bytes);
+        }
+    }
+    None
 }
 
 #[cfg(not(windows))]
@@ -111,6 +144,42 @@ fn extract(_: &Path) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_icons_preserve_alpha_and_bound_rgb_error_or_are_omitted() {
+        let mut seed = 1_u32;
+        let mut noise = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 24) as u8
+        };
+        let mut pixels = vec![0_u8; (ICON_EDGE * ICON_EDGE * 4) as usize];
+        for (i, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            for channel in &mut pixel[..3] {
+                *channel = 120 + noise() % 32;
+            }
+            pixel[3] = [0, 128, 255][i / (ICON_EDGE as usize * 16)];
+        }
+        let mut original = Vec::new();
+        image::codecs::webp::WebPEncoder::new_lossless(&mut original)
+            .encode(
+                &pixels,
+                ICON_EDGE,
+                ICON_EDGE,
+                image::ExtendedColorType::Rgba8,
+            )
+            .unwrap();
+        assert!(original.len() > MAX_ICON_BYTES);
+        let icon = encode_icon(&pixels).unwrap();
+        assert!(icon.len() <= MAX_ICON_BYTES);
+        let decoded = image::load_from_memory(&icon).unwrap().into_rgba8();
+        assert_eq!(decoded.dimensions(), (ICON_EDGE, ICON_EDGE));
+        for (i, (&a, &b)) in pixels.iter().zip(decoded.as_raw()).enumerate() {
+            assert!(a.abs_diff(b) <= if i % 4 == 3 { 0 } else { 4 });
+        }
+        pixels.fill_with(noise);
+        assert!(encode_icon(&pixels).is_none());
+    }
+
     #[test]
     fn invalid_display_metadata_cannot_enter_a_receipt() {
         for name in [String::new(), "x".repeat(97), "Editor\nspoof".into()] {

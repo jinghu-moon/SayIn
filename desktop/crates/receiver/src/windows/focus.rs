@@ -5,7 +5,6 @@ use super::{
     snapshot::{Fingerprint, Reading},
     uia::{Automation, Composition, Element, Patterns},
 };
-use crate::input_action::FocusedInputSnapshot;
 use crate::windows_input::{focus_owner, foreground, input_process};
 use windows::Win32::{
     Foundation::HWND,
@@ -367,29 +366,20 @@ impl<'a> Field<'a> {
     pub(crate) fn inspect(
         client: &'a Automation,
         window: Window,
-        preview: &mut Option<FocusedInputSnapshot>,
-    ) -> ProbeResult<(Self, Option<Reading>)> {
-        let result = Self::locate(client, window).and_then(|field| {
-            if field.composing() {
-                return Err(Rejection::Composing);
-            }
-            let content = field.content().transpose()?;
-            if !field.still_focused()
-                || foreground().ok() != Some(window)
-                || Native::capture(window)? != field.identity.native
-            {
-                return Err(Rejection::Changed);
-            }
-            Ok((field, content))
-        });
-        if let Some(slot) = preview {
-            *slot = match &result {
-                Ok((_, Some(reading))) => reading.snapshot(),
-                Err(Rejection::Password) => FocusedInputSnapshot::Password,
-                _ => FocusedInputSnapshot::Unavailable,
-            };
+    ) -> ProbeResult<(Self, Option<Reading>, Composition)> {
+        let field = Self::locate(client, window)?;
+        let composition = field.composition();
+        if composition == Composition::Active {
+            return Err(Rejection::Composing);
         }
-        result
+        let content = field.content().transpose()?;
+        if !field.still_focused()
+            || foreground().ok() != Some(window)
+            || Native::capture(window)? != field.identity.native
+        {
+            return Err(Rejection::Changed);
+        }
+        Ok((field, content, composition))
     }
 
     pub(crate) fn content(&self) -> Option<ProbeResult<Reading>> {
@@ -415,8 +405,15 @@ impl<'a> Field<'a> {
             .read(self.identity.source, &self.element, pinned)
     }
 
-    pub(crate) fn composing(&self) -> bool {
-        self.patterns.composition() == Composition::Active
+    pub(crate) fn composition(&self) -> Composition {
+        let composition = self.patterns.composition();
+        // Chromium exposes the cached range after commit as well as during
+        // composition. The range alone cannot distinguish the two states.
+        if composition == Composition::Active && self.element.uses_chromium_ui() {
+            Composition::Ambiguous
+        } else {
+            composition
+        }
     }
 
     pub(super) fn valid_target(&self) -> bool {
@@ -448,18 +445,18 @@ impl<'a> Field<'a> {
     }
 }
 
-/// Capture only the application name. A preflight needs no window title or icon.
-pub(crate) fn application_name(window: Window) -> std::result::Result<String, Rejection> {
-    let executable =
-        crate::windows_input::executable_path(window.1).map_err(|_| Rejection::Unsupported)?;
-    let name = crate::application_icon::ApplicationDisplay::capture_name(std::path::Path::new(
-        &executable,
-    ))
-    .ok_or(Rejection::Unsupported)?;
+/// Resolve once for both the name and the optional icon. The path stays local.
+pub(crate) fn application(window: Window) -> crate::Result<(String, std::path::PathBuf)> {
+    let unsupported = || crate::Error::Protocol("unsupported");
+    let path = std::path::PathBuf::from(
+        crate::windows_input::executable_path(window.1).map_err(|_| unsupported())?,
+    );
+    let name =
+        crate::application_icon::ApplicationDisplay::capture_name(&path).ok_or_else(unsupported)?;
     if foreground().ok() != Some(window) {
-        return Err(Rejection::Changed);
+        return Err(crate::Error::Protocol("target_changed"));
     }
-    Ok(name)
+    Ok((name, path))
 }
 
 #[cfg(test)]

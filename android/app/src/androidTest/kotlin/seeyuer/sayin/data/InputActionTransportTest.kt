@@ -1,12 +1,14 @@
 package seeyuer.sayin.data
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.content.ContextWrapper
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
@@ -23,18 +25,22 @@ import seeyuer.sayin.ui.DraftToolSurface
 import seeyuer.sayin.ui.InputActionSheet
 import seeyuer.sayin.ui.InputToolButton
 import top.yukonga.miuix.kmp.basic.Scaffold
+import java.io.File
 import java.io.FileInputStream
 import java.util.UUID
 
-/** Only the companion Rust test creates the marked EDIT and supplies the pairing secret. */
+/** Only the companion Rust test creates the marked EDIT, browser page or terminal recorder. */
 class InputActionTransportTest {
     @get:Rule val compose = createEmptyComposeRule()
 
-    @Test fun markedWindowsEdit() = runBlocking {
+    @Test fun markedWindowsInput() = runBlocking {
         val args = InstrumentationRegistry.getArguments()
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         check(target.packageName == "seeyuer.sayin.imagetest")
         val tag = validId(checkNotNull(args.getString("inputFixture")))
+        val fixture = checkNotNull(args.getString("inputSurface"))
+        check(fixture in setOf("edit", "browserIme", "terminal"))
+        val terminal = fixture == "terminal"
         val namespace = "input-${UUID.randomUUID()}-"
         val context = object : ContextWrapper(target) {
             override fun getApplicationContext(): Context = this
@@ -81,7 +87,9 @@ class InputActionTransportTest {
                                     }, { error("Unexpected long press") })
                                 }
                             }
-                            InputActionSheet(ref, state, true, { event ->
+                            // An inspection must carry its own app identity even before the
+                            // first foreground notification, or after that hint expires.
+                            InputActionSheet(ref, state.copy(foregroundApplication = null), true, { event ->
                                 if (event is InputEvent.Confirm) {
                                     check(confirms.trySend(SystemClock.elapsedRealtimeNanos()).isSuccess)
                                     // Simulate a duplicate delivery of this exact confirmation.
@@ -96,7 +104,9 @@ class InputActionTransportTest {
                     }
                 }
             }
-            for (action in listOf(DesktopInputAction.Submit, DesktopInputAction.Clear)) {
+            val actions = if (terminal) listOf(DesktopInputAction.Clear, DesktopInputAction.Clear, DesktopInputAction.Submit)
+                else listOf(DesktopInputAction.Submit, DesktopInputAction.Clear)
+            for ((index, action) in actions.withIndex()) {
                 compose.onNodeWithTag("input-${action.wire}").performTouchInput { click() }
                 val (request, start) = withTimeout(5_000) { requests.receive() }
                 check(request.action == action)
@@ -104,10 +114,56 @@ class InputActionTransportTest {
                 phase("inspecting")
                 val plan = await { it.input is InputState.Confirming || it.input is InputState.Blocked }.input
                 check(plan is InputState.Confirming && plan.request.ref == ref && !plan.direct)
-                check(plan.application.startsWith("network-"))
-                check(plan.card is InputCard.Readable && plan.card.text == "SayIn 测试 😀 $tag")
-                compose.waitUntil(5_000) { compose.onAllNodesWithTag("input-text").fetchSemanticsNodes().isNotEmpty() }
-                compose.onNodeWithTag("input-text").assertIsDisplayed().assertTextEquals(plan.card.text)
+                if (terminal) {
+                    check(plan.surface == InputSurface.Terminal && plan.card == InputCard.Unavailable && plan.required)
+                    compose.waitUntil(5_000) { compose.onAllNodesWithTag("input-app-name").fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNodeWithTag("input-app-name").assertTextEquals(plan.application.name)
+                    val line = compose.onNodeWithTag("input-terminal-line")
+                    val escape = compose.onNodeWithTag("input-terminal-escape")
+                    if (action == DesktopInputAction.Clear) {
+                        check(plan.method == InputMethod.Escape && plan.alternateId != null)
+                        line.assertIsNotSelected()
+                        escape.assertIsSelected()
+                        if (index == 0) {
+                            line.performTouchInput { click() }
+                            line.assertIsSelected()
+                            escape.assertIsNotSelected()
+                        }
+                    } else {
+                        check(plan.method == InputMethod.Enter && plan.alternateId == null)
+                        line.assertDoesNotExist()
+                        escape.assertDoesNotExist()
+                    }
+                    compose.onNodeWithTag("input-preview").assertDoesNotExist()
+                    compose.onNodeWithTag("input-skip").assertDoesNotExist()
+                } else {
+                    check(plan.card is InputCard.Readable)
+                    if (fixture == "browserIme") {
+                        check(plan.card.text.startsWith("SayIn-$tag") && plan.card.text.length > "SayIn-$tag".length)
+                        check(plan.reviewComposition && plan.required)
+                        check(plan.method == if (action == DesktopInputAction.Submit) InputMethod.Enter else InputMethod.Selection)
+                    } else {
+                        check(plan.application.name.startsWith("network-"))
+                        check(plan.card.text == "SayIn 测试 😀 $tag")
+                    }
+                    compose.waitUntil(5_000) { compose.onAllNodesWithTag("input-text").fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNodeWithTag("input-text").assertIsDisplayed().assertTextEquals(plan.card.text)
+                    if (fixture == "browserIme") {
+                        compose.onNodeWithTag("input-skip").assertDoesNotExist()
+                        val icon = checkNotNull(plan.application.icon)
+                        check(icon.width == 48 && icon.height == 48)
+                        compose.onNodeWithTag("input-app-name").assertTextEquals(plan.application.name)
+                        compose.onNodeWithTag("input-app-icon").assertIsDisplayed()
+                    }
+                }
+                val chosen = requireNotNull(plan.choice(terminal && index == 0))
+                if ((terminal || fixture == "browserIme") && args.getString("captureSheet") == "true") {
+                    val name = if (terminal) "terminal-${chosen.method.wire}" else "edge-${action.wire}"
+                    val sheet = compose.onNodeWithTag("input-sheet").captureToImage().asAndroidBitmap()
+                    File(target.getExternalFilesDir(null), "$name.png").outputStream().use {
+                        check(sheet.compress(Bitmap.CompressFormat.PNG, 100, it))
+                    }
+                }
                 val visible = SystemClock.elapsedRealtimeNanos()
                 compose.onNodeWithTag("input-confirm").performTouchInput { click() }
                 val verified = withTimeout(5_000) { confirms.receive() }
@@ -120,8 +176,8 @@ class InputActionTransportTest {
                 }
                 val (done, elapsed) = checkNotNull(observed)
                 val result = done.input
-                check(result is InputState.Finished && result.pending.id == plan.id)
-                check(result.status == if (action == DesktopInputAction.Submit) "requested" else "cleared")
+                check(result is InputState.Finished && result.pending.id == chosen.id && result.pending.method == chosen.method)
+                check(result.status == if (terminal || action == DesktopInputAction.Submit) "requested" else "cleared")
                 check(done.history.isEmpty() && done.savedDraft == null)
                 InstrumentationRegistry.getInstrumentation().sendStatus(0, android.os.Bundle().apply {
                     putString("actionTiming", "${action.wire} visibleUs=${(visible-start)/1000} resultUs=${(elapsed-verified)/1000}")

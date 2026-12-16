@@ -55,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -106,6 +107,7 @@ internal fun SpeakPage(
     onPhrasesOpened: () -> Unit = {},
     onSendSelection: (() -> Unit)? = null,
     inputRepository: seeyuer.sayin.data.SayInRepository? = null,
+    onControlsHeight: (Dp) -> Unit = {},
 ) {
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
@@ -291,7 +293,11 @@ internal fun SpeakPage(
         preparing -> stringResource(if (session.model == LocalModelPhase.Warming) R.string.speak_model_warming else R.string.speak_model_loading)
         asr.busy -> stringResource(when (asr.phase) {
             RecognitionPhase.Loading -> if (source == SpeakInputSource.Cloud) R.string.cloud_connecting else R.string.asr_loading
-            RecognitionPhase.Listening -> if (source == SpeakInputSource.Cloud) R.string.speak_cloud_listening else R.string.speak_local_listening
+            RecognitionPhase.Listening -> when {
+                source != SpeakInputSource.Cloud -> R.string.speak_local_listening
+                cloudConfig?.provider == CloudProvider.DeepSeek -> R.string.speak_deepseek_recording
+                else -> R.string.speak_cloud_listening
+            }
             RecognitionPhase.Finishing -> R.string.asr_finishing
             else -> R.string.asr_cancelling
         })
@@ -303,6 +309,8 @@ internal fun SpeakPage(
         asr.finished && asr.transcript.isEmpty() && source.isRecognition -> stringResource(R.string.asr_no_speech)
         draft.text.isNotEmpty() && normalized == null -> stringResource(R.string.mobile_invalid_draft)
         source == SpeakInputSource.Cloud && cloudConfig == null -> stringResource(R.string.cloud_setup_hint)
+        source == SpeakInputSource.Cloud && cloudConfig?.provider == CloudProvider.DeepSeek ->
+            stringResource(R.string.speak_deepseek_idle)
         source == SpeakInputSource.Cloud -> stringResource(R.string.speak_cloud_idle)
         source == SpeakInputSource.Local && session.model == LocalModelPhase.Ready -> stringResource(R.string.speak_local_ready)
         source == SpeakInputSource.Local -> stringResource(R.string.speak_local_cold)
@@ -503,6 +511,8 @@ internal fun SpeakPage(
         val minimal = maxHeight < 170.dp * fontScale
         val inlineEditingActions = maxHeight < 144.dp * fontScale
         val controlSize = if (minimal) 48.dp else 56.dp
+        val controlBottomPadding = if (minimal) 0.dp else 10.dp
+        if (pageActive) SideEffect { onControlsHeight(controlSize + controlBottomPadding) }
         val showHeader = maxHeight >= 260.dp * fontScale
         val showTools = maxHeight >= 240.dp * fontScale
         val toolsRow = showTools && visibleTools.isNotEmpty()
@@ -691,7 +701,7 @@ internal fun SpeakPage(
                         toolEnabled(selectionTool)) { runTool(selectionTool) }
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = if (minimal) 0.dp else 10.dp).height(controlSize), verticalAlignment = Alignment.CenterVertically,
+            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = controlBottomPadding).height(controlSize), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(if (inlineEditingActions) 0.dp else 10.dp)) {
                 if (inlineEditingActions) {
                     if (inlineAssist) DraftIcon(

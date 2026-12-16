@@ -7,7 +7,7 @@ import org.json.JSONObject
 
 internal sealed interface InputEvent {
     data class Inspect(val ref: String, val action: DesktopInputAction, val scope: ReceptionScope?, val force: Boolean) : InputEvent
-    data class Confirm(val ref: String, val skip: Boolean) : InputEvent
+    data class Confirm(val ref: String, val skip: Boolean, val alternate: Boolean = false) : InputEvent
     data class Dismiss(val id: String) : InputEvent
     data class Timeout(val id: String, val recovering: Boolean) : InputEvent
 }
@@ -28,6 +28,7 @@ internal class InputCoordinator(
         when (event) {
             is InputEvent.Inspect -> {
                 if (state.value.inputBusy) return
+                // A forced preview can open a terminal or be cancelled. Only a confirmed, editable choice updates preferences.
                 val skip = preferences.getBoolean(event.action.wire, false)
                 val request = InputRequest(event.ref, event.action, event.scope, skip, event.force || !skip)
                 val reason = state.value.inputBlock(event.scope)
@@ -43,7 +44,7 @@ internal class InputCoordinator(
                 }
             }
             is InputEvent.Confirm -> {
-                val plan = current as? InputState.Confirming ?: return
+                val plan = (current as? InputState.Confirming)?.choice(event.alternate) ?: return
                 if (plan.request.ref == event.ref) execute(plan, key, event.skip.takeUnless { plan.required })
             }
             is InputEvent.Dismiss -> {

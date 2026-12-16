@@ -265,7 +265,7 @@ private fun PreviewConfiguration(
                     CloudProvider.Doubao -> R.string.settings_cloud_provider_doubao
                     CloudProvider.Qwen -> R.string.cloud_qwen
                     CloudProvider.Tencent -> R.string.cloud_tencent
-                    CloudProvider.TencentGeneral -> R.string.cloud_tencent_general
+                    CloudProvider.DeepSeek -> R.string.cloud_deepseek
                 })
                     else if (after.asr.source == seeyuer.sayin.ui.SpeakInputSource.Local) {
                         val id = after.asr.modelId ?: activeModel.defaultRecognitionId

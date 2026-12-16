@@ -32,6 +32,21 @@ class InputActionsTest {
         }
     }
 
+    @Test fun invalidOrMissingIconNeverInvalidatesAnInspectionOrChangesItsTarget() {
+        for (action in DesktopInputAction.entries) {
+            val method = if (action == DesktopInputAction.Submit) "enter" else "selection_delete"
+            for (badIcon in listOf(null, JSONObject.NULL, 12, "not a WebP", "A".repeat(5468))) {
+                val inspection = frame(method).put("icon_webp", badIcon).put("snapshot", readable("sample", 0))
+                val plan = request(action = action).inspected(inspection) as InputState.Confirming
+                assertEquals("Editor", plan.application.name)
+                assertNull(plan.application.icon)
+                assertEquals(id, plan.id)
+                assertEquals("sample", (plan.card as InputCard.Readable).text)
+                assertFalse(plan.required)
+            }
+        }
+    }
+
     @Test fun directExecutionNeedsNoTextAndDoesNotBindPreviousApp() {
         val direct = request(skip = true)
         for (name in listOf("Editor", "New app")) {
@@ -48,7 +63,7 @@ class InputActionsTest {
 
     @Test fun terminalAndUnverifiableSelectionCannotBeDowngradedToDirect() {
         for ((surface, method) in listOf("terminal" to "terminal_escape", "terminal_window" to "enter",
-            "terminal" to "enter", "editable_text" to "keyboard_clear")) {
+            "terminal" to "terminal_line", "terminal" to "enter", "editable_text" to "keyboard_clear")) {
             val action = if (method == "enter") DesktopInputAction.Submit else DesktopInputAction.Clear
             val check = request(skip = true, action = action)
             val plan = check.inspected(frame(method, surface, "confirm_required")) as InputState.Confirming
@@ -61,6 +76,37 @@ class InputActionsTest {
         }
     }
 
+    @Test fun terminalClearChoiceUsesOnlyItsIssuedIdAndNeverClaimsVerifiedDeletion() {
+        val alternate = UUID.randomUUID().toString()
+        for (method in listOf(InputMethod.Escape, InputMethod.TerminalLine)) {
+            val offer = frame(method.wire, "terminal", "confirm_required")
+                .put("snapshot", JSONObject().put("kind", "unavailable")).put("alternate_id", alternate)
+            val plan = request().inspected(offer) as InputState.Confirming
+            val selected = requireNotNull(plan.choice(true))
+            assertEquals(method.otherTerminalClear, selected.method)
+            assertEquals(alternate, selected.id)
+            assertEquals(plan, selected.choice(true))
+            assertTrue(selected.required)
+            assertFalse(selected.direct)
+            val receipt = InputReceipt(selected.id, DesktopInputAction.Clear, selected.method)
+            assertEquals(receipt, InputReceipt.decode(receipt.encode()))
+            val reply = frame(selected.method.wire).put("id", alternate).put("request_rev", "1").put("status", "requested")
+            assertEquals("requested", receipt.result(reply)?.status)
+            assertThrows(IllegalArgumentException::class.java) { receipt.result(reply.put("status", "cleared")) }
+            assertThrows(IllegalArgumentException::class.java) { receipt.result(reply.put("status", "requested").put("method", method.wire)) }
+            assertThrows(IllegalArgumentException::class.java) { request().inspected(offer.put("alternate_id", id)) }
+            assertThrows(IllegalArgumentException::class.java) { request(true).inspected(frame(method.wire, "terminal_window", "confirm_required")) }
+            assertThrows(IllegalArgumentException::class.java) { request(true).inspected(frame(method.wire)) }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            request(true).inspected(frame("native_replace").put("alternate_id", alternate))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            request(true, action = DesktopInputAction.Submit).inspected(
+                frame("enter", "terminal", "confirm_required").put("alternate_id", alternate))
+        }
+    }
+
     @Test fun protectedFieldsCannotCarryExecutionAuthority() {
         val frame = frame("native_replace").put("snapshot", JSONObject().put("kind", "password"))
         assertThrows(IllegalArgumentException::class.java) { request().inspected(frame) }
@@ -68,6 +114,40 @@ class InputActionsTest {
         assertThrows(IllegalArgumentException::class.java) { request().inspected(frame) }
         frame.remove("id")
         assertEquals(InputCard.Password, (request().inspected(frame) as InputState.Blocked).card)
+    }
+
+    @Test fun uncertainCompositionRequiresReviewForBothFieldActions() {
+        for (action in DesktopInputAction.entries) {
+            val method = if (action == DesktopInputAction.Submit) "enter" else "selection_delete"
+            val direct = request(skip = true, action = action)
+            for (surface in listOf("editable_text", "rich_text")) {
+                val inspection = frame(method, surface, "confirm_ime_uncertain")
+                val plan = direct.inspected(inspection) as InputState.Confirming
+                assertTrue(plan.reviewComposition)
+                assertTrue(plan.required)
+                assertFalse(plan.direct)
+                assertEquals(InputCard.Unavailable, plan.card)
+                assertTrue((direct.inspected(frame(method, surface)) as InputState.Confirming).direct)
+                val preview = request(action = action).inspected(inspection.put("snapshot", readable("已上屏", 0)))
+                    as InputState.Confirming
+                assertEquals("已上屏", (preview.card as InputCard.Readable).text)
+                assertTrue(preview.required)
+            }
+            val blocked = frame(method, availability = "blocked").put("reason", "ime_composing")
+            blocked.remove("id")
+            assertEquals("ime_composing", (direct.inspected(blocked) as InputState.Blocked).reason)
+        }
+        for ((method, surface) in listOf("enter" to "terminal", "enter" to "terminal_window",
+            "terminal_escape" to "terminal", "terminal_line" to "terminal",
+            "keyboard_clear" to "editable_text", "native_replace" to "editable_text")) {
+            val action = if (method == "enter") DesktopInputAction.Submit else DesktopInputAction.Clear
+            assertThrows(IllegalArgumentException::class.java) {
+                request(skip = true, action = action).inspected(frame(method, surface, "confirm_ime_uncertain"))
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            request(skip = true).inspected(frame("enter", availability = "confirm_ime_uncertain").put("action", "clear"))
+        }
     }
 
     @Test fun receiptRequiresCorrectActionAndMethodAndCannotConfirmAKeyboardRequest() {

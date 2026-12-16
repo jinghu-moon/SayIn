@@ -82,7 +82,7 @@ internal fun CloudCostCard(provider: CloudProvider, store: CloudCostStore) {
         insideMargin = PaddingValues(20.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            CloudPriceHeader()
+            CloudPriceHeader(price.checkedOn)
             CloudPriceSummary(price.rate, provider, number, currency, onOpen = { uri.openUri(price.url) })
             val total = totals?.getOrNull()
             if (total != null) {
@@ -133,7 +133,7 @@ internal fun CloudCostCard(provider: CloudProvider, store: CloudCostStore) {
 }
 
 @Composable
-private fun CloudPriceHeader() {
+private fun CloudPriceHeader(checkedOn: String) {
     val colors = MiuixTheme.colorScheme
     val dark = colors.background == YuePalette.Neutral950
     val badgeInk = if (dark) YuePalette.SuccessDark else YuePalette.SuccessLight
@@ -153,7 +153,7 @@ private fun CloudPriceHeader() {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(SayInIcon.Check.vector, null, Modifier.size(13.dp), tint = badgeInk)
-            Text(stringResource(R.string.cloud_cost_checked, CloudPrice.CHECKED_ON), fontSize = 11.sp, color = badgeInk)
+            Text(stringResource(R.string.cloud_cost_checked, checkedOn), fontSize = 11.sp, color = badgeInk)
         }
     }
 }
@@ -190,8 +190,8 @@ private fun CloudPriceSummary(
                             fontSize = 12.sp, color = secondary)
                     }
                     Text(stringResource(R.string.cloud_cost_per_minute, perMinute), fontSize = 12.sp, color = secondary)
-                    if (provider == CloudProvider.TencentGeneral) {
-                        Text(stringResource(R.string.cloud_cost_hourly_tier), fontSize = 11.sp, color = secondary)
+                    if (provider == CloudProvider.DeepSeek) {
+                        Text(stringResource(R.string.cloud_deepseek_promo), fontSize = 11.sp, color = secondary)
                     }
                 }
                 is CloudRate.Tokens -> {

@@ -9,15 +9,14 @@ class CloudPricingTest {
         val hour = CloudBillingProgress(57_600_000)
         assertEquals(1_000_000L, CloudPrice.forProvider(CloudProvider.Doubao).estimate(hour))
         assertEquals(1_000_000L, CloudPrice.forProvider(CloudProvider.Tencent).estimate(hour))
-        assertEquals(3_200_000L, CloudPrice.forProvider(CloudProvider.TencentGeneral).estimate(hour))
     }
 
     @Test fun tencentRoundsPartialSecondsWithoutChargingAnEmptySession() {
-        val price = CloudPrice.forProvider(CloudProvider.TencentGeneral)
+        val price = CloudPrice.forProvider(CloudProvider.Tencent)
         assertEquals(0L, price.estimate(CloudBillingProgress()))
-        assertEquals(889L, price.estimate(CloudBillingProgress(1)))
-        assertEquals(889L, price.estimate(CloudBillingProgress(16_000)))
-        assertEquals(1_778L, price.estimate(CloudBillingProgress(16_001)))
+        assertEquals(278L, price.estimate(CloudBillingProgress(1)))
+        assertEquals(278L, price.estimate(CloudBillingProgress(16_000)))
+        assertEquals(556L, price.estimate(CloudBillingProgress(16_001)))
         assertEquals(28L, CloudPrice.forProvider(CloudProvider.Doubao).estimate(CloudBillingProgress(1_600)))
     }
 

@@ -77,7 +77,7 @@ flowchart LR
 
 | 业务 | 账号使用 |
 | --- | --- |
-| 云识别 | 豆包 App Key、豆包 App ID + Token、Qwen ASR 工作空间与 Key、腾讯 ASR App ID + SecretId + SecretKey 各按鉴权类型校验。腾讯两种 ASR 引擎可用同一符合条件的账号 |
+| 云识别 | 豆包 App Key、豆包 App ID + Token、Qwen ASR 工作空间与 Key、腾讯 ASR App ID + SecretId + SecretKey 各按鉴权类型校验 |
 | 云翻译 | Qwen-MT 和腾讯 TokenHub 可与润色引用同一符合其官方地址、协议、鉴权三重要求的账号。Azure 和 Google 按各自鉴权类型验证。哔哩哔哩只保存服务与方向 |
 | AI 润色 | 保留现有服务商和网关、Chat 与 Messages 协议以及模型选择。不同产品共享账号须通过各自路由约束。Qwen ASR 与 Qwen-MT、腾讯 ASR 与 TokenHub 分别按实际鉴权能力绑定 |
 

@@ -23,6 +23,7 @@ import com.iconkit.lobe.ClaudeColor
 import com.iconkit.lobe.DeepseekColor
 import com.iconkit.lobe.DoubaoColor
 import com.iconkit.lobe.GeminiColor
+import com.iconkit.lobe.Hunyuan
 import com.iconkit.lobe.HunyuanColor
 import com.iconkit.lobe.KimiColor
 import com.iconkit.lobe.Lobe
@@ -32,7 +33,6 @@ import com.iconkit.lobe.NewapiColor
 import com.iconkit.lobe.Openai
 import com.iconkit.lobe.QwenColor
 import com.iconkit.lobe.Sub2apiColor
-import com.iconkit.lobe.TencentcloudColor
 import com.iconkit.lobe.Zai
 import seeyuer.sayin.asr.CloudProvider
 import seeyuer.sayin.designsystem.icon.SayInIcon
@@ -73,14 +73,16 @@ internal fun BoxScope.ProviderWatermark(provider: PolishProvider) {
     provider.logo?.let { ProviderWatermark(it) }
 }
 
+internal const val DefaultProviderWatermarkAlpha = .08f
+
 @Composable
-internal fun BoxScope.ProviderWatermark(logo: ImageVector) {
+internal fun BoxScope.ProviderWatermark(logo: ImageVector, alpha: Float = DefaultProviderWatermarkAlpha) {
     Box(Modifier.matchParentSize()) {
         Image(
             imageVector = logo,
             contentDescription = null,
             modifier = Modifier.align(Alignment.BottomEnd).offset(x = 15.dp, y = 23.dp).requiredSize(188.dp),
-            alpha = .08f,
+            alpha = alpha,
             colorFilter = ColorFilter.tint(Color.White),
         )
     }
@@ -88,14 +90,19 @@ internal fun BoxScope.ProviderWatermark(logo: ImageVector) {
 
 @Composable
 internal fun ProviderLogo(provider: CloudProvider, modifier: Modifier = Modifier) {
-    val logo = when (provider) {
+    ProviderLogo(provider.logo, modifier)
+}
+
+internal val CloudProvider.watermark: ImageVector
+    get() = if (this == CloudProvider.Tencent) KitIcons.Lobe.Hunyuan else logo
+
+private val CloudProvider.logo: ImageVector
+    get() = when (this) {
         CloudProvider.Doubao -> KitIcons.Lobe.DoubaoColor
         CloudProvider.Qwen -> KitIcons.Lobe.QwenColor
         CloudProvider.Tencent -> KitIcons.Lobe.HunyuanColor
-        CloudProvider.TencentGeneral -> KitIcons.Lobe.TencentcloudColor
+        CloudProvider.DeepSeek -> KitIcons.Lobe.DeepseekColor
     }
-    ProviderLogo(logo, modifier)
-}
 
 @Composable
 internal fun ProviderLogo(

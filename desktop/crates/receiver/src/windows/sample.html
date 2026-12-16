@@ -24,6 +24,24 @@ for (const image of images) {
 }
 let checking = false;
 let enter = 0, backspace = 0, selectAll = 0;
+// Only the opt-in IME fixture calls this. Report DOM events, never input text.
+function observeIme() {
+  if (checking) return;
+  const field = document.getElementById("plain");
+  if (document.activeElement !== field || !document.hasFocus()) return;
+  checking = true;
+  field.value = "FIXTURE_TITLE";
+  field.setSelectionRange(field.value.length, field.value.length);
+  let phase = "ready";
+  function report() {
+    document.title = ['FIXTURE_TITLE','plain',phase,enter,backspace,Number(!!field.value)].join('-');
+  }
+  field.addEventListener("compositionstart", () => { phase = "typing"; report(); });
+  field.addEventListener("compositionend", () => { phase = "committed"; report(); });
+  field.addEventListener("input", report);
+  document.addEventListener("keydown", report);
+  report();
+}
 document.addEventListener("keydown", e => {
   if (e.key === "Enter") { enter++; e.preventDefault(); }
   if (e.key === "Backspace") backspace++;

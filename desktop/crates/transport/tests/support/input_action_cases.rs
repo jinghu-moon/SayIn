@@ -3,37 +3,48 @@ use super::*;
 use sayin_receiver::{protocol::InputAction, windows_input::NativeInput};
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
+#[path = "../../../../tests/support/input_browser.rs"]
+mod input_browser;
+
+struct Apartment;
+impl Drop for Apartment {
+    fn drop(&mut self) {
+        // SAFETY: Bound to the thread running this test.
+        unsafe { windows::Win32::System::Com::CoUninitialize() };
+    }
+}
+
+fn automation() -> (Apartment, windows::Win32::UI::Accessibility::IUIAutomation2) {
+    use windows::Win32::{
+        System::Com::{
+            CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+        },
+        UI::Accessibility::{CUIAutomation8, IUIAutomation2},
+    };
+    // SAFETY: Synchronous test setup. Drop the client before the apartment.
+    unsafe {
+        CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
+        let apartment = Apartment;
+        let client: IUIAutomation2 =
+            CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER).unwrap();
+        client.SetConnectionTimeout(250).unwrap();
+        client.SetTransactionTimeout(250).unwrap();
+        (apartment, client)
+    }
+}
+
 impl FieldFixture {
     // B07: observe the same client and focused element as the receiver.
     // Only compare text for the synthetic RichEdit picture after selection.
     fn observe_provider(&mut self, case: &str) {
-        use windows::Win32::{
-            System::Com::{
-                CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
-                CoUninitialize,
-            },
-            UI::Accessibility::{
-                CUIAutomation8, IUIAutomation2, IUIAutomationTextEditPattern,
-                IUIAutomationTextPattern, IUIAutomationValuePattern, UIA_IsPasswordPropertyId,
-                UIA_TextEditPatternId, UIA_TextPatternId, UIA_ValuePatternId,
-            },
+        use windows::Win32::UI::Accessibility::{
+            IUIAutomationTextEditPattern, IUIAutomationTextPattern, IUIAutomationValuePattern,
+            UIA_IsPasswordPropertyId, UIA_TextEditPatternId, UIA_TextPatternId, UIA_ValuePatternId,
         };
-        struct Apartment;
-        impl Drop for Apartment {
-            fn drop(&mut self) {
-                // SAFETY: The test initializes and drops COM on this thread.
-                unsafe { CoUninitialize() };
-            }
-        }
         self.assert_foreground();
+        let (_apartment, client) = automation();
         // SAFETY: No apartment or interface crosses an await. The child owns all controls.
         unsafe {
-            CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
-            let _apartment = Apartment;
-            let client: IUIAutomation2 =
-                CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER).unwrap();
-            client.SetConnectionTimeout(250).unwrap();
-            client.SetTransactionTimeout(250).unwrap();
             let element = client.GetFocusedElement().unwrap();
             assert_eq!(element.CurrentProcessId().unwrap() as u32, self.child.id());
             let flag = element
@@ -516,16 +527,101 @@ async fn p4_preview_fixture() {
 #[tokio::test]
 #[ignore = "needs an unlocked phone with the isolated test APK, and the disposable Windows EDIT"]
 async fn android_to_foreground_edit() {
-    use std::process::{Command, Stdio};
-    let device = std::env::var("SAYIN_TEST_DEVICE").expect("set SAYIN_TEST_DEVICE");
     let directory = Directory::new();
-    let receiver =
-        Receiver::start(open_ledger(&directory.0).unwrap(), NativeInput::default()).unwrap();
     let mut target = FieldFixture::start().await;
     let marker = Uuid::new_v4().to_string();
     target.step(&format!("line SayIn 测试 😀 {marker}")).await;
     target.step("reset-counts").await;
     target.assert_foreground();
+    phone_actions(&directory, &marker, "edit", || target.assert_foreground()).await;
+    let end = target.snapshot().await;
+    assert_eq!(end["keys"]["enter"], 1);
+    assert_eq!(end["keys"]["backspace"], 0);
+    assert_eq!(end["replacements"], 1);
+    assert_eq!(end["line"], "");
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires the isolated phone APK and Chinese IME in the disposable browser"]
+async fn android_to_foreground_ime() {
+    let directory = Directory::new();
+    let browser = input_browser::test_browser();
+    let (_apartment, client) = automation();
+    let (hwnd, element) = browser.labelled("plain", &client);
+    let current = || browser.current(hwnd, &element);
+    browser.compose(current, || ());
+    let marker = browser.tag.strip_prefix("SayIn-").unwrap();
+    phone_actions(&directory, marker, "browserIme", || assert!(current())).await;
+    browser.wait_for("committed-1-1-0");
+}
+
+#[tokio::test]
+#[ignore = "needs an unlocked isolated phone and a disposable Windows Terminal key recorder"]
+async fn android_to_foreground_terminal() {
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowTextW;
+    let directory = Directory::new();
+    let marker = Uuid::new_v4().to_string();
+    let events = directory.0.join("events");
+    let script = directory.0.join("record.ps1");
+    fs::write(
+        &script,
+        include_str!("../../../../tests/support/terminal_recorder.ps1"),
+    )
+    .unwrap();
+    assert!(
+        std::process::Command::new("wt.exe")
+            .args([
+                "-w",
+                &marker,
+                "new-tab",
+                "--title",
+                &marker,
+                "--suppressApplicationTitle",
+                "pwsh.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-File"
+            ])
+            .arg(script)
+            .arg("65")
+            .status()
+            .unwrap()
+            .success()
+    );
+    let marked = || {
+        let mut caption = [0u16; 128];
+        // SAFETY: Match only the generated foreground recorder tag.
+        let n = unsafe { GetWindowTextW(GetForegroundWindow(), &mut caption) };
+        String::from_utf16_lossy(&caption[..n.max(0) as usize]).contains(&marker)
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(8);
+    while !marked() || !events.exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "terminal recorder not ready"
+        );
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    phone_actions(&directory, &marker, "terminal", || {
+        assert!(marked(), "recorder lost focus")
+    })
+    .await;
+    assert_eq!(
+        fs::read_to_string(&events).unwrap().replace('\r', ""),
+        "ready\nEnd\nCtrl+U\nEscape\nEnter\n"
+    );
+}
+
+async fn phone_actions(
+    directory: &Directory,
+    marker: &str,
+    surface: &str,
+    mut assert_foreground: impl FnMut(),
+) {
+    use std::process::{Command, Stdio};
+    let device = std::env::var("SAYIN_TEST_DEVICE").expect("set SAYIN_TEST_DEVICE");
+    let receiver =
+        Receiver::start(open_ledger(&directory.0).unwrap(), NativeInput::default()).unwrap();
     let service = start_verification_service(
         receiver.clone(),
         HostIdentity::open(&directory.0, 0).unwrap(),
@@ -561,7 +657,17 @@ async fn android_to_foreground_edit() {
             "seeyuer.sayin.data.InputActionTransportTest",
             "-e",
             "inputFixture",
-            &marker,
+            marker,
+            "-e",
+            "inputSurface",
+            surface,
+            "-e",
+            "captureSheet",
+            if std::env::var_os("SAYIN_CAPTURE_INPUT_SHEET").is_some() {
+                "true"
+            } else {
+                "false"
+            },
             "-e",
             "fixtureAddress",
             &config.address.ip().to_string(),
@@ -583,7 +689,7 @@ async fn android_to_foreground_edit() {
             let _ = phone.kill();
             break;
         }
-        target.assert_foreground();
+        assert_foreground();
         if !ready {
             if let Some(approval) = service.snapshot().unwrap().approval {
                 service.decide(&approval.id, true).await.unwrap();
@@ -619,11 +725,6 @@ async fn android_to_foreground_edit() {
         println!("{line}");
     }
     assert!(output.status.success() && report.contains("OK (1 test)"));
-    let end = target.snapshot().await;
-    assert_eq!(end["keys"]["enter"], 1);
-    assert_eq!(end["keys"]["backspace"], 0);
-    assert_eq!(end["replacements"], 1);
-    assert_eq!(end["line"], "");
     assert!(
         receiver
             .history(Default::default())
@@ -632,7 +733,6 @@ async fn android_to_foreground_edit() {
             .entries
             .is_empty()
     );
-    drop(target);
     service.shutdown().await.unwrap();
     receiver.shutdown().await.unwrap();
 }

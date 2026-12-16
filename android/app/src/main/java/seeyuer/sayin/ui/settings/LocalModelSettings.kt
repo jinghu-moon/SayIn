@@ -1,6 +1,8 @@
 package seeyuer.sayin.ui.settings
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.text.format.Formatter
@@ -50,7 +52,11 @@ import com.iconkit.lobe.Github
 import com.iconkit.lobe.HuggingfaceColor
 import com.iconkit.lobe.Lobe
 import com.iconkit.lobe.ModelscopeColor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import seeyuer.sayin.BuildConfig
 import seeyuer.sayin.R
+import seeyuer.sayin.asr.XAsrDecoder
 import seeyuer.sayin.designsystem.icon.SayInIcon
 import seeyuer.sayin.models.*
 import seeyuer.sayin.ui.AppSheetInsideMargin
@@ -70,6 +76,113 @@ internal fun TranslationModelSettingsContent(session: SpeakSession, openManageme
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             ModelSectionLabel(R.string.local_model_direction)
             LocalTranslationDirectionPicker(session)
+        }
+    }
+}
+
+@Composable
+internal fun LocalRecognitionModelDetailsPage(
+    session: SpeakSession,
+    modelId: String?,
+    modifier: Modifier,
+    scroll: ScrollState,
+) {
+    val models = session.localModels
+    val model = if (modelId == null) session.selectedLocalModel(ModelCategory.Recognition)
+        else models.catalog.recognition.firstOrNull { it.id == modelId }
+    Column(
+        modifier.verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (model == null) {
+            ModelNote(stringResource(R.string.local_model_unselected))
+        } else {
+            val context = LocalContext.current
+            ActiveEngineCard(model.name, SayInIcon.Waveform, Modifier,
+                description = stringResource(model.description))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ModelSectionLabel(R.string.local_model_detail_specs, Modifier.padding(start = 8.dp))
+                Card(Modifier.fillMaxWidth(), cornerRadius = 24.dp, insideMargin = PaddingValues(0.dp)) {
+                    Column {
+                        ModelSpecRow(R.string.local_model_detail_recognition, stringResource(model.mode))
+                        HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                        ModelSpecRow(R.string.local_model_detail_precision, model.precision)
+                        HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                        ModelSpecRow(R.string.local_model_detail_size, Formatter.formatFileSize(context, model.bytes))
+                    }
+                }
+            }
+            LocalModelLocationCard(models, model)
+            ModelSources(model, R.string.local_model_detail_source)
+        }
+    }
+}
+
+@Composable
+private fun ModelSpecRow(@StringRes label: Int, value: String) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(stringResource(label), Modifier.weight(1f), fontSize = 14.sp)
+        Text(value, fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
+    }
+}
+
+@Composable
+private fun LocalModelLocationCard(models: LocalModelManager, model: LocalModel) {
+    val context = LocalContext.current
+    val imported = model.id in models.installed
+    val bundled = BuildConfig.LOCAL_MODEL_FIXTURES && models.initialized && !imported &&
+        model.id == models.catalog.defaultRecognitionId
+    val location by produceState<ImportedModelLocation?>(null, model, imported) {
+        value = if (imported) withContext(Dispatchers.IO) { models.storage.importedLocation(model) } else null
+    }
+    val installedLocation = location.takeIf { imported }
+    val directory = installedLocation?.directory?.absolutePath
+    val path = if (bundled) "assets/${XAsrDecoder.MODEL}/" else directory
+    val title = when {
+        bundled -> R.string.local_model_detail_bundled
+        installedLocation?.mode == ModelImportMode.Reference -> R.string.local_model_import_mode_reference
+        installedLocation?.mode == ModelImportMode.Copy -> R.string.local_model_import_mode_copy
+        else -> null
+    }
+    val note = when {
+        bundled -> R.string.local_model_detail_bundled_note
+        !models.initialized || (imported && installedLocation == null) -> R.string.settings_storage_calculating
+        directory == null -> R.string.local_model_detail_location_unavailable
+        installedLocation?.mode == ModelImportMode.Reference -> R.string.local_model_detail_reference_note
+        else -> R.string.local_model_mode_copy_description
+    }
+    var copyMessage by remember(path) { mutableStateOf<Int?>(null) }
+    val copyLabel = stringResource(R.string.local_model_detail_copy_path)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ModelSectionLabel(R.string.local_model_detail_location, Modifier.padding(start = 8.dp))
+        Card(Modifier.fillMaxWidth(), cornerRadius = 24.dp, insideMargin = PaddingValues(16.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        title?.let { Text(stringResource(it), fontSize = 15.sp, fontWeight = FontWeight.Medium) }
+                        ModelNote(stringResource(note))
+                    }
+                    if (directory != null) {
+                        TextButton(copyLabel, onClick = {
+                            val copied = runCatching {
+                                checkNotNull(context.getSystemService(ClipboardManager::class.java))
+                                    .setPrimaryClip(ClipData.newPlainText(copyLabel, directory))
+                            }.isSuccess
+                            copyMessage = if (copied) R.string.local_model_detail_path_copied else R.string.assist_copy_failed
+                        }, minHeight = 48.dp, modifier = Modifier.testTag("local-model-copy-path"))
+                    }
+                }
+                if (path != null) {
+                    Text(path, Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                        .background(MiuixTheme.colorScheme.background).padding(10.dp).testTag("local-model-detail-path"),
+                        fontSize = 12.sp, lineHeight = 17.sp, fontFamily = FontFamily.Monospace)
+                }
+                copyMessage?.let { ModelNote(stringResource(it)) }
+            }
         }
     }
 }
@@ -162,13 +275,25 @@ internal fun LocalModelStoragePage(
                     Modifier.bringIntoViewRequester(requester).onGloballyPositioned { placed = true }
                 } else Modifier
                 ModelSectionLabel(category.title, heading.padding(start = 4.dp, top = 6.dp))
-                models.catalog.entries(category).forEach { model ->
-                    ModelRowCard(
-                        model = model,
-                        status = session.modelStatus(model),
-                        tag = "local-model-manage-${model.id}",
-                        onClick = { detailId = model.id },
-                    )
+                val entries = models.catalog.entries(category)
+                if (entries.isNotEmpty()) {
+                    Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
+                        Column {
+                            entries.forEachIndexed { index, model ->
+                                if (index > 0) {
+                                    HorizontalDivider(Modifier.padding(start = 62.dp, end = 16.dp))
+                                }
+                                ModelRow(
+                                    model = model,
+                                    status = session.modelStatus(model),
+                                    modifier = Modifier.fillMaxWidth()
+                                        .testTag("local-model-manage-${model.id}")
+                                        .clickable { detailId = model.id }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -296,41 +421,56 @@ private fun ModelRowCard(
     tag: String? = null,
     chevron: Boolean = true,
 ) {
-    val scheme = MiuixTheme.colorScheme
     Card(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth().then(if (tag == null) Modifier else Modifier.testTag(tag)),
-        insideMargin = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        insideMargin = PaddingValues(0.dp),
         pressFeedbackType = PressFeedbackType.Sink,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            ModelIconTile(model.category.icon)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    model.name,
-                    fontSize = 15.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    modelMetadata(model),
-                    fontSize = 11.5.sp,
-                    color = scheme.onSurfaceSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            ModelStatusPill(status)
-            if (chevron) {
-                Spacer(Modifier.width(2.dp))
-                Icon(
-                    SayInIcon.ChevronRight.vector, null, Modifier.size(16.dp),
-                    tint = scheme.onSurfaceSecondary.copy(alpha = .6f),
-                )
-            }
+        ModelRow(
+            model = model,
+            status = status,
+            chevron = chevron,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+        )
+    }
+}
+
+@Composable
+private fun ModelRow(
+    model: LocalModel,
+    status: ModelStatus,
+    modifier: Modifier = Modifier,
+    chevron: Boolean = true,
+) {
+    val scheme = MiuixTheme.colorScheme
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        ModelIconTile(model.category.icon)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                model.name,
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                modelMetadata(model),
+                fontSize = 11.5.sp,
+                color = scheme.onSurfaceSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        ModelStatusPill(status)
+        if (chevron) {
+            Spacer(Modifier.width(2.dp))
+            Icon(
+                SayInIcon.ChevronRight.vector, null, Modifier.size(16.dp),
+                tint = scheme.onSurfaceSecondary.copy(alpha = .6f),
+            )
         }
     }
 }
@@ -349,7 +489,6 @@ private fun ModelDetail(
 ) {
     val context = LocalContext.current
     var filesOpen by rememberSaveable(model.id) { mutableStateOf(false) }
-    var linkFailed by remember(model.id) { mutableStateOf(false) }
 
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FlowRow(
@@ -370,51 +509,7 @@ private fun ModelDetail(
         color = MiuixTheme.colorScheme.onSurfaceSecondary,
     )
 
-    val links = remember(model) { model.sources() }
-    if (links.isNotEmpty()) {
-        ModelSectionLabel(R.string.local_model_sources)
-        Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(vertical = 4.dp)) {
-            links.forEachIndexed { index, link ->
-                if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                BasicComponent(
-                    title = stringResource(link.title),
-                    summary = stringResource(
-                        when {
-                            link.url.endsWith(".tar.bz2") -> R.string.local_model_archive_file
-                            link.url.endsWith(".gguf") -> R.string.local_model_gguf_file
-                            else -> R.string.local_model_file_list
-                        },
-                    ),
-                    modifier = Modifier.testTag("local-model-source-${link.title}"),
-                    insideMargin = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                    startAction = {
-                        Box(
-                            Modifier.size(32.dp).clip(RoundedCornerShape(9.dp))
-                                .background(MiuixTheme.colorScheme.surfaceContainerHigh),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Image(
-                                link.logo, null, Modifier.size(19.dp),
-                                colorFilter = if (link.tintLogo) {
-                                    ColorFilter.tint(MiuixTheme.colorScheme.onSurface)
-                                } else {
-                                    null
-                                },
-                            )
-                        }
-                    },
-                    endActions = {
-                        Icon(
-                            SayInIcon.ExternalLink.vector, null, Modifier.size(17.dp),
-                            tint = MiuixTheme.colorScheme.primary,
-                        )
-                    },
-                    onClick = { linkFailed = !openSource(context, link.url) },
-                )
-            }
-        }
-        if (linkFailed) ModelNote(stringResource(R.string.open_link_unavailable))
-    }
+    ModelSources(model, R.string.local_model_sources)
 
     Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
         Row(
@@ -615,6 +710,57 @@ private fun destructiveTextButtonColors() = ButtonDefaults.textButtonColors(
     textColor = MiuixTheme.colorScheme.error,
     disabledTextColor = MiuixTheme.colorScheme.onSurfaceSecondary.copy(alpha = .45f),
 )
+
+@Composable
+private fun ModelSources(model: LocalModel, @StringRes title: Int) {
+    val context = LocalContext.current
+    var linkFailed by remember(model.id) { mutableStateOf(false) }
+    val links = remember(model) { model.sources() }
+    if (links.isNotEmpty()) {
+        ModelSectionLabel(title)
+        Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(vertical = 4.dp)) {
+            links.forEachIndexed { index, link ->
+                if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                BasicComponent(
+                    title = stringResource(link.title),
+                    summary = stringResource(
+                        when {
+                            link.url.endsWith(".tar.bz2") -> R.string.local_model_archive_file
+                            link.url.endsWith(".gguf") -> R.string.local_model_gguf_file
+                            else -> R.string.local_model_file_list
+                        },
+                    ),
+                    modifier = Modifier.testTag("local-model-source-${link.title}"),
+                    insideMargin = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    startAction = {
+                        Box(
+                            Modifier.size(32.dp).clip(RoundedCornerShape(9.dp))
+                                .background(MiuixTheme.colorScheme.surfaceContainerHigh),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Image(
+                                link.logo, null, Modifier.size(19.dp),
+                                colorFilter = if (link.tintLogo) {
+                                    ColorFilter.tint(MiuixTheme.colorScheme.onSurface)
+                                } else {
+                                    null
+                                },
+                            )
+                        }
+                    },
+                    endActions = {
+                        Icon(
+                            SayInIcon.ExternalLink.vector, null, Modifier.size(17.dp),
+                            tint = MiuixTheme.colorScheme.primary,
+                        )
+                    },
+                    onClick = { linkFailed = !openSource(context, link.url) },
+                )
+            }
+        }
+        if (linkFailed) ModelNote(stringResource(R.string.open_link_unavailable))
+    }
+}
 
 private fun openSource(context: android.content.Context, url: String): Boolean = try {
     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))

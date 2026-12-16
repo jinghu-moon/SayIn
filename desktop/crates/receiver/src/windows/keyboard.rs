@@ -1,12 +1,14 @@
 //! Shared keyboard construction and bounded partial-insertion recovery.
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, SendInput,
-    VIRTUAL_KEY, VK_A, VK_CONTROL,
+    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
+    KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_A, VK_CONTROL, VK_END, VK_U,
 };
 
 pub(crate) fn keyboard(code: u16, unicode: bool, up: bool) -> INPUT {
     let flags = if unicode {
         KEYEVENTF_UNICODE
+    } else if code == VK_END.0 {
+        KEYEVENTF_EXTENDEDKEY
     } else {
         Default::default()
     } | if up {
@@ -77,20 +79,28 @@ fn press_with(key: u16, mut insert: impl FnMut(&[INPUT]) -> usize) -> Press {
 }
 
 pub(super) fn select_all() -> Press {
-    select_with(send)
+    shortcut_with(VK_A, send)
 }
 
-fn select_with(mut insert: impl FnMut(&[INPUT]) -> usize) -> Press {
-    let events = shortcut(VK_A.0);
+pub(super) fn ctrl_u() -> Press {
+    shortcut_with(VK_U, send)
+}
+
+fn shortcut_with(key: VIRTUAL_KEY, mut insert: impl FnMut(&[INPUT]) -> usize) -> Press {
+    let events = shortcut(key.0);
     match insert(&events) {
         4 => Press::Sent,
         0 => Press::NotSent,
         n => {
             let release = releases(&events, n);
-            if insert(release) == release.len() {
-                Press::NotSent
-            } else {
+            if insert(release) != release.len() {
                 Press::ReleaseUnconfirmed
+            } else if key == VK_U && n >= 2 {
+                // U-down already requested the deletion. Never retry it.
+                Press::Sent
+            } else {
+                // An incomplete Ctrl+A must never authorize Backspace.
+                Press::NotSent
             }
         }
     }
@@ -111,7 +121,7 @@ mod tests {
             (4, vec![]),
         ] {
             let mut calls = 0;
-            let outcome = select_with(|events| {
+            let outcome = shortcut_with(VK_A, |events| {
                 calls += 1;
                 if calls == 1 {
                     assert_eq!(events.len(), 4);
@@ -130,7 +140,61 @@ mod tests {
             assert_eq!(outcome, if n == 4 { Press::Sent } else { Press::NotSent });
         }
         assert_eq!(
-            select_with(|events| if events.len() == 4 { 2 } else { 1 }),
+            shortcut_with(VK_A, |events| if events.len() == 4 { 2 } else { 1 }),
+            Press::ReleaseUnconfirmed
+        );
+    }
+
+    #[test]
+    fn end_is_extended_and_ctrl_u_only_repairs_missing_releases() {
+        assert_eq!(
+            press_with(VK_END.0, |events| {
+                for (event, flags) in events.iter().zip([
+                    KEYEVENTF_EXTENDEDKEY,
+                    KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP,
+                ]) {
+                    // SAFETY: press_with builds only keyboard events.
+                    let input = unsafe { event.Anonymous.ki };
+                    assert_eq!(input.wVk, VK_END);
+                    assert_eq!(input.dwFlags, flags);
+                }
+                events.len()
+            }),
+            Press::Sent
+        );
+        // U+0023 shares the virtual key's numeric value.
+        assert_eq!(
+            unsafe { keyboard(VK_END.0, true, false).Anonymous.ki }.dwFlags,
+            KEYEVENTF_UNICODE
+        );
+        for n in 0..=4 {
+            let mut delivered = Vec::new();
+            let result = shortcut_with(VK_U, |events| {
+                let count = if delivered.is_empty() {
+                    n
+                } else {
+                    events.len()
+                };
+                for event in &events[..count] {
+                    // SAFETY: shortcut_with builds only keyboard events.
+                    let input = unsafe { event.Anonymous.ki };
+                    delivered.push((input.wVk, input.dwFlags.contains(KEYEVENTF_KEYUP)));
+                }
+                count
+            });
+            let mut expected = vec![];
+            if n > 0 {
+                expected.push((VK_CONTROL, false));
+                if n >= 2 {
+                    expected.extend([(VK_U, false), (VK_U, true)]);
+                }
+                expected.push((VK_CONTROL, true));
+            }
+            assert_eq!(delivered, expected);
+            assert_eq!(result, if n >= 2 { Press::Sent } else { Press::NotSent });
+        }
+        assert_eq!(
+            shortcut_with(VK_U, |events| if events.len() == 4 { 2 } else { 0 }),
             Press::ReleaseUnconfirmed
         );
     }

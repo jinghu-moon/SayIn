@@ -48,7 +48,8 @@ class LocalAsrReplayInstrumentedTest {
             var raw: String? = null
             var normalized: String? = null
             var normalizedAt = 0L
-            val engine = SpeechRecognition(context, openAudio = { checkNotNull(source) }) { before, after ->
+            val engine = SpeechRecognition(context, openAudio = { checkNotNull(source) }) { _, actualModel, before, after ->
+                check(actualModel == modelId)
                 raw = before
                 normalized = after
                 normalizedAt = SystemClock.elapsedRealtime()

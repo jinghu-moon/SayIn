@@ -13,7 +13,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TencentRecognitionTest {
-    private val engine = TencentRecognition(checkNotNull(CloudProvider.Tencent.tencentModel))
+    private val engine = TencentRecognition()
     private val credentials = TencentCredentials("123456", "testId1", "test-secret")
 
     @Test fun signsSortedUtf8ParamsAndKeepsSecretKeyOffTheWire() {
@@ -36,15 +36,13 @@ class TencentRecognitionTest {
         assertNull(first.queryParameter("hotword_list"))
     }
 
-    @Test fun selectedTencentOptionDeterminesTheModelInTheSignedRequest() {
-        val profiles = CloudProfiles(selected = CloudProvider.TencentGeneral, tencent = credentials, hotwords = listOf("SayIn"))
-        val general = checkNotNull(CloudSettingsState(profiles).config)
-        val hunyuan = checkNotNull(CloudSettingsState(profiles.copy(selected = CloudProvider.Tencent)).config)
-        assertSame(credentials, general.credentials)
-        assertSame(credentials, hunyuan.credentials)
-        assertEquals("16k_zh", cloudTask(general).request.url.queryParameter("engine_model_type"))
-        assertEquals("Hy-ASR-3.0-preview", cloudTask(hunyuan).request.url.queryParameter("engine_model_type"))
-        assertEquals("SayIn|5", cloudTask(general).request.url.queryParameter("hotword_list"))
+    @Test fun selectedTencentServiceUsesHunyuanAndTheConfiguredHotwords() {
+        val profiles = CloudProfiles(selected = CloudProvider.Tencent, tencent = credentials, hotwords = listOf("SayIn"))
+        val config = checkNotNull(CloudSettingsState(profiles).config)
+        val url = cloudTask(config).request.url
+        assertSame(credentials, config.credentials)
+        assertEquals("Hy-ASR-3.0-preview", url.queryParameter("engine_model_type"))
+        assertEquals("SayIn|5", url.queryParameter("hotword_list"))
     }
 
     @Test fun serverHandshakeReleasesAudioAndStopDrainsTailBeforeFinal() = runBlocking {

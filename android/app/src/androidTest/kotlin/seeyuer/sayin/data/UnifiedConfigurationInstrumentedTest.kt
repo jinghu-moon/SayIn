@@ -40,11 +40,13 @@ class UnifiedConfigurationInstrumentedTest {
         val azure = ServiceAccount.from(checkNotNull(TranslationApiCredentials.create(CloudTranslationProvider.Azure, "fake-azure-key", "eastus")))
         val google = ServiceAccount.from(checkNotNull(TranslationApiCredentials.create(CloudTranslationProvider.Google, "fake-google-key")))
         val qwen = polishAccount(PolishProvider.Qwen, "https://dashscope.aliyuncs.com/compatible-mode/v1", "fake-polish-key")
+        val deepSeek = polishAccount(PolishProvider.DeepSeek, "https://api.deepseek.com/v1", "fake-deepseek-key")
         val gateway = polishAccount(PolishProvider.Custom, "https://gateway.example.com/v1", "fake-gateway-key")
-        val polish = PolishPreferences(profiles = listOf(polishProfile(qwen, "qwen3.8-flash"), polishProfile(gateway, "gateway-model")), activeId = gateway.id)
+        val polish = PolishPreferences(profiles = listOf(polishProfile(qwen, "qwen3.8-flash"),
+            polishProfile(deepSeek, "deepseek-chat"), polishProfile(gateway, "gateway-model")), activeId = gateway.id)
         val core = initial.config.core.copy(
-            asr = AsrConfig(provider = CloudProvider.TencentGeneral,
-                accounts = CloudProvider.entries.take(3).zip(asr.map { it.id }).toMap()),
+            asr = AsrConfig(provider = CloudProvider.Tencent,
+                accounts = CloudProvider.entries.take(3).zip(asr.map { it.id }).toMap() + (CloudProvider.DeepSeek to deepSeek.id)),
             polish = polish,
             translation = TranslationConfig(accounts = mapOf(
                 CloudTranslationProvider.Qwen to qwen.id, CloudTranslationProvider.Azure to azure.id,
@@ -52,7 +54,7 @@ class UnifiedConfigurationInstrumentedTest {
             )),
         )
         val next = initial.copy(version = initial.version.copy(revision = 1), config = AppConfig(core,
-            asr + listOf(azure, google, qwen, gateway), LexiconConfig(asrHotwords = listOf("SayIn", "语音"))).validatedSnapshot())
+            asr + listOf(azure, google, qwen, deepSeek, gateway), LexiconConfig(asrHotwords = listOf("SayIn", "语音"))).validatedSnapshot())
         store.commit(initial, next)
         val loaded = store.loadOrCreate()
         assertEquals(next, loaded)
@@ -60,8 +62,10 @@ class UnifiedConfigurationInstrumentedTest {
         val profiles = loaded.config.cloudProfiles()
         assertEquals("fake-doubao-token", profiles.doubao?.accessToken)
         assertEquals("ws-test", profiles.qwen?.workspaceId)
-        assertSame(profiles.credentialsFor(CloudProvider.Tencent), profiles.credentialsFor(CloudProvider.TencentGeneral))
         assertEquals("fake-tencent-key", (profiles.credentials as TencentCredentials).secretKey)
+        assertTrue(profiles.deepSeekUsesPolishKey)
+        assertEquals("fake-deepseek-key", profiles.deepSeek?.apiKey)
+        assertEquals(deepSeek.id, loaded.config.core.asr.accounts[CloudProvider.DeepSeek])
         assertEquals("eastus", loaded.config.account(azure.id)?.translationCredentials()?.region)
         assertEquals("fake-google-key", loaded.config.account(google.id)?.translationCredentials()?.key)
         assertEquals("fake-gateway-key", loaded.config.account(gateway.id)?.polishConfig(polish.profiles.last())?.key)

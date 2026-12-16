@@ -195,6 +195,11 @@ impl Element<'_> {
         }
     }
 
+    pub fn uses_chromium_ui(&self) -> bool {
+        // SAFETY: Framework metadata from the validated focused element.
+        unsafe { self.raw.CurrentFrameworkId() }.is_ok_and(|id| id == "Chrome")
+    }
+
     pub fn patterns(&self, evidence: &mut Evidence) -> ProbeResult<Patterns> {
         self.check_password()?;
         // SAFETY: Pattern metadata only. No text or selection is retrieved.
@@ -263,8 +268,15 @@ pub(crate) fn runtime_id(element: &IUIAutomationElement) -> Option<Vec<i32>> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Composition {
     Active,
+    Ambiguous,
     Inactive,
     Unknown,
+}
+
+impl Composition {
+    pub fn blocks(self, review_allowed: bool) -> bool {
+        self == Self::Active || self == Self::Ambiguous && !review_allowed
+    }
 }
 
 pub(super) struct Patterns {
@@ -663,5 +675,15 @@ mod tests {
         assert_eq!(composition_state(Some(true)), Composition::Active);
         assert_eq!(composition_state(Some(false)), Composition::Inactive);
         assert!(!patterns.can_select());
+    }
+
+    #[test]
+    fn ambiguous_composition_requires_review_and_active_composition_always_blocks() {
+        assert!(Composition::Ambiguous.blocks(false));
+        assert!(!Composition::Ambiguous.blocks(true));
+        assert!(Composition::Active.blocks(false));
+        assert!(Composition::Active.blocks(true));
+        assert!(!Composition::Inactive.blocks(false));
+        assert!(!Composition::Unknown.blocks(false));
     }
 }

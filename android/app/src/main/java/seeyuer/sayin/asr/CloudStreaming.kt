@@ -52,19 +52,25 @@ internal suspend fun recognizeCloud(
     onTranscript: (String) -> Unit,
     costs: CloudCostStore? = null,
     probe: Boolean = false,
+    canUploadRecording: () -> Boolean = { probe },
 ): CloudRecognitionResult {
-    val task = cloudTask(config)
-    return if (costs == null) streamCloud(task, cloudWebSocketClient, 10_000, openSource, onListening, onTranscript)
-    else costs.track(config.provider, probe) { progress ->
-        streamCloud(task, cloudWebSocketClient, 10_000, openSource, onListening, onTranscript, progress)
+    suspend fun recognize(progress: (CloudBillingProgress) -> Unit): CloudRecognitionResult {
+        val credentials = config.credentials
+        return if (credentials is DeepSeekCredentials) {
+            DeepSeekRecognition().recognize(credentials, openSource, onListening, canUploadRecording, progress)
+        } else {
+            streamCloud(cloudTask(config), cloudWebSocketClient, 10_000, openSource, onListening, onTranscript, progress)
+        }
     }
+    return if (costs == null) recognize {} else costs.track(config.provider, probe, ::recognize)
 }
 
 internal fun cloudTask(config: CloudConfiguration): CloudStreamingTask =
     when (val credentials = config.credentials) {
         is DoubaoCredentials -> DoubaoRecognition().task(credentials, config.hotwords)
         is QwenCredentials -> QwenRecognition().task(credentials, config.hotwords)
-        is TencentCredentials -> TencentRecognition(checkNotNull(config.provider.tencentModel)).task(credentials, config.hotwords)
+        is TencentCredentials -> TencentRecognition().task(credentials, config.hotwords)
+        is DeepSeekCredentials -> error("DeepSeek uses a complete recording")
     }
 
 internal suspend fun streamCloud(

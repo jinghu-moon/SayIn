@@ -29,7 +29,7 @@ class CloudCostInstrumentedTest {
                 assertEquals(usage, result.usage)
                 assertTrue(store.active.value.isEmpty())
                 try {
-                    store.track(CloudProvider.TencentGeneral, probe = false) { report ->
+                    store.track(CloudProvider.Tencent, probe = false) { report ->
                         report(CloudBillingProgress(8_000))
                         throw CancellationException("fixture")
                     }
@@ -48,11 +48,11 @@ class CloudCostInstrumentedTest {
                 assertTrue(probe.probe && probe.completed)
                 assertEquals(80L, probe.inputTokens)
                 assertEquals(16L, probe.outputTokens)
-                assertEquals(CloudCostTotals(1, 8_000, 0, 1), reopened.totals(CloudProvider.TencentGeneral).first())
-                val interrupted = reopened.recent(CloudProvider.TencentGeneral).first().single()
+                assertEquals(CloudCostTotals(1, 8_000, 0, 1), reopened.totals(CloudProvider.Tencent).first())
+                val interrupted = reopened.recent(CloudProvider.Tencent).first().single()
                 assertFalse(interrupted.probe || interrupted.completed)
                 assertNull(interrupted.estimateMicros)
-                assertEquals(CloudCostTotals(0, 0, 0, 0), reopened.totals(CloudProvider.Tencent).first())
+                assertEquals(CloudCostTotals(0, 0, 0, 0), reopened.totals(CloudProvider.Doubao).first())
                 assertTrue(reopened.recent(CloudProvider.Doubao).first().isEmpty())
             } finally {
                 reopened.close()

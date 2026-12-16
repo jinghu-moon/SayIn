@@ -41,7 +41,8 @@ internal class SpeakSession(
     context: Context,
     initialDraft: TextFieldValue = TextFieldValue(),
     private val onDraftChanged: (TextFieldValue) -> Unit = {},
-    val recognition: RecognitionEngine = SpeechRecognition(context, onLocalDraft = PunctuationInputCapture.forBuild(context)),
+    private val capture: PunctuationInputCapture? = PunctuationInputCapture.forBuild(context),
+    val recognition: RecognitionEngine = SpeechRecognition(context, onLocalDraft = capture?.let { it::record }),
     private val translator: Translator = SerialTranslator(),
     private val catalog: TranslationCatalog = TranslationCatalog.read(context),
     translationModel: TranslationModel = catalog.models.firstOrNull {
@@ -81,6 +82,8 @@ internal class SpeakSession(
     private var voiceOrigin = false
     private var typedSinceVoice = false
     private var recordingStartedEmpty = false
+    // A single completed local utterance can be corrected before sending. Never infer a pair from timestamps.
+    private var captureSession: Long? = null
     private val localCatalog = LocalModelCatalog(context, catalog)
     private val storage = LocalModelStorage(context, localCatalog)
     private val cloudTranslator by lazy { CloudTranslationClient() }
@@ -348,6 +351,7 @@ internal class SpeakSession(
         history.breakGroup()
         if (!translationShown) {
             interaction = interaction.inputChanged()
+            captureSession = null
             draftId = UUID.randomUUID().toString()
             typedSinceVoice = true
             voiceOrigin = false
@@ -430,6 +434,9 @@ internal class SpeakSession(
                 }
                 if (!result.busy) {
                     acceptRecognition = false
+                    if (capture != null && result.finished && result.end?.canSend == true &&
+                        result.transcript.isNotBlank() && range.original.isEmpty() && source == SpeakInputSource.Local
+                    ) captureSession = result.session
                     recordingSnapshot?.takeIf { it.draft.text != draft.text }?.let { record(it) }
                     recordingSnapshot = null
                     val direct = sendAfterFinal?.takeIf { result.end == RecordingEnd.Manual }
@@ -628,14 +635,17 @@ internal class SpeakSession(
         if (submitted != request) invalidateAssist()
         if (item.state == "injected" && request.state != "injected") { history.clear(); historyRevision++; draftRemoval = null }
         if (item.state == "injected" && request.selection != null) {
+            captureSession = null
             if (request.state != "injected" && draftId == request.id) removeSentSelection(request, request.selection)
             return
         }
         if (item.state == "injected" && request.translated && draftId == request.id) {
+            captureSession = null
             // Retaining the original must not retain an already consumed request identity after restart.
             renewDraftId()
         }
         if (item.state == "injected" && !request.translated && draftId == request.id && draft.text == request.text) {
+            captureSession?.let { capture?.recordSent(it, request.text) }
             changeDraft(TextFieldValue(), fromRecognition = true)
             recordingDurationMillis = 0L
         }
@@ -658,6 +668,7 @@ internal class SpeakSession(
     }
 
     fun restore(saved: SavedSpeakingDraft) {
+        captureSession = null
         invalidateTranslation(); cancelAutoSend(); history.clear(); historyRevision++; draftId = saved.id
         voiceOrigin = false; typedSinceVoice = saved.text.isNotBlank()
         polishState = PolishState()
@@ -688,6 +699,10 @@ internal class SpeakSession(
                 composing = draft.composition != null)
         }
         if (value.text != draft.text) {
+            // A full replacement has no unchanged prefix or suffix to tie it to the spoken draft.
+            if (captureSession != null && (value.text.isBlank() || draft.selection.length == draft.text.length ||
+                    draft.text.firstOrNull() != value.text.firstOrNull() && draft.text.lastOrNull() != value.text.lastOrNull())
+            ) captureSession = null
             invalidateTranslation()
             if (fromRecognition && recordingStartedEmpty) {
                 voiceOrigin = true
@@ -779,6 +794,7 @@ internal class SpeakSession(
         cancelPolish()
         invalidateAssist()
         recordingStartedEmpty = draft.text.isBlank()
+        captureSession = null
         recordingSnapshot = snapshot()
         invalidateTranslation(); cancelAutoSend(); draftRemoval = null; submitted = null; recordingActionsAllowed = true
         history.breakGroup(); recordingDurationBefore = recordingDurationMillis
@@ -1006,6 +1022,7 @@ internal class SpeakSession(
                         return@launch
                     }
                     val caret = if (ticket.start == ticket.end) result.text.length else ticket.start + result.text.length
+                    captureSession = null
                     history.breakGroup()
                     changeDraft(TextFieldValue(next, TextRange(caret)))
                     history.breakGroup()
@@ -1040,6 +1057,7 @@ internal class SpeakSession(
         history.record(value, kind, SystemClock.elapsedRealtime(), composing); historyRevision++
     }
     private fun restoreSnapshot(value: SpeakingSnapshot) {
+        captureSession = null
         cancelAutoSend(); invalidateTranslation(); draftRemoval = null
         interaction = interaction.inputChanged(); draftId = UUID.randomUUID().toString()
         polishState = polishState.copy(confirmationPending = false)

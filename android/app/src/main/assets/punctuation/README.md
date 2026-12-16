@@ -10,3 +10,12 @@ exported to ONNX and dynamically quantized to INT8.
 metadata (`sayin.punc.vocab_sha256`) together with the label order, input limits and decode bias.
 
 Both files are licensed under the Apache License 2.0 (see `LICENSE`). Training code: `Model-Training/punc_v2/l1.py`.
+
+`punc-l1-electra.int8.onnx` is the second bundled model: a 12-layer Chinese ELECTRA-180G-Small
+(https://huggingface.co/hfl/chinese-electra-180g-small-discriminator, Apache-2.0) distilled from the
+same five teachers with a hard-label plan. It inserts ，。？ for single-window input only — at most 128
+code points. Longer text stays on `punc-l1.int8.onnx`, because the INT8 MatMul kernels of different
+ONNX Runtime builds diverge more than the pre-registered 1.0 logit limit once the input passes that
+bound; the evidence and the failing 142-character counterexample are in
+`docs/122-punctuation-int8-runtime-variance-and-electra-length-contract.md` §5. Both graphs share
+`vocab.txt` and the same metadata contract.

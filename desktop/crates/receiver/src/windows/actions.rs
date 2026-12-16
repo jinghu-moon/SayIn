@@ -1,10 +1,10 @@
 //! One plan per inspection. Selection may fail, but deletion is never retried.
 use super::{
-    focus::{Field, Identity, Native, Rejection, Window, application_name},
-    keyboard::{Press, press, select_all},
+    focus::{Field, Identity, Native, Rejection, Window},
+    keyboard::{Press, ctrl_u, press, select_all},
     snapshot::Fingerprint,
     terminal,
-    uia::Automation,
+    uia::{Automation, Composition},
 };
 use crate::{
     Error, Result,
@@ -14,10 +14,9 @@ use crate::{
     windows_input::foreground,
 };
 use std::time::{Duration, Instant};
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_BACK, VK_ESCAPE, VK_RETURN};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_BACK, VK_END, VK_ESCAPE, VK_RETURN};
 
 pub(crate) struct Prepared {
-    pub(crate) application: String,
     window: Window,
     target: Target,
 }
@@ -27,6 +26,7 @@ enum Target {
         identity: Identity,
         content: Option<Fingerprint>,
         method: Method,
+        availability: Availability,
     },
     Terminal(terminal::Binding, Method),
     #[cfg(test)]
@@ -52,59 +52,99 @@ fn rejection(reason: Rejection) -> Error {
     })
 }
 
+// A cached Chromium range needs explicit review. Enter never selects text,
+// so selection verification is only a requirement for the delete path.
+fn field_availability(method: Method, composition: Composition) -> Result<Availability> {
+    if composition.blocks(matches!(method, Method::Enter | Method::SelectionDelete)) {
+        return Err(rejection(Rejection::Composing));
+    }
+    Ok(match (composition, method) {
+        (Composition::Ambiguous, _) => Availability::ConfirmImeUncertain,
+        (_, Method::KeyboardClear) => Availability::ConfirmRequired,
+        _ => Availability::Ready,
+    })
+}
+
 pub(crate) fn prepare(
     client: &Automation,
     window: Window,
     action: InputAction,
     preview: &mut Option<FocusedInputSnapshot>,
 ) -> Result<Prepared> {
-    let reject = rejection;
-    let binding = terminal::focused(client, window).map_err(|error| {
-        if error == Rejection::Password && preview.is_some() {
-            *preview = Some(FocusedInputSnapshot::Password);
+    let mut reject = |error| {
+        if let Some(slot) = preview {
+            *slot = if error == Rejection::Password {
+                FocusedInputSnapshot::Password
+            } else {
+                FocusedInputSnapshot::Unavailable
+            };
         }
-        reject(error)
-    })?;
+        rejection(error)
+    };
+    let binding = terminal::focused(client, window, action).map_err(&mut reject)?;
     let target = if let Some(binding) = binding {
         let method = match action {
             InputAction::Submit => Method::Enter,
-            InputAction::Clear if binding.surface == Surface::Terminal => Method::TerminalEscape,
+            InputAction::Clear if binding.surface == Surface::Terminal => {
+                if binding.prefer_line {
+                    Method::TerminalLine
+                } else {
+                    Method::TerminalEscape
+                }
+            }
             _ => return Err(reject(Rejection::Unsupported)),
         };
         Target::Terminal(binding, method)
     } else {
-        let (field, reading) = Field::inspect(client, window, preview).map_err(reject)?;
-        let content = reading
-            .as_ref()
-            .map(Fingerprint::of)
-            .transpose()
-            .map_err(|_| reject(Rejection::Unsupported))?;
+        let (field, reading, composition) = Field::inspect(client, window).map_err(reject)?;
         let method = match action {
             InputAction::Submit => Method::Enter,
-            InputAction::Clear if field.identity.edit.is_some() && content.is_some() => {
+            InputAction::Clear if field.identity.edit.is_some() && reading.is_some() => {
                 Method::NativeReplace
             }
             InputAction::Clear if field.selection_verifiable() => Method::SelectionDelete,
             InputAction::Clear => Method::KeyboardClear,
         };
+        let availability = field_availability(method, composition)?;
+        if let (Some(slot), Some(value)) = (preview.as_mut(), reading.as_ref()) {
+            *slot = value.snapshot();
+        }
+        // A bounded preview is still useful when the full input is too large
+        // to fingerprint. Such an inspection cannot issue an execution ID.
+        let content = reading
+            .as_ref()
+            .map(Fingerprint::of)
+            .transpose()
+            .map_err(|_| rejection(Rejection::Unsupported))?;
         Target::Field {
             identity: field.identity,
             content,
             method,
+            availability,
         }
     };
-    Ok(Prepared {
-        window,
-        target,
-        application: application_name(window).map_err(reject)?,
-    })
+    Ok(Prepared { window, target })
 }
 
 impl Prepared {
+    pub(crate) fn choose_alternate_clear(&mut self) -> Result<()> {
+        let Target::Terminal(binding, method) = &mut self.target else {
+            return Err(Error::Protocol("unsupported"));
+        };
+        if binding.surface != Surface::Terminal {
+            return Err(Error::Protocol("unsupported"));
+        }
+        *method = match *method {
+            Method::TerminalEscape => Method::TerminalLine,
+            Method::TerminalLine => Method::TerminalEscape,
+            _ => return Err(Error::Protocol("unsupported")),
+        };
+        Ok(())
+    }
+
     #[cfg(test)]
     pub(crate) fn panic_fixture() -> Self {
         Self {
-            application: String::new(),
             window: (0, 0, 0, 0),
             target: Target::Panic,
         }
@@ -134,18 +174,16 @@ impl Prepared {
 
     pub(crate) fn availability(&self) -> Availability {
         match self.target {
-            Target::Field {
-                method: Method::KeyboardClear,
-                ..
-            }
-            | Target::Terminal(..) => Availability::ConfirmRequired,
-            _ => Availability::Ready,
+            Target::Field { availability, .. } => availability,
+            Target::Terminal(..) => Availability::ConfirmRequired,
+            #[cfg(test)]
+            Target::Panic => panic!("synthetic input action"),
         }
     }
 
     /// Called only for a consumed, explicitly committed inspection.
     pub(crate) fn execute(self, expires: Instant, allowed: impl Fn() -> bool) -> InputOutcome {
-        self.execute_with(expires, allowed, press)
+        self.execute_with(expires, allowed, press, ctrl_u)
     }
 
     fn execute_with(
@@ -153,6 +191,7 @@ impl Prepared {
         expires: Instant,
         allowed: impl Fn() -> bool,
         key: impl Fn(u16) -> Press,
+        line_shortcut: impl FnOnce() -> Press,
     ) -> InputOutcome {
         let window = self.window;
         let submit = self.method() == Method::Enter;
@@ -168,26 +207,34 @@ impl Prepared {
             identity,
             content,
             method,
+            availability,
         } = self.target
         else {
             let (binding, method) = match self.target {
                 Target::Terminal(binding, method) => (binding, method),
                 _ => return changed(),
             };
-            if terminal::focused(&client, window).ok().flatten().as_ref() != Some(&binding)
-                || !active()
-            {
+            let action = if submit {
+                InputAction::Submit
+            } else {
+                InputAction::Clear
+            };
+            let bound = || {
+                active()
+                    && terminal::focused(&client, window, action)
+                        .ok()
+                        .flatten()
+                        .as_ref()
+                        == Some(&binding)
+                    && active()
+            };
+            if !bound() {
                 return changed();
             }
             if method == Method::Enter {
                 return enter(key, active);
             }
-            return match key(VK_ESCAPE.0) {
-                Press::NotSent => rejected("clear_key_failed"),
-                Press::ReleaseUnconfirmed => unknown("clear_escape_release_unconfirmed"),
-                Press::Sent if !active() => unknown("clear_result_unknown"),
-                Press::Sent => InputOutcome::Action { cleared: false },
-            };
+            return clear_terminal(method, key, line_shortcut, bound, active);
         };
 
         let current = || active() && Native::capture(window).ok() == Some(identity.native);
@@ -212,7 +259,12 @@ impl Prepared {
         let Some((field, reading)) = checked() else {
             return changed();
         };
-        if field.composing() {
+        let composition_blocks = |field: &Field<'_>| {
+            field
+                .composition()
+                .blocks(availability == Availability::ConfirmImeUncertain)
+        };
+        if composition_blocks(&field) {
             return rejected(if submit {
                 "submit_ime_composing"
             } else {
@@ -265,7 +317,7 @@ impl Prepared {
                     true
                 };
                 if shortcut {
-                    if !field.still_focused() || field.composing() || !current() {
+                    if !field.still_focused() || composition_blocks(&field) || !current() {
                         return changed();
                     }
                     match select_all() {
@@ -311,7 +363,7 @@ impl Prepared {
         } else if selected.selection_verifiable() {
             return changed();
         }
-        if selected.composing() || !selected.still_focused() || !current() {
+        if composition_blocks(&selected) || !selected.still_focused() || !current() {
             return changed();
         }
         if extent.is_some() {
@@ -367,6 +419,35 @@ impl Prepared {
     }
 }
 
+fn clear_terminal(
+    method: Method,
+    key: impl FnOnce(u16) -> Press,
+    line_shortcut: impl FnOnce() -> Press,
+    bound: impl FnOnce() -> bool,
+    active: impl FnOnce() -> bool,
+) -> InputOutcome {
+    let (result, release_error) = match method {
+        Method::TerminalEscape => (key(VK_ESCAPE.0), "clear_escape_release_unconfirmed"),
+        Method::TerminalLine => {
+            // The same top-level HWND can host a different pane after End.
+            match key(VK_END.0) {
+                Press::NotSent => return rejected("clear_key_failed"),
+                Press::ReleaseUnconfirmed => return unknown("clear_end_release_unconfirmed"),
+                Press::Sent if !bound() => return unknown("clear_result_unknown"),
+                Press::Sent => {}
+            }
+            (line_shortcut(), "clear_modifier_release_unconfirmed")
+        }
+        _ => return rejected("unsupported"),
+    };
+    match result {
+        Press::NotSent => rejected("clear_key_failed"),
+        Press::ReleaseUnconfirmed => unknown(release_error),
+        Press::Sent if !active() => unknown("clear_result_unknown"),
+        Press::Sent => InputOutcome::Action { cleared: false },
+    }
+}
+
 fn enter(key: impl FnOnce(u16) -> Press, current: impl Fn() -> bool) -> InputOutcome {
     match key(VK_RETURN.0) {
         Press::NotSent => rejected("submit_key_failed"),
@@ -405,6 +486,106 @@ mod terminal_test;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn composition_policy_is_shared_by_enter_and_verified_delete() {
+        use Method::{Enter, KeyboardClear, NativeReplace, SelectionDelete};
+        for method in [Enter, SelectionDelete, NativeReplace, KeyboardClear] {
+            assert!(matches!(
+                field_availability(method, Composition::Active),
+                Err(Error::Protocol("ime_composing"))
+            ));
+            for state in [Composition::Inactive, Composition::Unknown] {
+                let expected = if method == KeyboardClear {
+                    Availability::ConfirmRequired
+                } else {
+                    Availability::Ready
+                };
+                assert_eq!(field_availability(method, state).unwrap(), expected);
+                assert!(
+                    Composition::Ambiguous.blocks(expected == Availability::ConfirmImeUncertain)
+                );
+            }
+            let review = field_availability(method, Composition::Ambiguous);
+            if matches!(method, Enter | SelectionDelete) {
+                assert_eq!(review.unwrap(), Availability::ConfirmImeUncertain);
+            } else {
+                assert!(matches!(review, Err(Error::Protocol("ime_composing"))));
+            }
+        }
+    }
+
+    fn assert_terminal_result(outcome: InputOutcome, expected: &str) {
+        match (outcome, expected) {
+            (InputOutcome::Action { cleared: false }, "requested")
+            | (
+                InputOutcome::Failed {
+                    reason: "clear_key_failed",
+                },
+                "clear_key_failed",
+            ) => {}
+            (
+                InputOutcome::Uncertain { reason },
+                "clear_end_release_unconfirmed"
+                | "clear_modifier_release_unconfirmed"
+                | "clear_result_unknown",
+            ) => assert_eq!(reason, expected),
+            (other, _) => panic!("expected {expected}, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn terminal_line_stops_before_ctrl_u_if_end_or_the_pane_check_fails() {
+        for (end, still_bound, expected) in [
+            (Press::NotSent, true, "clear_key_failed"),
+            (
+                Press::ReleaseUnconfirmed,
+                true,
+                "clear_end_release_unconfirmed",
+            ),
+            (Press::Sent, false, "clear_result_unknown"),
+        ] {
+            let result = clear_terminal(
+                Method::TerminalLine,
+                |code| {
+                    assert_eq!(code, VK_END.0);
+                    end
+                },
+                || panic!("must not delete"),
+                || still_bound,
+                || true,
+            );
+            assert_terminal_result(result, expected);
+        }
+    }
+
+    #[test]
+    fn terminal_line_never_repeats_or_falls_back_after_ctrl_u() {
+        for (shortcut, active) in [
+            (Press::NotSent, true),
+            (Press::ReleaseUnconfirmed, true),
+            (Press::Sent, false),
+            (Press::Sent, true),
+        ] {
+            let expected = match shortcut {
+                Press::NotSent => "clear_key_failed",
+                Press::ReleaseUnconfirmed => "clear_modifier_release_unconfirmed",
+                Press::Sent if !active => "clear_result_unknown",
+                Press::Sent => "requested",
+            };
+            let outcome = clear_terminal(
+                Method::TerminalLine,
+                |code| {
+                    assert_eq!(code, VK_END.0);
+                    Press::Sent
+                },
+                || shortcut,
+                || true,
+                || active,
+            );
+            assert_terminal_result(outcome, expected);
+        }
+    }
 
     #[test]
     fn enter_is_one_request_even_if_the_recipient_changes_or_release_fails() {

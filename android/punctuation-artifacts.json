@@ -6,13 +6,15 @@
   "files": {
     "punc-l1.int8.onnx": 10680309,
     "vocab.txt": 109540,
-    "README.md": 783,
-    "LICENSE": 11358
+    "README.md": 1504,
+    "LICENSE": 11358,
+    "punc-l1-electra.int8.onnx": 13014979
   },
   "sha256": {
     "punc-l1.int8.onnx": "98c6dd575bc3a34dbccd6d056e55fb49c42523cfe1a27f1771aeecc9e4a4d612",
     "vocab.txt": "45bbac6b341c319adc98a532532882e91a9cefc0329aa57bac9ae761c27b291c",
-    "README.md": "de4e218813686926a7b4dcb1bd55c35918ade36e780d79725845d68ad33455b9",
-    "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    "README.md": "0e497ee1868bb7117f4556552292593145aa1643df3bf77ae23bd74d0a629f45",
+    "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "punc-l1-electra.int8.onnx": "d9c0f874da2ad42058799b87cfa228bfca7d78fd0b21d24f60ed0e3ac50905e1"
   }
 }

@@ -6,7 +6,6 @@ import android.net.Uri
 import android.provider.Settings
 import android.text.format.DateFormat
 import android.text.format.Formatter
-import android.widget.Toast
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -59,6 +58,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import seeyuer.sayin.R
+import seeyuer.miuix.component.LocalToastHostState
+import seeyuer.miuix.component.ToastData
+import seeyuer.miuix.component.ToastHostState
+import seeyuer.miuix.component.ToastTone
 import seeyuer.miuix.theme.YuePalette
 import seeyuer.sayin.designsystem.icon.SayInIcon
 import seeyuer.sayin.models.localModelDirectory
@@ -79,7 +82,11 @@ internal data class StorageUsage(
     val total: Long get() = models + records + cache
 }
 
-internal class StorageManagement(private val context: Context, private val scope: CoroutineScope) {
+internal class StorageManagement(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val toasts: ToastHostState?,
+) {
     var usage by mutableStateOf<StorageUsage?>(null)
         private set
     var busy by mutableStateOf(false)
@@ -105,9 +112,7 @@ internal class StorageManagement(private val context: Context, private val scope
                 if (cleanup != null) {
                     val message = if (cleanup.failed) context.getString(R.string.settings_storage_clear_failed)
                     else context.getString(R.string.settings_storage_cleared, storageSize(context, cleanup.bytes))
-                    withContext(Dispatchers.Main.immediate) {
-                        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                    }
+                    toasts?.show(ToastData(message, if (cleanup.failed) ToastTone.Danger else ToastTone.Success))
                 }
             } catch (_: IOException) {
                 readFailed = true
@@ -124,7 +129,8 @@ internal class StorageManagement(private val context: Context, private val scope
 internal fun rememberStorageManagement(): StorageManagement {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    return remember(context, scope) { StorageManagement(context, scope) }
+    val toasts = LocalToastHostState.current
+    return remember(context, scope, toasts) { StorageManagement(context, scope, toasts) }
 }
 
 @Composable
@@ -212,7 +218,9 @@ internal fun StoragePage(
     openData: () -> Unit,
 ) {
     val context = LocalContext.current
+    val toasts = LocalToastHostState.current
     val colors = MiuixTheme.colorScheme
+    val settingsUnavailable = stringResource(R.string.settings_storage_system_unavailable)
     val usage = storage.usage
     val modelColor = colors.primary
     val recordsColor = lerp(colors.surface, modelColor, .55f)
@@ -304,7 +312,8 @@ internal fun StoragePage(
                 runCatching {
                     context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
                 }.onFailure {
-                    Toast.makeText(context, R.string.settings_storage_system_unavailable, Toast.LENGTH_SHORT).show()
+                    toasts?.show(ToastData(settingsUnavailable, ToastTone.Danger,
+                        dedupeKey = "system-settings-unavailable"))
                 }
             },
             modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp),

@@ -49,23 +49,39 @@ fn pane(name: &str, action: &str, title: &str) -> Window {
 #[test]
 #[ignore = "requires Windows Terminal with pane titles; creates a named, temporary window"]
 fn terminal_pane_switch_invalidates_both_keys() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_U;
     let name = format!("SayIn-{}", uuid::Uuid::new_v4());
-    let first = pane(&name, "new-tab", &format!("{name}-A"));
+    let first = pane(&name, "new-tab", &format!("Codex - {name}-A"));
     let client = Automation::new().unwrap();
     thread::sleep(Duration::from_millis(900));
-    let probe = |action| {
+    let probe = |expected, default| {
+        let action = if expected == Method::Enter {
+            InputAction::Submit
+        } else {
+            InputAction::Clear
+        };
         let mut snapshot = Some(FocusedInputSnapshot::Unavailable);
-        let result = prepare(&client, first, action, &mut snapshot).unwrap();
+        let mut result = prepare(&client, first, action, &mut snapshot).unwrap();
+        if action == InputAction::Clear {
+            assert_eq!(result.method(), default);
+            if expected != default {
+                result.choose_alternate_clear().unwrap();
+            }
+        } else {
+            assert!(result.choose_alternate_clear().is_err());
+        }
+        assert_eq!(result.method(), expected);
         assert_eq!(result.availability(), Availability::ConfirmRequired);
         assert_eq!(result.surface(), Surface::Terminal);
         assert!(matches!(snapshot, Some(FocusedInputSnapshot::Unavailable)));
         result
     };
-    let cases = [
-        (InputAction::Clear, VK_ESCAPE.0),
-        (InputAction::Submit, VK_RETURN.0),
+    let cases: [(Method, &[u16]); 3] = [
+        (Method::TerminalEscape, &[VK_ESCAPE.0]),
+        (Method::TerminalLine, &[VK_END.0, VK_U.0]),
+        (Method::Enter, &[VK_RETURN.0]),
     ];
-    let check = |prepared: Prepared, expected: Option<u16>| {
+    let check = |prepared: Prepared, expected: &[u16]| {
         let dispatched = std::cell::RefCell::new(Vec::new());
         let outcome = prepared.execute_with(
             Instant::now() + Duration::from_secs(2),
@@ -74,12 +90,13 @@ fn terminal_pane_switch_invalidates_both_keys() {
                 dispatched.borrow_mut().push(key);
                 Press::Sent
             },
+            || {
+                dispatched.borrow_mut().push(VK_U.0);
+                Press::Sent
+            },
         );
-        assert_eq!(
-            dispatched.into_inner(),
-            expected.into_iter().collect::<Vec<_>>()
-        );
-        if expected.is_some() {
+        assert_eq!(dispatched.into_inner(), expected);
+        if !expected.is_empty() {
             assert!(matches!(outcome, InputOutcome::Action { cleared: false }))
         } else {
             assert!(matches!(
@@ -90,18 +107,33 @@ fn terminal_pane_switch_invalidates_both_keys() {
             ))
         }
     };
-    for (action, key) in cases {
-        check(probe(action), Some(key));
+    for (method, keys) in cases {
+        check(probe(method, Method::TerminalLine), keys);
     }
-    let stale = cases.map(|(action, _)| probe(action));
-    let second = pane(&name, "split-pane", &format!("{name}-B"));
-    assert_eq!(first, second, "the pane must change within the same window");
+    let stale = cases.map(|(method, _)| probe(method, Method::TerminalLine));
+    let interrupted = probe(Method::TerminalLine, Method::TerminalLine).execute_with(
+        Instant::now() + Duration::from_secs(12),
+        || true,
+        |code| {
+            assert_eq!(code, VK_END.0);
+            let second = pane(&name, "split-pane", &format!("{name}-B"));
+            assert_eq!(first, second, "the pane must change within the same window");
+            Press::Sent
+        },
+        || panic!("Ctrl+U must not reach a different pane"),
+    );
+    assert!(matches!(
+        interrupted,
+        InputOutcome::Uncertain {
+            reason: "clear_result_unknown"
+        }
+    ));
     thread::sleep(Duration::from_millis(900));
     for old in stale {
-        check(old, None);
+        check(old, &[]);
     }
-    for (action, key) in cases {
-        check(probe(action), Some(key));
+    for (method, keys) in cases {
+        check(probe(method, Method::TerminalEscape), keys);
     }
 }
 
@@ -153,7 +185,8 @@ fn terminal_surface_metadata() {
                         }
                     );
                     Press::Sent
-                }
+                },
+                || panic!("unexpected line shortcut"),
             ),
             InputOutcome::Action { cleared: false }
         ));
@@ -170,20 +203,11 @@ fn terminal_keys_reach_disposable_recorders_once() {
         std::fs::create_dir(&dir).unwrap();
         let file = dir.join("capture.ps1");
         let events = dir.join("events");
-        std::fs::write(&file,r#"
-$ErrorActionPreference="Stop"
-[Console]::Title=Split-Path -Leaf $PSScriptRoot
-$path=Join-Path $PSScriptRoot 'events'
-'ready'|Set-Content $path
-$timer=[Diagnostics.Stopwatch]::StartNew()
-while ($timer.Elapsed.TotalSeconds -lt 12) {
-  if([Console]::KeyAvailable) {
-    $k=[Console]::ReadKey($true).Key
-    if($k -in 'Enter','Escape') { $k.ToString()|Add-Content $path } else { 'unexpected'|Add-Content $path }
-  }
-  Start-Sleep -Milliseconds 10
-}
-"#).unwrap();
+        std::fs::write(
+            &file,
+            include_str!("../../../../../tests/support/terminal_recorder.ps1"),
+        )
+        .unwrap();
         let mut child = if host == "wt.exe" {
             Command::new(host)
                 .args([
@@ -246,7 +270,54 @@ while ($timer.Elapsed.TotalSeconds -lt 12) {
             thread::sleep(Duration::from_millis(550));
             assert_eq!(read(), expected);
         }
-        eprintln!("{host} observed Esc × 1, Enter × 1");
+        // Exercise the coordinator as well: neither replaying the chosen ID
+        // nor trying its sibling may produce any additional keypress.
+        futures_lite::future::block_on(async {
+            use crate::{protocol::State, windows_input::NativeInput, worker::Receiver};
+            use std::sync::{Arc, atomic::AtomicBool};
+            let (ledger, session, _, db) = crate::ledger::tests::fixture();
+            let receiver = Receiver::start(ledger, NativeInput::default()).unwrap();
+            let state = receiver.pause().await.unwrap();
+            receiver
+                .enable_foreground_input(state.state_rev, false)
+                .await
+                .unwrap();
+            let marked = || foreground().ok() == Some(window) && named(window);
+            assert!(marked());
+            let inspection = receiver
+                .inspect_input(InputAction::Clear, session.clone(), true)
+                .await
+                .unwrap();
+            assert!(matches!(
+                inspection.snapshot,
+                Some(FocusedInputSnapshot::Unavailable)
+            ));
+            let plan = inspection.action.unwrap();
+            assert_eq!(plan.surface, Surface::Terminal);
+            assert_eq!(plan.method, Method::TerminalEscape);
+            assert_eq!(plan.availability, Availability::ConfirmRequired);
+            let selected = plan.alternate_id.unwrap();
+            assert_ne!(selected, plan.id);
+            let execute =
+                |id| receiver.execute_input(session.clone(), id, Arc::new(AtomicBool::new(false)));
+            assert!(marked() && start.elapsed() < Duration::from_secs(9));
+            let first = execute(selected.clone()).await.unwrap();
+            assert_eq!(first.method.as_deref(), Some("terminal_line"));
+            assert!(matches!(
+                execute(plan.id).await,
+                Err(Error::Protocol("target_changed"))
+            ));
+            thread::sleep(Duration::from_millis(550));
+            let replay = execute(selected).await.unwrap();
+            assert_eq!(replay.order, first.order);
+            assert_eq!(replay.st, State::Injected);
+            assert_eq!(replay.confirmed, Some(false));
+            receiver.shutdown().await.unwrap();
+            std::fs::remove_dir_all(db).unwrap();
+        });
+        assert_eq!(read(), "ready\nEscape\nEnter\nEnd\nCtrl+U\n");
+        eprintln!("{host} observed Esc × 1, Enter × 1, End × 1, Ctrl+U × 1");
+        std::fs::remove_file(&events).unwrap();
         child.wait().unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
     }

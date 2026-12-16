@@ -3,6 +3,21 @@ use super::*;
 use base64::engine::general_purpose::STANDARD;
 use sayin_receiver::application_icon::ApplicationDisplay;
 
+/// Add display-only metadata after all essential fields. The size check may
+/// serialize a private preview, so clear the temporary buffer immediately.
+pub(super) fn attach_icon(frame: &mut Value, icon: Option<&[u8]>) {
+    let Some(bytes) = icon
+        .filter(|b| !b.is_empty() && b.len() <= sayin_receiver::application_icon::MAX_ICON_BYTES)
+    else {
+        return;
+    };
+    frame["icon_webp"] = Value::String(STANDARD.encode(bytes));
+    let mut buffer = Zeroizing::new(vec![0_u8; MAX_OUTBOUND_BYTES]);
+    if serde_json::to_writer(&mut buffer[..], frame).is_err() {
+        frame["icon_webp"] = Value::Null;
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct Sample {
     pub application: Option<ApplicationDisplay>,
@@ -118,21 +133,15 @@ impl Display {
             .application
             .as_ref()
             .filter(|app| app.name.chars().count() <= 96);
-        let icon_webp = visible
-            .and_then(|app| app.icon_webp.as_ref())
-            .filter(|bytes| bytes.len() <= sayin_receiver::application_icon::MAX_ICON_BYTES)
-            .map(|bytes| STANDARD.encode(bytes));
         let mut frame = json!({
             "v": 3,
             "t": "foreground",
             "session_id": session_id,
             "seq": self.sequence.to_string(),
             "name": visible.map(|app| &app.name),
-            "icon_webp": icon_webp,
+            "icon_webp": null,
         });
-        if !frame["icon_webp"].is_null() && frame.to_string().len() > MAX_OUTBOUND_BYTES {
-            frame["icon_webp"] = Value::Null;
-        }
+        attach_icon(&mut frame, visible.and_then(|app| app.icon_webp.as_deref()));
         Some(frame)
     }
     pub fn confirmation(

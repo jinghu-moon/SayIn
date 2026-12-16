@@ -17,8 +17,26 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import seeyuer.sayin.asr.CloudProvider
+import seeyuer.sayin.asr.TencentCredentials
 
 class AppConfigRepositoryTest {
+    @Test fun removedTencentSelectionReadsAsHunyuanWithTheSameAccount() {
+        val account = ServiceAccount.from(TencentCredentials("10001", "FakeId", "fake-secret"))
+        val config = AppConfig(
+            core = CoreConfig(asr = AsrConfig(provider = CloudProvider.Tencent, accounts = mapOf(CloudProvider.Tencent to account.id))),
+            accounts = listOf(account),
+        ).validatedSnapshot()
+        val envelope = ConfigEnvelope(ConfigVersion(UUID.randomUUID().toString(), 1), config)
+        val encoded = configJson.encodeToString(ConfigEnvelope.serializer(), envelope)
+        val currentSelection = "\"provider\":\"Tencent\""
+        assertTrue(encoded.contains(currentSelection))
+        val previous = encoded.replace(currentSelection, "\"provider\":\"TencentGeneral\"")
+        val decoded = configJson.decodeFromString(ConfigEnvelope.serializer(), previous)
+        assertEquals(config, decoded.config.validatedSnapshot())
+        assertEquals(encoded, configJson.encodeToString(ConfigEnvelope.serializer(), decoded))
+    }
+
     @Test fun editingAuthorizationScopeRequiresNewSecretMaterial() {
         val original = ServiceAccount.from(seeyuer.sayin.asr.QwenCredentials("previous", "ws-first"))
         val changed = original.copy(scope = AuthScope.QwenAsr("ws-second"))

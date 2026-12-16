@@ -1,0 +1,11 @@
+<resources>
+    <string name="miuix_toast_close">Dismiss notification</string>
+    <string name="miuix_toast_collapse">Collapse notifications</string>
+    <string name="miuix_toast_clear">Clear all</string>
+    <string name="miuix_toast_stack_count">+%1$d</string>
+    <string name="miuix_toast_repeat_count">×%1$d</string>
+    <plurals name="miuix_toast_expand">
+        <item quantity="one">Show %1$d more notification</item>
+        <item quantity="other">Show %1$d more notifications</item>
+    </plurals>
+</resources>

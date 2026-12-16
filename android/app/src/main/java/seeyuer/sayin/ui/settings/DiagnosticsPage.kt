@@ -7,7 +7,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import android.widget.Toast
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -38,6 +37,9 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.delay
 import seeyuer.sayin.BuildConfig
 import seeyuer.sayin.R
+import seeyuer.miuix.component.LocalToastHostState
+import seeyuer.miuix.component.ToastData
+import seeyuer.miuix.component.ToastTone
 import seeyuer.sayin.data.ClientState
 import seeyuer.sayin.data.Connection
 import seeyuer.sayin.data.localNetworkPermitted
@@ -63,6 +65,15 @@ private data class DiagnosticPermissions(val overlay: Boolean, val notifications
 @Composable
 internal fun DiagnosticsPage(state: ClientState, modifier: Modifier, scroll: ScrollState) {
     val context = LocalContext.current
+    val toasts = LocalToastHostState.current
+    val settingsUnavailable = stringResource(R.string.settings_storage_system_unavailable)
+    val copyFailed = stringResource(R.string.history_copy_failed)
+    fun openSystemSettings(action: String) {
+        if (!context.openDiagnosticSettings(action)) {
+            toasts?.show(ToastData(settingsUnavailable,
+                ToastTone.Danger, dedupeKey = "system-settings-unavailable"))
+        }
+    }
     var permissions by remember(context) { mutableStateOf(DiagnosticPermissions.read(context)) }
     LifecycleResumeEffect(context) {
         permissions = DiagnosticPermissions.read(context)
@@ -106,7 +117,7 @@ internal fun DiagnosticsPage(state: ClientState, modifier: Modifier, scroll: Scr
                         DiagnosticStatusRow(
                             SayInIcon.Wifi, stringResource(R.string.settings_diagnostics_local_network),
                             stringResource(R.string.settings_diagnostics_network_summary), warning, warningBackground,
-                            onOpen = { context.openDiagnosticSettings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS) },
+                            onOpen = { openSystemSettings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS) },
                         )
                     }
                 }
@@ -139,7 +150,7 @@ internal fun DiagnosticsPage(state: ClientState, modifier: Modifier, scroll: Scr
                         DiagnosticStatusRow(
                             SayInIcon.Phone, stringResource(R.string.settings_diagnostics_overlay),
                             stringResource(R.string.settings_diagnostics_overlay_summary), warning, warningBackground,
-                            onOpen = { context.openDiagnosticSettings(Settings.ACTION_MANAGE_OVERLAY_PERMISSION) },
+                            onOpen = { openSystemSettings(Settings.ACTION_MANAGE_OVERLAY_PERMISSION) },
                         )
                     }
                     if (!permissions.notifications) {
@@ -147,7 +158,7 @@ internal fun DiagnosticsPage(state: ClientState, modifier: Modifier, scroll: Scr
                         DiagnosticStatusRow(
                             SayInIcon.Alert, stringResource(R.string.settings_diagnostics_notification),
                             stringResource(R.string.settings_diagnostics_notification_summary), warning, warningBackground,
-                            onOpen = { context.openDiagnosticSettings(Settings.ACTION_APP_NOTIFICATION_SETTINGS) },
+                            onOpen = { openSystemSettings(Settings.ACTION_APP_NOTIFICATION_SETTINGS) },
                         )
                     }
                 }
@@ -162,7 +173,8 @@ internal fun DiagnosticsPage(state: ClientState, modifier: Modifier, scroll: Scr
                         .setPrimaryClip(ClipData.newPlainText(copyLabel, text))
                 }.isSuccess
                 if (successCopy) copyConfirmation++ else
-                    Toast.makeText(context, R.string.history_copy_failed, Toast.LENGTH_SHORT).show()
+                    toasts?.show(ToastData(copyFailed, ToastTone.Danger,
+                        dedupeKey = "diagnostics-copy-failed"))
             },
             modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)
                 .testTag("diagnostics-copy").semantics { liveRegion = LiveRegionMode.Polite },
@@ -309,18 +321,15 @@ private fun DiagnosticField(label: Int, value: String, modifier: Modifier, badge
     }
 }
 
-private fun Context.openDiagnosticSettings(action: String) {
+private fun Context.openDiagnosticSettings(action: String): Boolean {
     val appDetails = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
     val intent = when (action) {
         Settings.ACTION_APP_NOTIFICATION_SETTINGS -> Intent(action).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
         Settings.ACTION_MANAGE_OVERLAY_PERMISSION -> Intent(action, appDetails.data)
         else -> appDetails
     }
-    if (runCatching { startActivity(intent) }.isFailure &&
-        (intent === appDetails || runCatching { startActivity(appDetails) }.isFailure)
-    ) {
-        Toast.makeText(this, R.string.settings_storage_system_unavailable, Toast.LENGTH_SHORT).show()
-    }
+    return runCatching { startActivity(intent) }.isSuccess ||
+        (intent !== appDetails && runCatching { startActivity(appDetails) }.isSuccess)
 }
 
 private fun Context.diagnosticsText(

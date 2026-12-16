@@ -57,22 +57,26 @@ pub(super) async fn dispatch(
                 snapshot = inspection.snapshot;
                 inspection.action
             });
+        if let Some(card) = snapshot {
+            frame["snapshot"] = serde_json::to_value(&card)?;
+        }
         match plan {
             Ok(plan) => {
                 frame["id"] = json!(plan.id);
+                if let Some(id) = plan.alternate_id {
+                    frame["alternate_id"] = json!(id);
+                }
                 frame["surface"] = json!(plan.surface);
                 frame["method"] = json!(plan.method);
-                frame["application"] = json!(plan.application);
+                frame["application"] = json!(plan.application.name);
                 frame["availability"] = json!(plan.availability);
+                super::foreground::attach_icon(&mut frame, plan.application.icon_webp.as_deref());
             }
             Err(sayin_receiver::Error::Protocol(reason)) => {
                 frame["availability"] = json!("blocked");
                 frame["reason"] = json!(reason);
             }
             Err(error) => return Err(error.into()),
-        }
-        if let Some(card) = snapshot {
-            frame["snapshot"] = serde_json::to_value(&card)?;
         }
         let result = send(socket, &frame).await;
         if let Some(Value::String(text)) = frame
@@ -144,4 +148,33 @@ pub(super) async fn send_result(
         frame["review_required"] = json!(true);
     }
     send(socket, &frame).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn optional_icon_never_displaces_either_actions_preview_or_id() {
+        for action in ["clear", "submit"] {
+            let base = json!({
+                "t":"input.inspected", "action":action, "id":"bound-id",
+                "application":"Editor", "snapshot":{"kind":"readable","text":"😀".repeat(300)}
+            });
+            for (size, present) in [(0, false), (4096, true), (4097, false)] {
+                let mut frame = base.clone();
+                super::super::foreground::attach_icon(&mut frame, Some(&vec![42; size]));
+                assert_eq!(frame["icon_webp"].is_string(), present);
+                frame.as_object_mut().unwrap().remove("icon_webp");
+                assert_eq!(frame, base);
+            }
+            let mut frame = base;
+            frame["session_id"] = json!("x".repeat(2000));
+            let expected = frame.clone();
+            super::super::foreground::attach_icon(&mut frame, Some(&[42; 4096]));
+            assert!(frame["icon_webp"].is_null());
+            frame.as_object_mut().unwrap().remove("icon_webp");
+            assert_eq!(frame, expected);
+        }
+    }
 }

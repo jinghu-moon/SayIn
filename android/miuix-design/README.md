@@ -21,6 +21,12 @@ placed in separate layouts. Optional icons use Compose `ImageVector`.
 `AnimatedCheckMark` draws an animated check stroke. Attach click handling and
 selection semantics to the row or other control that owns the selection.
 
+`InAppToast.kt` provides a themed, in-window notification stack. Keep one
+`rememberToastHostState()` per window, provide it through `LocalToastHostState`,
+and place `ToastHost` above the content with the window's actual insets and
+control clearance. `show` returns the displayed ID, which can be used to
+update a loading message in place or dismiss it.
+
 `seeyuer.miuix.foundation.shape.SmoothCapsuleShape` is a Compose `Shape` for
 horizontal capsules. Use `CapsuleShapes.Compact`, `Standard`, or `Long` for
 26°, 30°, or 38° maximum shoulder angles. The shape preserves at least a

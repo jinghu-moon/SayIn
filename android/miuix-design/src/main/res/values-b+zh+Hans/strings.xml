@@ -1,0 +1,10 @@
+<resources>
+    <string name="miuix_toast_close">关闭通知</string>
+    <string name="miuix_toast_collapse">收起通知</string>
+    <string name="miuix_toast_clear">全部清除</string>
+    <string name="miuix_toast_stack_count">+%1$d</string>
+    <string name="miuix_toast_repeat_count">×%1$d</string>
+    <plurals name="miuix_toast_expand">
+        <item quantity="other">展开其余 %1$d 条通知</item>
+    </plurals>
+</resources>

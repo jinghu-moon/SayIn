@@ -2,6 +2,7 @@ package seeyuer.sayin.ui
 
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -39,38 +40,55 @@ class InputActionInstrumentedTest {
         target = "focus", address = "192.0.2.1", revision = "1")
     private fun uuid() = UUID.randomUUID().toString()
     private val request = InputRequest(uuid(), DesktopInputAction.Submit, online.receptionScope, skip = false, preview = true)
-    private fun plan(card: InputCard) = InputState.Confirming(request, uuid(), "Test editor",
+    private fun plan(card: InputCard, icon: Bitmap? = null) = InputState.Confirming(request, uuid(), ForegroundApplication("Test editor", icon),
         InputSurface.Text, InputMethod.Enter, card)
     private fun text(value: String, count: Int = 0, truncated: Boolean = false) =
         InputCard.Readable(value, truncated, count, false, true)
     private fun tag(value: String) = compose.onNodeWithTag("input-$value")
     private fun label(value: Int) = compose.activity.getString(value)
+    private fun captureSheet(name: String) {
+        if (InstrumentationRegistry.getArguments().getString("captureSheet") != "true") return
+        val image = tag("sheet").captureToImage().asAndroidBitmap()
+        File(compose.activity.getExternalFilesDir(null), name).outputStream().use {
+            check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+        }
+    }
 
     @Test fun realSheetShowsMixedAndPureObjectsAndEmptyTextCanSubmit() {
-        var current by mutableStateOf(plan(text("Short input")))
+        val icon = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
+        var current by mutableStateOf(plan(text("Short input"), icon))
+        val computer = PairedTarget(uuid(), uuid(), online.address, online.port, alias = "Office PC")
+        var foreground by mutableStateOf<ForegroundApplication?>(null)
+        val paired = online.copy(pairedTargets = listOf(computer), selectedHostId = computer.hostId)
         var ref by mutableStateOf<String?>(request.ref)
         val actions = mutableListOf<InputEvent>()
         compose.setContent {
             SayInTheme {
                 Scaffold {
-                    InputActionSheet(ref, online.copy(input = current), true, { actions += it }, { ref = it }, {})
+                    InputActionSheet(ref, paired.copy(input = current, foregroundApplication = foreground),
+                        true, { actions += it }, { ref = it }, {})
                 }
             }
         }
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("input-preview").fetchSemanticsNodes().isNotEmpty() }
+        tag("app-name").assertIsDisplayed().assertTextEquals(current.application.name)
+        tag("app-icon").assertIsDisplayed()
+        compose.onNodeWithText(computer.displayName, substring = true).assertDoesNotExist()
         tag("text").assertTextEquals("Short input")
         tag("objects").assertDoesNotExist()
         tag("cancel").assertHeightIsAtLeast(48.dp)
         tag("confirm").assertHeightIsAtLeast(48.dp)
-        compose.runOnIdle { current = plan(text("Caption", 2)) }
+        compose.runOnIdle { foreground = ForegroundApplication("Other app", icon) }
+        tag("app-icon").assertIsDisplayed()
+        compose.runOnIdle {
+            foreground = ForegroundApplication(current.application.name, icon)
+            current = plan(text("Caption", 2))
+        }
+        tag("app-name").assertTextEquals(current.application.name)
+        tag("app-icon").assertDoesNotExist()
         tag("text").assertTextEquals("Caption")
         tag("objects").assertIsDisplayed()
-        if (InstrumentationRegistry.getArguments().getString("captureSheet") == "true") {
-            val image = tag("sheet").captureToImage().asAndroidBitmap()
-            File(compose.activity.getExternalFilesDir(null), "input-sheet.png").outputStream().use {
-                check(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
-            }
-        }
+        captureSheet("input-sheet.png")
         compose.runOnIdle { current = plan(text("", 1)) }
         tag("text").assertDoesNotExist()
         tag("objects").assertIsDisplayed()
@@ -85,7 +103,7 @@ class InputActionInstrumentedTest {
     }
 
     @Test fun largeDarkPreviewExpandsAndCollapsesWithActionsReachable() {
-        val long = plan(text("中😀 文 ".repeat(60), truncated = true))
+        val long = plan(text("中😀 文 ".repeat(60), truncated = true)).copy(application = ForegroundApplication("Long editor name ".repeat(5)))
         compose.setContent {
             SayInTheme(dark = true) {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.7f)) {
@@ -93,6 +111,7 @@ class InputActionInstrumentedTest {
                 }
             }
         }
+        tag("app-name").assertIsDisplayed().assertTextEquals(long.application.name)
         tag("expand").performScrollTo().performClick()
         compose.onNodeWithText(label(R.string.input_limit)).performScrollTo().assertIsDisplayed()
         tag("confirm").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
@@ -123,6 +142,7 @@ class InputActionInstrumentedTest {
         }
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("input-confirm").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(label(R.string.input_expired)).assertIsDisplayed()
+        tag("app-name").assertDoesNotExist()
         tag("skip").assertDoesNotExist()
         tag("confirm").performClick()
         compose.runOnIdle {
@@ -133,7 +153,9 @@ class InputActionInstrumentedTest {
             assertTrue(events.none { it is InputEvent.Confirm })
             landscape = true
         }
-        compose.onNodeWithText("Clear input?").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Clear input").performScrollTo().assertIsDisplayed()
+        tag("app-name").assertTextEquals(limited.application.name)
+        tag("confirm").assertTextEquals("Clear")
         compose.onNodeWithText(english.getString(R.string.input_keyboard_help)).performScrollTo().assertIsDisplayed()
         tag("skip").assertDoesNotExist()
         tag("confirm").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
@@ -141,27 +163,222 @@ class InputActionInstrumentedTest {
     }
 
     @Test fun passwordAndTerminalDoNotOfferBypass() {
-        var current by mutableStateOf<InputState.Dialog>(InputState.Blocked(request, "protected_field", InputCard.Password))
+        var current by mutableStateOf<InputState.Dialog>(InputState.Inspecting(request))
         var checks = 0
         var confirmed = 0
-        compose.setContent { SayInTheme { key(current) { InputSheetContent(current, online, {}, { confirmed++ }, { checks++ }) } } }
+        compose.setContent { SayInTheme { Scaffold {
+            InputActionSheet(current.request.ref, online.copy(input = current), true, { event ->
+                when (event) {
+                    is InputEvent.Confirm -> confirmed++
+                    is InputEvent.Inspect -> checks++
+                    else -> Unit
+                }
+            }, {}, {})
+        } } }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("input-confirm").fetchSemanticsNodes().isNotEmpty() }
+        tag("app-name").assertDoesNotExist()
+        compose.runOnIdle { current = InputState.Blocked(request, "protected_field", InputCard.Password) }
         compose.onNodeWithText(label(R.string.input_password)).assertIsDisplayed()
+        tag("app-name").assertDoesNotExist()
         tag("skip").assertDoesNotExist()
         tag("confirm").performClick()
         compose.runOnIdle {
             assertEquals(1, checks)
             assertEquals(0, confirmed)
-            current = plan(InputCard.Unavailable).copy(surface = InputSurface.Window)
+            current = plan(InputCard.Unavailable).copy(request = request.copy(ref = uuid()), surface = InputSurface.Window)
         }
         compose.onNodeWithText(label(R.string.input_window_help)).assertIsDisplayed()
+        compose.onNodeWithText(label(R.string.input_terminal_check)).assertIsDisplayed()
+        tag("app-name").assertTextEquals("Test editor")
         tag("skip").assertDoesNotExist()
-        tag("confirm").performClick()
+        tag("preview").assertDoesNotExist()
+        tag("terminal-line").assertDoesNotExist()
+        tag("confirm").assertTextEquals(label(R.string.input_enter)).performClick()
         compose.runOnIdle {
             assertEquals(1, confirmed)
+            current = plan(InputCard.Unavailable).copy(request = request.copy(ref = uuid()), surface = InputSurface.Terminal,
+                application = ForegroundApplication("Windows Terminal"))
+        }
+        compose.onNodeWithText(label(R.string.input_enter_question)).assertIsDisplayed()
+        compose.onNodeWithText(label(R.string.input_terminal_check)).assertIsDisplayed()
+        compose.onNodeWithText(label(R.string.input_enter_help)).assertIsDisplayed()
+        compose.onNodeWithText(label(R.string.input_window_help)).assertDoesNotExist()
+        tag("app-name").assertTextEquals("Windows Terminal")
+        tag("preview").assertDoesNotExist()
+        tag("skip").assertDoesNotExist()
+        tag("terminal-escape").assertDoesNotExist()
+        tag("terminal-line").assertDoesNotExist()
+        tag("confirm").assertTextEquals(label(R.string.input_enter))
+        captureSheet("terminal-submit.png")
+        tag("confirm").performClick()
+        compose.runOnIdle {
+            assertEquals(2, confirmed)
             current = plan(InputCard.Unavailable)
         }
         tag("skip").assertIsOff()
+        tag("preview").assertIsDisplayed()
         compose.onNodeWithText(label(R.string.input_unavailable)).assertIsDisplayed()
+    }
+
+    @Test fun bothActionsReviewAnUncertainImeOnceAndKeepTheirSkipPreference() {
+        val encoded = InstrumentationRegistry.getInstrumentation().context.assets.open("status-budget-with-icon.json")
+            .bufferedReader().use { JSONObject(it.readText()).getJSONObject("application").getString("icon_webp") }
+        val name = "input-test-" + uuid()
+        val preferences = compose.activity.getSharedPreferences(name, Context.MODE_PRIVATE)
+        val key = uuid() + "/" + uuid()
+        val state = MutableStateFlow(online)
+        val sent = mutableListOf<Pair<String, JSONObject>>()
+        val owner = InputCoordinator(state, preferences, { kind, value -> sent += kind to value }, {}, {})
+        try {
+            assertTrue(preferences.edit().putBoolean("submit", true).putBoolean("clear", true).commit())
+            compose.setContent {
+                SayInTheme {
+                    val current by state.collectAsState()
+                    Scaffold {
+                        val ref = (current.input as? InputState.Dialog)?.request?.ref
+                        InputActionSheet(ref, current, true, { event ->
+                            if (event is InputEvent.Confirm) owner.handle(event, key)
+                            owner.handle(event, key)
+                        }, {}, { error("Review must offer the requested action") })
+                    }
+                }
+            }
+            for (action in listOf(DesktopInputAction.Submit, DesktopInputAction.Clear)) {
+                val submit = action == DesktopInputAction.Submit
+                val method = if (submit) "enter" else "selection_delete"
+                val ref = uuid()
+                val id = uuid()
+                compose.runOnIdle {
+                    owner.handle(InputEvent.Inspect(ref, action, online.receptionScope, force = submit), key)
+                    val reply = JSONObject().put("ref", ref).put("action", action.wire).put("id", id)
+                        .put("method", method).put("surface", "editable_text").put("application", "Microsoft Edge")
+                        .put("icon_webp", encoded)
+                        .put("availability", "confirm_ime_uncertain")
+                    if (submit) reply.put("snapshot", JSONObject().put("kind", "readable").put("text", "输入测试")
+                        .put("truncated", false).put("inline_object_hint", false).put("inline_objects_complete", true)
+                        .put("inline_object_count", 0))
+                    owner.inspected(reply, key)
+                    assertEquals("input.inspect", sent.single().first)
+                    assertEquals(submit, sent.single().second.getBoolean("preview"))
+                }
+                compose.waitUntil(5_000) { compose.onAllNodesWithTag("input-app-name").fetchSemanticsNodes().isNotEmpty() }
+                tag("app-name").assertTextEquals("Microsoft Edge")
+                tag("app-icon").assertIsDisplayed()
+                tag("skip").assertDoesNotExist()
+                compose.onNodeWithText(label(R.string.input_ime_review)).assertIsDisplayed()
+                compose.onNodeWithText(label(if (submit) R.string.input_submit_help else R.string.input_clear_help)).assertIsDisplayed()
+                if (submit) {
+                    tag("text").assertTextEquals("输入测试")
+                    captureSheet("ime-submit.png")
+                } else tag("text").assertDoesNotExist()
+                tag("confirm").assertTextEquals(label(if (submit) R.string.input_submit else R.string.input_clear)).performClick()
+                compose.runOnIdle {
+                    val execute = sent.single { it.first == "input.execute" }.second
+                    assertEquals(1, execute.length())
+                    assertEquals(id, execute.getString("id"))
+                    assertFalse((state.value.input as InputState.Executing).direct)
+                    assertTrue(owner.result(key, JSONObject().put("id", id).put("action", action.wire)
+                        .put("method", method).put("status", "requested").put("request_rev", "1")))
+                    assertEquals(mapOf("submit" to true, "clear" to true), preferences.all)
+                    sent.clear()
+                }
+            }
+        } finally { compose.activity.deleteSharedPreferences(name) }
+    }
+
+    @Test fun terminalLineChoiceIsScopedToOneConfirmationAndSurvivesReceiptRecovery() {
+        val name = "input-test-" + uuid()
+        val preferences = compose.activity.getSharedPreferences(name, Context.MODE_PRIVATE)
+        val key = uuid() + "/" + uuid()
+        val state = MutableStateFlow(online)
+        val sent = mutableListOf<Pair<String, JSONObject>>()
+        val queried = mutableListOf<String>()
+        fun coordinator() = InputCoordinator(state, preferences, { kind, value -> sent += kind to value }, { queried += it }, {})
+        val owner = coordinator()
+        preferences.edit().putBoolean("clear", true).commit()
+        fun offer(method: String, force: Boolean = false): String {
+            val ref = uuid()
+            val alternate = uuid()
+            owner.handle(InputEvent.Inspect(ref, DesktopInputAction.Clear, online.receptionScope, force), key)
+            val reply = JSONObject().put("ref", ref).put("id", uuid()).put("application", "Windows Terminal")
+                .put("action", "clear").put("surface", "terminal").put("method", method)
+                .put("availability", "confirm_required").put("alternate_id", alternate)
+            if (force) reply.put("snapshot", JSONObject().put("kind", "unavailable"))
+            owner.inspected(reply, key)
+            return alternate
+        }
+        try {
+            val selected = offer("terminal_escape")
+            compose.setContent { SayInTheme { Scaffold {
+                val current by state.collectAsState()
+                val ref = (current.input as? InputState.Confirming)?.request?.ref
+                InputActionSheet(ref, current, true, { event ->
+                    if (event is InputEvent.Confirm) repeat(2) { owner.handle(event, key) }
+                }, {}, {})
+            } } }
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("input-terminal-line").fetchSemanticsNodes().isNotEmpty() }
+            tag("skip").assertDoesNotExist()
+            tag("preview").assertDoesNotExist()
+            tag("confirm").assertTextEquals(label(R.string.input_clear))
+            val bounds = tag("confirm").getUnclippedBoundsInRoot()
+            compose.onNodeWithText(label(R.string.input_escape_help)).assertIsDisplayed()
+            compose.onNodeWithText(label(R.string.input_escape_hint)).assertIsDisplayed()
+            compose.onNodeWithText(label(R.string.input_line_help)).assertDoesNotExist()
+            tag("terminal-escape").assertTextEquals(label(R.string.input_escape_option)).assertIsSelected()
+                .assertHeightIsAtLeast(48.dp).performClick().assertIsSelected()
+            captureSheet("terminal-escape.png")
+            tag("terminal-line").assertTextEquals(label(R.string.input_line_option)).assertIsNotSelected()
+                .assertHeightIsAtLeast(48.dp).performClick().assertIsSelected()
+            tag("terminal-escape").assertIsNotSelected()
+            compose.onNodeWithText(label(R.string.input_escape_help)).assertDoesNotExist()
+            compose.onNodeWithText(label(R.string.input_line_help)).assertIsDisplayed()
+            compose.onNodeWithText(label(R.string.input_line_hint)).assertIsDisplayed()
+            assertEquals(bounds, tag("confirm").getUnclippedBoundsInRoot())
+            compose.runOnIdle { assertTrue(sent.none { it.first == "input.execute" }) }
+            captureSheet("terminal-clear.png")
+            tag("confirm").assertTextEquals(label(R.string.input_clear)).performClick()
+            compose.runOnIdle {
+                val payload = sent.single { it.first == "input.execute" }.second
+                assertEquals(1, payload.length())
+                assertEquals(selected, payload.getString("id"))
+                state.value = online
+                val restored = coordinator()
+                restored.recover(key)
+                assertEquals(listOf(selected), queried)
+                assertTrue(restored.result(key, JSONObject().put("id", selected).put("action", "clear")
+                    .put("method", "terminal_line").put("status", "requested").put("request_rev", "1")))
+                assertEquals(InputMethod.TerminalLine, (state.value.input as InputState.Finished).pending.method)
+                assertEquals(mapOf("clear" to true), preferences.all)
+                offer("terminal_escape")
+            }
+            tag("terminal-line").assertIsNotSelected()
+            tag("terminal-escape").assertIsSelected()
+            var escapeId = ""
+            compose.runOnIdle {
+                owner.handle(InputEvent.Dismiss((state.value.input as InputState.Confirming).request.ref), key)
+                escapeId = offer("terminal_line", force = true)
+                assertTrue(preferences.getBoolean("clear", false))
+            }
+            tag("terminal-line").assertIsSelected().performClick().assertIsSelected()
+            tag("confirm").assertTextEquals(label(R.string.input_clear))
+            tag("terminal-escape").assertIsNotSelected().performClick().assertIsSelected()
+            compose.onNodeWithText(label(R.string.input_escape_help)).assertIsDisplayed()
+            tag("confirm").assertTextEquals(label(R.string.input_clear)).performClick()
+            compose.runOnIdle {
+                assertEquals(listOf(selected, escapeId), sent.filter { it.first == "input.execute" }.map { it.second.getString("id") })
+                assertTrue(preferences.getBoolean("clear", false))
+                state.value = online.copy(input = plan(InputCard.Unavailable).copy(
+                    request = request.copy(action = DesktopInputAction.Clear), surface = InputSurface.Terminal,
+                    method = InputMethod.Escape))
+            }
+            tag("terminal-line").assertDoesNotExist()
+            tag("terminal-escape").assertDoesNotExist()
+            compose.onNodeWithText(label(R.string.input_escape_hint)).assertDoesNotExist()
+            compose.onNodeWithText(label(R.string.input_escape_help)).assertIsDisplayed()
+            tag("confirm").assertTextEquals(label(R.string.input_clear))
+        } finally {
+            compose.activity.deleteSharedPreferences(name)
+        }
     }
 
     @Test fun longPressHasAnAccessibleActionAndDoesNotAlsoTriggerShortPress() {

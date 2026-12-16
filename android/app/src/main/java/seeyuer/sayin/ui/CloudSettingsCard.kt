@@ -27,6 +27,7 @@ internal class CloudEditorState(profiles: CloudProfiles, val provider: CloudProv
     var token by mutableStateOf("")
     var qwenKey by mutableStateOf("")
     var workspaceId by mutableStateOf("")
+    var deepSeekKey by mutableStateOf("")
     var tencentAppId by mutableStateOf("")
     var tencentSecretId by mutableStateOf("")
     var tencentSecretKey by mutableStateOf("")
@@ -42,13 +43,15 @@ internal class CloudEditorState(profiles: CloudProfiles, val provider: CloudProv
                 appId != saved?.appId.orEmpty() || token != saved?.accessToken.orEmpty()
         }
         CloudProvider.Qwen -> qwenKey != base.qwen?.apiKey.orEmpty() || workspaceId != base.qwen?.workspaceId.orEmpty()
-        CloudProvider.Tencent, CloudProvider.TencentGeneral -> tencentAppId != base.tencent?.appId.orEmpty() ||
+        CloudProvider.DeepSeek -> deepSeekKey != base.deepSeekKeyForEditing()
+        CloudProvider.Tencent -> tencentAppId != base.tencent?.appId.orEmpty() ||
             tencentSecretId != base.tencent?.secretId.orEmpty() || tencentSecretKey != base.tencent?.secretKey.orEmpty()
     }
     val filled: Boolean get() = when (provider) {
         CloudProvider.Doubao -> if (auth == DoubaoAuth.AppKey) appKey.isNotBlank() else appId.isNotBlank() && token.isNotBlank()
         CloudProvider.Qwen -> qwenKey.isNotBlank() && workspaceId.isNotBlank()
-        CloudProvider.Tencent, CloudProvider.TencentGeneral ->
+        CloudProvider.DeepSeek -> deepSeekKey.isNotBlank()
+        CloudProvider.Tencent ->
             tencentAppId.isNotBlank() && tencentSecretId.isNotBlank() && tencentSecretKey.isNotBlank()
     }
 
@@ -59,12 +62,16 @@ internal class CloudEditorState(profiles: CloudProfiles, val provider: CloudProv
         appId = profiles.doubao?.appId.orEmpty()
         token = profiles.doubao?.accessToken.orEmpty()
         qwenKey = profiles.qwen?.apiKey.orEmpty()
+        deepSeekKey = profiles.deepSeekKeyForEditing()
         workspaceId = profiles.qwen?.workspaceId.orEmpty()
         tencentAppId = profiles.tencent?.appId.orEmpty()
         tencentSecretId = profiles.tencent?.secretId.orEmpty()
         tencentSecretKey = profiles.tencent?.secretKey.orEmpty()
         reveal = false
     }
+
+    private fun CloudProfiles.deepSeekKeyForEditing() =
+        deepSeek?.apiKey.orEmpty().takeUnless { deepSeekUsesPolishKey }.orEmpty()
 
     fun save(settings: CloudSettings) = settings.saveCredentials(provider) {
         when (provider) {
@@ -73,7 +80,8 @@ internal class CloudEditorState(profiles: CloudProfiles, val provider: CloudProv
                 DoubaoAuth.AppIdToken -> DoubaoCredentials(auth, "", appId.trim(), token.trim())
             }
             CloudProvider.Qwen -> QwenCredentials(qwenKey.trim(), workspaceId.trim())
-            CloudProvider.Tencent, CloudProvider.TencentGeneral ->
+            CloudProvider.DeepSeek -> DeepSeekCredentials(deepSeekKey.trim())
+            CloudProvider.Tencent ->
                 TencentCredentials(tencentAppId.trim(), tencentSecretId.trim(), tencentSecretKey.trim())
         }
     }
@@ -83,14 +91,20 @@ internal fun CloudProvider.titleRes() = when (this) {
     CloudProvider.Doubao -> R.string.settings_cloud_service_name
     CloudProvider.Qwen -> R.string.cloud_qwen
     CloudProvider.Tencent -> R.string.cloud_tencent
-    CloudProvider.TencentGeneral -> R.string.cloud_tencent_general
+    CloudProvider.DeepSeek -> R.string.cloud_deepseek
+}
+
+internal fun CloudProvider.activeTitleRes() = when (this) {
+    CloudProvider.Doubao -> R.string.cloud_doubao_active
+    CloudProvider.Qwen -> R.string.cloud_qwen_active
+    else -> titleRes()
 }
 
 internal fun CloudProvider.shortTitleRes() = when (this) {
     CloudProvider.Doubao -> R.string.settings_cloud_provider_doubao
     CloudProvider.Qwen -> R.string.cloud_qwen
     CloudProvider.Tencent -> R.string.cloud_tencent_short
-    CloudProvider.TencentGeneral -> R.string.cloud_tencent_general_short
+    CloudProvider.DeepSeek -> R.string.polish_provider_deepseek
 }
 
 @Composable
@@ -103,7 +117,6 @@ internal fun CloudSettingsCard(
 ) {
     val provider = editor.provider
     val config = state.configFor(provider)
-    val tencentModel = provider.tencentModel
     var confirmClear by remember { mutableStateOf(false) }
     val transformation = if (editor.reveal) androidx.compose.ui.text.input.VisualTransformation.None
         else PasswordVisualTransformation()
@@ -114,7 +127,8 @@ internal fun CloudSettingsCard(
                 Row(verticalAlignment = Alignment.Top) {
                     Icon(SayInIcon.Cloud.vector, null, Modifier.size(14.dp), tint = MiuixTheme.colorScheme.primary)
                     Spacer(Modifier.width(7.dp))
-                    Text(stringResource(R.string.settings_cloud_upload_note), fontSize = 11.5.sp,
+                    Text(stringResource(if (provider == CloudProvider.DeepSeek) R.string.cloud_deepseek_upload
+                        else R.string.settings_cloud_upload_note), fontSize = 11.5.sp,
                         color = MiuixTheme.colorScheme.onSurfaceSecondary, lineHeight = 17.sp)
                 }
                 Row(verticalAlignment = Alignment.Top) {
@@ -128,8 +142,8 @@ internal fun CloudSettingsCard(
 
         Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
             Column {
-                if (tencentModel != null) {
-                    Text(tencentModel, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
+                if (provider == CloudProvider.Tencent) {
+                    Text(TencentRecognition.MODEL, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
                     Spacer(Modifier.height(10.dp))
                     TextField(editor.tencentAppId, { if (it.length <= 20) editor.tencentAppId = it },
                         Modifier.fillMaxWidth().testTag("cloud-tencent-app-id"),
@@ -154,6 +168,23 @@ internal fun CloudSettingsCard(
                     Spacer(Modifier.height(10.dp))
                     SecretField(editor.qwenKey, { editor.qwenKey = it }, editor, !state.busy,
                         R.string.cloud_qwen_api_key, "cloud-qwen-key")
+                } else if (provider == CloudProvider.DeepSeek) {
+                    if (state.profiles.deepSeekUsesPolishKey) {
+                        Text(stringResource(R.string.cloud_deepseek_shared), fontSize = 12.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceSecondary)
+                        Spacer(Modifier.height(10.dp))
+                    }
+                    SecretField(editor.deepSeekKey, { editor.deepSeekKey = it }, editor, !state.busy,
+                        if (state.profiles.deepSeekUsesPolishKey) R.string.cloud_deepseek_separate_key else R.string.cloud_deepseek_key,
+                        "cloud-deepseek-key")
+                    if (!state.profiles.deepSeekUsesPolishKey) state.deepSeekPolishAccount?.let { account ->
+                        TextButton(
+                            stringResource(R.string.cloud_deepseek_use_polish_key, account.label),
+                            onClick = { settings.useDeepSeekPolishAccount(account.id) },
+                            enabled = !state.busy && !editor.dirty && state.issue != CloudIssue.Storage,
+                            modifier = Modifier.testTag("cloud-deepseek-use-polish"),
+                        )
+                    }
                 } else {
                     Text(stringResource(R.string.settings_cloud_auth_method), fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold, color = MiuixTheme.colorScheme.onSurfaceSecondary)
@@ -261,7 +292,7 @@ internal fun CloudSettingsCard(
         title = stringResource(R.string.cloud_clear_confirm_title),
         summary = stringResource(when {
             state.issue == CloudIssue.Storage -> R.string.cloud_reset_all_summary
-            tencentModel != null -> R.string.cloud_tencent_clear_confirm_message
+            provider == CloudProvider.DeepSeek && state.profiles.deepSeekUsesPolishKey -> R.string.cloud_deepseek_unlink
             else -> R.string.cloud_clear_confirm_message
         }),
         show = confirmClear,
@@ -306,7 +337,8 @@ private fun cloudIssueText(issue: CloudIssue, provider: CloudProvider): Int = wh
     CloudIssue.AccessDenied -> when (provider) {
         CloudProvider.Doubao -> R.string.cloud_error_doubao_access_denied
         CloudProvider.Qwen -> R.string.cloud_error_qwen_access_denied
-        CloudProvider.Tencent, CloudProvider.TencentGeneral -> R.string.cloud_error_tencent_access_denied
+        CloudProvider.Tencent -> R.string.cloud_error_tencent_access_denied
+        CloudProvider.DeepSeek -> R.string.cloud_error_deepseek_access_denied
     }
     CloudIssue.Quota -> R.string.cloud_error_quota
     CloudIssue.Timeout -> R.string.cloud_test_error_timeout

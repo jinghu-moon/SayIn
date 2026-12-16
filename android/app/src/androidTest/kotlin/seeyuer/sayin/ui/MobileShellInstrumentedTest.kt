@@ -65,17 +65,27 @@ import seeyuer.sayin.R
 import seeyuer.sayin.asr.CloudConfiguration
 import seeyuer.sayin.config.userConfiguration
 import kotlinx.coroutines.runBlocking
+import java.util.UUID
 import seeyuer.sayin.asr.CloudPrice
 import seeyuer.sayin.asr.CloudProvider
 import seeyuer.sayin.asr.CloudSettings
 import seeyuer.sayin.asr.CloudSettingsStatus
 import seeyuer.sayin.asr.TencentCredentials
+import seeyuer.sayin.config.AuthScope
+import seeyuer.sayin.config.PolishProfile
+import seeyuer.sayin.config.ServiceAccount
+import seeyuer.sayin.config.ServiceSecret
 import seeyuer.sayin.data.OutboxKey
 import seeyuer.sayin.data.ClientState
 import seeyuer.sayin.data.Connection
 import seeyuer.sayin.data.ForegroundApplication
 import seeyuer.sayin.data.OutboxItem
 import seeyuer.sayin.designsystem.SayInTheme
+import seeyuer.sayin.polish.PolishAuth
+import seeyuer.sayin.polish.PolishMaxTokensField
+import seeyuer.sayin.polish.PolishProtocol
+import seeyuer.sayin.polish.PolishProvider
+import seeyuer.sayin.polish.PolishThinking
 import seeyuer.sayin.ui.settings.DraftSettingsPage
 import seeyuer.sayin.ui.settings.SettingsRoute
 import seeyuer.sayin.ui.settings.CloudServiceList
@@ -171,6 +181,7 @@ class MobileShellInstrumentedTest {
             compose.runOnIdle { settings.select(CloudProvider.Doubao) }
             compose.waitUntil(5_000) { !settings.state.value.busy && settings.state.value.profiles.selected == CloudProvider.Doubao }
             CloudProvider.entries.forEach { compose.onNodeWithTag("cloud-provider-${it.name}").assertIsDisplayed() }
+            compose.onNodeWithTag("cloud-provider-TencentGeneral").assertDoesNotExist()
             compose.onNodeWithTag("cloud-provider-Doubao").performClick()
             compose.onNodeWithTag("cloud-cost-Doubao").assertExists()
             compose.onNodeWithTag("cloud-cost-rate").assertIsDisplayed()
@@ -204,20 +215,49 @@ class MobileShellInstrumentedTest {
             compose.waitUntil(5_000) { !settings.state.value.busy && settings.state.value.profiles.tencent?.appId == tencent.appId }
             assertEquals(CloudProvider.Doubao, runBlocking { repository.readCommittedSnapshot().await().getOrThrow().config.core.asr.provider })
             compose.runOnIdle { detail = null }
-            compose.onNodeWithTag("cloud-use-TencentGeneral").performClick()
-            compose.waitUntil(5_000) { !settings.state.value.busy && settings.state.value.profiles.selected == CloudProvider.TencentGeneral }
+            compose.onNodeWithTag("cloud-use-Tencent").performClick()
+            compose.waitUntil(5_000) { !settings.state.value.busy && settings.state.value.profiles.selected == CloudProvider.Tencent }
             compose.onNodeWithTag("recognition-current-cloud").assertIsDisplayed()
-            compose.onNodeWithTag("cloud-use-TencentGeneral").assertDoesNotExist()
+            compose.onNodeWithTag("cloud-use-Tencent").assertDoesNotExist()
             screenshot("recognition-cloud-services")
-            compose.onNodeWithTag("cloud-provider-TencentGeneral").performClick()
+            compose.onNodeWithTag("cloud-provider-Tencent").performClick()
             compose.onNodeWithTag("cloud-tencent-app-id").assertExists()
-            compose.onNodeWithTag("cloud-cost-TencentGeneral").assertExists()
-            compose.onNode(hasText("16k_zh")).assertExists()
-            assertEquals(CloudProvider.TencentGeneral, runBlocking { repository.readCommittedSnapshot().await().getOrThrow().config.core.asr.provider })
+            compose.onNodeWithTag("cloud-cost-Tencent").assertExists()
+            compose.onNode(hasText("Hy-ASR-3.0-preview")).assertExists()
+            assertEquals(CloudProvider.Tencent, runBlocking { repository.readCommittedSnapshot().await().getOrThrow().config.core.asr.provider })
             val selected = settings.state.value.config?.credentials as TencentCredentials
             assertEquals(tencent.appId, selected.appId)
             assertEquals(tencent.secretId, selected.secretId)
             assertEquals(tencent.secretKey, selected.secretKey)
+
+            val polishAccount = ServiceAccount(UUID.randomUUID().toString(), "DeepSeek fixture",
+                AuthScope.Polish(PolishProvider.DeepSeek, PolishProtocol.Chat, PolishAuth.Bearer,
+                    "https://api.deepseek.com/v1"), ServiceSecret.Key("fake-deepseek-key"))
+            val polishProfile = PolishProfile(polishAccount.id, "deepseek-chat", "",
+                PolishMaxTokensField.MaxTokens, PolishThinking.None, 1L)
+            runBlocking {
+                repository.update { config ->
+                    config.copy(core = config.core.copy(polish = config.core.polish.copy(
+                        profiles = config.core.polish.profiles + polishProfile, activeId = polishAccount.id,
+                    )), accounts = config.accounts + polishAccount)
+                }.await().getOrThrow()
+            }
+            compose.waitUntil(5_000) { settings.state.value.deepSeekPolishAccount?.id == polishAccount.id }
+            compose.runOnIdle { detail = null }
+            compose.onNodeWithTag("cloud-provider-DeepSeek").performClick()
+            compose.onNodeWithTag("cloud-cost-DeepSeek").assertExists()
+            compose.onNodeWithTag("cloud-deepseek-key").assertExists()
+            compose.onNodeWithTag("cloud-deepseek-use-polish").performClick()
+            compose.waitUntil(5_000) { !settings.state.value.busy && settings.state.value.profiles.deepSeekUsesPolishKey }
+            compose.onNodeWithText(context.getString(R.string.cloud_deepseek_shared)).assertExists()
+            val linked = runBlocking { repository.readCommittedSnapshot().await().getOrThrow().config }
+            assertEquals(polishAccount.id, linked.core.asr.accounts[CloudProvider.DeepSeek])
+            assertEquals(CloudProvider.Tencent, linked.core.asr.provider)
+            compose.runOnIdle { settings.clear(CloudProvider.DeepSeek) }
+            compose.waitUntil(5_000) { !settings.state.value.busy && settings.state.value.profiles.deepSeek == null }
+            val unlinked = runBlocking { repository.readCommittedSnapshot().await().getOrThrow().config }
+            assertEquals(polishAccount, unlinked.account(polishAccount.id))
+            assertEquals(polishProfile, unlinked.core.polish.profiles.single { it.accountId == polishAccount.id })
         } finally {
             runBlocking { repository.update { original }.await().getOrThrow() }
         }
@@ -898,13 +938,17 @@ class MobileShellInstrumentedTest {
         val modelRoot = File(context.cacheDir, "recognition-selection-${java.util.UUID.randomUUID()}")
         val catalog = seeyuer.sayin.models.LocalModelCatalog(context, seeyuer.sayin.translation.TranslationCatalog.read(context))
         val imported = catalog.recognition.filter { it.id in setOf("qwen-06", "qwen-17") }
+        val copiedDirectory = File(modelRoot, "local-models/qwen-06")
+        val referencedDirectory = File(modelRoot, "external/qwen-17")
         try {
             // Match the installed inventory without running inference or allocating model contents.
             for (model in imported) for (file in model.files) {
-                val target = File(modelRoot, "local-models/${model.id}/${file.path}")
+                val directory = if (model.id == "qwen-06") copiedDirectory else referencedDirectory
+                val target = File(directory, file.path)
                 target.parentFile?.mkdirs()
                 java.io.RandomAccessFile(target, "rw").use { it.setLength(file.bytes) }
             }
+            File(modelRoot, "local-models/.ref-qwen-17.txt").writeText(referencedDirectory.absolutePath)
             setTestContent(modelRoot) {
                 SayInTheme(dark = false) {
                     TestSayInContent(ready(), TextFieldValue(), {}, {}, { _, _ -> }, {})
@@ -918,10 +962,30 @@ class MobileShellInstrumentedTest {
             compose.onNodeWithTag("local-model-use-fun-int8").assertDoesNotExist()
             compose.onNodeWithTag("local-model-use-qwen-17").assertExists()
             screenshot("recognition-offline-models")
+            compose.onNodeWithTag("local-model-details-x-asr").performClick()
+            compose.onNodeWithTag("settings-page-LocalModelDetails").assertIsDisplayed()
+            compose.onNodeWithText(context.getString(R.string.local_model_detail_bundled)).assertExists()
+            compose.onNodeWithTag("local-model-copy-path").assertDoesNotExist()
+            compose.onNodeWithTag("settings-back").performClick()
+            compose.onNodeWithTag("local-model-card-x-asr").assertIsDisplayed()
             compose.onNodeWithTag("local-model-use-qwen-06").performScrollTo().performClick()
             compose.waitUntil(5_000) { currentTestSession.currentRecognitionModel.id == "qwen-06" }
             compose.onNodeWithTag("local-model-card-qwen-06").assertExists()
             compose.onNodeWithTag("local-model-use-qwen-06").assertDoesNotExist()
+            compose.onNodeWithTag("local-model-details-qwen-06").performScrollTo().performClick()
+            val path = compose.onNodeWithTag("local-model-detail-path")
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("local-model-detail-path").fetchSemanticsNodes().isNotEmpty() }
+            path.assertTextEquals(copiedDirectory.absolutePath)
+            compose.onNodeWithTag("local-model-copy-path").assertExists()
+            compose.onNodeWithTag("local-model-source-${R.string.local_model_hf}").assertExists()
+            compose.onNodeWithTag("settings-back").performClick()
+            compose.onNodeWithTag("local-model-use-qwen-17").performScrollTo().performClick()
+            compose.waitUntil(5_000) { currentTestSession.currentRecognitionModel.id == "qwen-17" }
+            compose.onNodeWithTag("local-model-details-qwen-17").performScrollTo().performClick()
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("local-model-detail-path").fetchSemanticsNodes().isNotEmpty() }
+            path.assertTextEquals(referencedDirectory.absolutePath)
+            compose.onNodeWithText(context.getString(R.string.local_model_import_mode_reference)).assertExists()
+            compose.onNodeWithTag("settings-back").performClick()
             compose.onNodeWithTag("recognition-manage-models").performScrollTo().performClick()
             compose.onNodeWithTag("settings-page-LocalModels").assertExists()
         } finally {

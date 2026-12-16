@@ -8,7 +8,7 @@ internal sealed interface CloudRate {
     data class Tokens(val inputYuanPerMillion: BigDecimal, val outputYuanPerMillion: BigDecimal) : CloudRate
 }
 
-internal data class CloudPrice(val rate: CloudRate, val url: String) {
+internal data class CloudPrice(val rate: CloudRate, val url: String, val checkedOn: String = "2026-11-28") {
     /** Integer millionths of CNY. Round once per session, not once per packet. */
     fun estimate(progress: CloudBillingProgress): Long? {
         return when (val price = rate) {
@@ -29,7 +29,6 @@ internal data class CloudPrice(val rate: CloudRate, val url: String) {
     }
 
     companion object {
-        const val CHECKED_ON = "2026-11-28"
         private const val TENCENT = "https://cloud.tencent.com/document/product/1093/35686"
         fun forProvider(provider: CloudProvider): CloudPrice = when (provider) {
             CloudProvider.Doubao -> CloudPrice(CloudRate.Hourly(1_000_000, false),
@@ -37,7 +36,8 @@ internal data class CloudPrice(val rate: CloudRate, val url: String) {
             CloudProvider.Qwen -> CloudPrice(CloudRate.Tokens(BigDecimal("6"), BigDecimal("4.5")),
                 "https://help.aliyun.com/zh/model-studio/qwen-audio-3-1-asr-flash-streaming")
             CloudProvider.Tencent -> CloudPrice(CloudRate.Hourly(1_000_000, true), TENCENT)
-            CloudProvider.TencentGeneral -> CloudPrice(CloudRate.Hourly(3_200_000, true), TENCENT)
+            CloudProvider.DeepSeek -> CloudPrice(CloudRate.Hourly(780_000, true),
+                "https://api-docs.deepseek.com/zh-cn/guides/asr/", checkedOn = "2026-12-13")
         }
     }
 }

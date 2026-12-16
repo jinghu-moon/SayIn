@@ -8,156 +8,24 @@ use crate::{
     windows_input::{focused_control, foreground},
 };
 use std::time::{Duration, Instant};
-use std::{fs, path::PathBuf, process::Command, thread};
-use windows::Win32::UI::{
-    Accessibility::{UIA_IsPasswordPropertyId, UIA_IsReadOnlyAttributeId},
-    WindowsAndMessaging::{
-        GW_HWNDNEXT, GetTopWindow, GetWindow, GetWindowTextW, GetWindowThreadProcessId,
-        PostMessageW, SetForegroundWindow, WM_CLOSE,
-    },
+use std::{fs, thread};
+use windows::Win32::UI::Accessibility::{
+    IUIAutomation2, IUIAutomationElement, IUIAutomationTextEditPattern, IUIAutomationTextPattern,
+    IUIAutomationValuePattern, UIA_IsPasswordPropertyId, UIA_IsReadOnlyAttributeId,
+    UIA_TextEditPatternId, UIA_TextPatternId, UIA_ValuePatternId,
 };
-use windows::Win32::{
-    Foundation::HWND,
-    UI::Accessibility::{
-        IUIAutomation2, IUIAutomationElement, IUIAutomationTextEditPattern,
-        IUIAutomationTextPattern, IUIAutomationValuePattern, UIA_TextEditPatternId,
-        UIA_TextPatternId, UIA_ValuePatternId,
-    },
-};
-
-struct Browser {
-    process: std::process::Child,
-    path: PathBuf,
-    tag: String,
-}
+#[path = "../../../../tests/support/input_browser.rs"]
+mod input_browser;
+use input_browser::{Browser, test_browser};
 
 impl Browser {
-    fn start(executable: PathBuf, chromium_app: bool) -> Self {
-        let tag = format!("SayIn-{}", uuid::Uuid::new_v4());
-        let path = std::env::temp_dir().join(&tag);
-        fs::create_dir(&path).unwrap();
-        let page = path.join("sample.html");
-        fs::write(
-            &page,
-            include_str!("sample.html").replace("FIXTURE_TITLE", &tag),
-        )
-        .unwrap();
-        fs::write(path.join("step.js"), "show('plain')").unwrap();
-        let mut command = Command::new(executable);
-        command.arg(format!(
-            "--user-data-dir={}",
-            path.join("profile").display()
-        ));
-        if chromium_app {
-            command.args([
-                "--no-first-run",
-                "--no-default-browser-check",
-                "--disable-background-networking",
-            ]);
-            command.arg(format!(
-                "--app=file:///{}",
-                page.display().to_string().replace('\\', "/")
-            ));
-        } else {
-            command.arg(page);
-        }
-        let process = command
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
-        Self { process, path, tag }
-    }
-
-    fn window(&self, case: &str) -> Option<HWND> {
-        // SAFETY: Only inspect captions belonging to this dedicated child.
-        unsafe {
-            let mut window = GetTopWindow(None).ok()?;
-            for _ in 0..1024 {
-                let mut pid = 0;
-                GetWindowThreadProcessId(window, Some(&mut pid));
-                if pid == self.process.id() {
-                    let mut caption = [0u16; 256];
-                    let n = GetWindowTextW(window, &mut caption);
-                    if String::from_utf16_lossy(&caption[..n.max(0) as usize])
-                        .starts_with(&format!("{}-{case}", self.tag))
-                    {
-                        return Some(window);
-                    }
-                }
-                window = GetWindow(window, GW_HWNDNEXT).ok()?;
-            }
-            None
-        }
-    }
-
     fn show(&self, case: &str, client: &IUIAutomation2) -> (Window, IUIAutomationElement) {
-        fs::write(self.path.join("step.js"), format!("show('{case}')")).unwrap();
-        let limit = Instant::now() + Duration::from_secs(12);
-        let label = format!("{}-{case}", self.tag);
-        let mut activated = false;
-        loop {
-            if let Some(hwnd) = self.window(case) {
-                if let Ok(window) = foreground()
-                    && window.0 == hwnd.0 as usize
-                    && window.1 == self.process.id()
-                {
-                    // Edge can change HWND while starting its accessibility tree.
-                    // Bind only once the window and the synthetic edit agree.
-                    // SAFETY: Read-only queries from the test's MTA.
-                    if let Ok(element) = unsafe { client.GetFocusedElement() }
-                        && foreground().ok() == Some(window)
-                        && unsafe { element.CurrentName() }.is_ok_and(|name| name == label.as_str())
-                        && unsafe { element.CurrentHasKeyboardFocus() }.is_ok_and(|v| v.as_bool())
-                        && foreground().ok() == Some(window)
-                    {
-                        return (window, element);
-                    }
-                } else if case == "plain" && !activated {
-                    // SAFETY: Only bring our own initial synthetic test page forward.
-                    let _ = unsafe { SetForegroundWindow(hwnd) };
-                    activated = true;
-                }
-            }
-            assert!(
-                Instant::now() < limit,
-                "focus the disposable browser on {case}"
-            );
-            thread::sleep(Duration::from_millis(40));
-        }
+        let (hwnd, element) = self.labelled(case, client);
+        let window = foreground().unwrap();
+        assert_eq!(window.0, hwnd.0 as usize);
+        assert_eq!(self.window(case), Some(hwnd));
+        (window, element)
     }
-}
-
-impl Drop for Browser {
-    fn drop(&mut self) {
-        // Never close an unrelated window, even if a test lost focus.
-        if let Some(hwnd) = self.window("") {
-            // SAFETY: The HWND belongs to our independent profile and launch tag.
-            let _ = unsafe {
-                PostMessageW(Some(hwnd), WM_CLOSE, Default::default(), Default::default())
-            };
-        }
-        for _ in 0..60 {
-            if matches!(self.process.try_wait(), Ok(Some(_))) {
-                let _ = fs::remove_dir_all(&self.path);
-                return;
-            }
-            thread::sleep(Duration::from_millis(50));
-        }
-    }
-}
-
-fn test_browser() -> Browser {
-    let electron = std::env::var_os("SAYIN_P2_ELECTRON");
-    let chromium_app = electron.is_none();
-    let exe = electron
-        .or_else(|| std::env::var_os("SAYIN_TEST_CHROMIUM"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("ProgramFiles(x86)").unwrap())
-                .join("Microsoft/Edge/Application/msedge.exe")
-        });
-    Browser::start(exe, chromium_app)
 }
 
 #[test]
@@ -425,6 +293,85 @@ fn p3_modern_fields() {
             }
             _ => unreachable!(),
         }
+    }
+}
+
+#[test]
+#[ignore = "requires a Chinese IME in a disposable foreground Edge window"]
+fn committed_ime_allows_both_actions() {
+    assert_ime_actions(
+        super::uia::Composition::Ambiguous,
+        crate::input_action::Availability::ConfirmImeUncertain,
+    );
+}
+
+#[test]
+#[ignore = "requires SAYIN_P2_ELECTRON pointing at Electron 33 and a Chinese IME"]
+fn electron_without_reported_range_allows_both_actions() {
+    assert!(std::env::var_os("SAYIN_P2_ELECTRON").is_some());
+    assert_ime_actions(
+        super::uia::Composition::Unknown,
+        crate::input_action::Availability::Ready,
+    );
+}
+
+fn assert_ime_actions(
+    expected_state: super::uia::Composition,
+    expected: crate::input_action::Availability,
+) {
+    use crate::{
+        input_action::FocusedInputSnapshot,
+        ledger::InputOutcome,
+        protocol::InputAction::{Clear, Submit},
+    };
+
+    let browser = test_browser();
+    let automation = Automation::new().unwrap();
+    let (window, element) = browser.show("plain", &automation.raw);
+    let hwnd = windows::Win32::Foundation::HWND(window.0 as *mut _);
+    let current = || foreground().ok() == Some(window) && browser.current(hwnd, &element);
+    let inspect = |action, preview: bool| {
+        assert!(current());
+        assert_eq!(
+            Field::focused(&automation, window).unwrap().composition(),
+            expected_state
+        );
+        let mut card = preview.then_some(FocusedInputSnapshot::Unavailable);
+        let plan = super::actions::prepare(&automation, window, action, &mut card);
+        let plan = plan.unwrap();
+        println!(
+            "action={action:?} preview={preview} availability={:?}",
+            plan.availability()
+        );
+        assert_eq!(plan.availability(), expected);
+        assert_eq!(card.is_some(), preview);
+        (plan, card)
+    };
+    let stale = browser.compose(current, || {
+        [Clear, Submit].map(|action| inspect(action, false).0)
+    });
+    for plan in stale {
+        let outcome = plan.execute(Instant::now() + Duration::from_secs(3), current);
+        assert!(
+            matches!(
+                outcome,
+                InputOutcome::Failed {
+                    reason: "target_changed"
+                }
+            ),
+            "{outcome:?}"
+        );
+    }
+    browser.wait_for("committed-0-0-1");
+    for (action, expected) in [(Submit, "committed-1-0-1"), (Clear, "committed-1-1-0")] {
+        let (plan, card) = inspect(action, true);
+        assert!(matches!(card, Some(FocusedInputSnapshot::Readable { .. })));
+        let outcome = plan.execute(Instant::now() + Duration::from_secs(3), current);
+        assert!(
+            matches!(outcome, InputOutcome::Action { cleared } if cleared == (action == Clear)),
+            "{outcome:?}"
+        );
+        browser.wait_for(expected);
     }
 }
 

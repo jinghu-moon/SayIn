@@ -1,6 +1,5 @@
 package seeyuer.sayin.ui.settings
 
-import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
@@ -18,7 +17,6 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.shadow.Shadow
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
@@ -32,6 +30,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import seeyuer.sayin.BuildConfig
 import seeyuer.sayin.R
+import seeyuer.miuix.component.LocalToastHostState
+import seeyuer.miuix.component.ToastData
+import seeyuer.miuix.component.ToastTone
 import seeyuer.miuix.theme.YuePalette
 import seeyuer.sayin.designsystem.icon.SayInIcon
 import top.yukonga.miuix.kmp.basic.Card
@@ -48,7 +49,8 @@ internal fun AboutPage(
     modifier: Modifier,
     scroll: ScrollState,
 ) {
-    val context = LocalContext.current
+    val toasts = LocalToastHostState.current
+    val linkUnavailable = stringResource(R.string.open_link_unavailable)
     val uriHandler = LocalUriHandler.current
     Column(modifier.fillMaxWidth().verticalScroll(scroll).padding(horizontal = 16.dp)) {
         AboutBrand(Modifier.fillMaxWidth().padding(top = 40.dp, bottom = 32.dp))
@@ -59,7 +61,8 @@ internal fun AboutPage(
                 try {
                     uriHandler.openUri("https://github.com/jinghu-moon/SayIn")
                 } catch (_: IllegalArgumentException) {
-                    Toast.makeText(context, R.string.open_link_unavailable, Toast.LENGTH_SHORT).show()
+                    toasts?.show(ToastData(linkUnavailable, ToastTone.Danger,
+                        dedupeKey = "open-link-unavailable"))
                 }
             }
         }

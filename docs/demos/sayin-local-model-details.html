@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>SayIn · 本地模型详情</title>
+<style>
+  :root {
+    font-family: Inter, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    color-scheme: light dark;
+    --canvas: #e8ebef; --page: #f3f3f3; --surface: #fff; --ink: #202124;
+    --muted: #626870; --line: #e4e6e8; --track: #e1e2e4; --accent: #1f6dcc; --accent-soft: #eaf2fc;
+    --hero: #195caf; --hero-soft: #dbeaff; --hero-pill: #ffffff26; --focus: #236acd;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --canvas: #121418; --page: #191a1d; --surface: #24262a; --ink: #f5f6f8;
+      --muted: #afb5be; --line: #3a3d43; --track: #2e3137; --accent: #9ecaff; --accent-soft: #273c56;
+      --hero: #1b4d8d; --focus: #9ecaff;
+    }
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  body { margin: 0; background: var(--canvas); color: var(--ink); }
+  a, button { -webkit-tap-highlight-color: transparent; }
+  button { color: inherit; font: inherit; cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+  .hero :focus-visible { outline-color: white; }
+  [hidden] { display: none !important; }
+  .app { width: min(100%, 448px); min-height: 100dvh; margin: auto; background: var(--page); }
+  @media (min-width: 520px) {
+    .app { margin: 24px auto; min-height: calc(100dvh - 48px); border-radius: 30px; box-shadow: 0 14px 48px #0a18341a; overflow: clip; }
+  }
+  .screen { padding: 0 16px calc(24px + env(safe-area-inset-bottom)); }
+  .top { display: flex; align-items: center; gap: 8px; min-height: 78px; }
+  h1 { margin: 0; font-size: 24px; font-weight: 750; letter-spacing: -.02em; }
+  h1[tabindex] { outline: none; }
+  .icon-button { display: grid; place-items: center; width: 44px; height: 44px; flex: 0 0 44px; border: 0; border-radius: 50%; background: transparent; color: inherit; text-decoration: none; }
+  .back { margin-left: -7px; }
+  .back-icon { width: 17px; height: 2px; border-radius: 3px; background: currentColor; position: relative; }
+  .back-icon::before { content: ""; position: absolute; left: 0; top: -4px; width: 10px; height: 10px; border-left: 2px solid; border-bottom: 2px solid; transform: rotate(45deg); }
+  .chevron { width: 9px; height: 9px; border-top: 2px solid; border-right: 2px solid; border-radius: 1px; transform: rotate(45deg); margin-right: 3px; }
+  .icon-button:hover { background: #80808013; }
+  .switch { display: flex; padding: 4px; gap: 4px; border-radius: 32px; background: var(--track); }
+  .switch button { min-height: 44px; flex: 1; display: flex; align-items: center; justify-content: center; gap: 9px; border: 0; border-radius: 28px; background: transparent; font-weight: 650; color: var(--muted); }
+  .switch button[aria-pressed="true"] { color: var(--accent); background: var(--surface); box-shadow: 0 1px 5px #0002; }
+  .phone { width: 11px; height: 16px; border: 1.7px solid; border-radius: 3px; position: relative; }
+  .phone::before { content: ""; position: absolute; top: 1px; left: 2px; right: 2px; border-top: 1px solid; }
+  .cloud { font: 20px/1 system-ui, sans-serif; }
+  .hint { margin: 12px 8px; color: var(--muted); font-size: 13px; }
+  .hero { padding: 16px 16px 10px 20px; border-radius: 24px; background: var(--hero); color: #fff; }
+  .hero-top, .hero-bottom, .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .badge, .chip { display: inline-flex; align-items: center; gap: 6px; border-radius: 99px; padding: 5px 10px; font-size: 12px; line-height: 1.3; background: var(--hero-pill); }
+  .badge { font-weight: 700; }
+  .badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #a9ebce; }
+  .wave { display: flex; align-items: center; gap: 3px; height: 24px; margin: 0 7px; opacity: .52; }
+  .wave i { width: 2.5px; height: var(--h); border-radius: 99px; background: white; }
+  .hero h2 { margin: 15px 0 5px; font-size: 26px; line-height: 1.18; letter-spacing: -.028em; overflow-wrap: anywhere; }
+  .hero p { margin: 0; color: var(--hero-soft); line-height: 1.5; font-size: 14px; }
+  .hero-bottom { margin-top: 4px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  .chip.recommended { color: #195799; background: #fff; font-weight: 650; }
+  .hero .icon-button { color: white; }
+  .hero .icon-button:hover { background: var(--hero-pill); }
+  .label { margin: 18px 8px 8px; color: var(--muted); font-size: 14px; font-weight: 680; }
+  .group { background: var(--surface); border-radius: 22px; padding: 0 16px; }
+  .group > .row + .row { border-top: 1px solid var(--line); }
+  .model-row { min-height: 67px; padding: 9px 0; }
+  .model-name { display: block; overflow-wrap: anywhere; font-weight: 620; }
+  .sub { display: block; color: var(--muted); font-size: 13px; line-height: 1.45; margin-top: 3px; }
+  .use, .copy { min-height: 36px; padding: 0 13px; flex: 0 0 auto; border-radius: 99px; color: var(--accent); border: 1px solid currentColor; background: none; font-size: 13px; font-weight: 680; }
+  .use:hover, .copy:hover { background: var(--accent-soft); }
+  .detail-hero { padding-bottom: 19px; }
+  .detail-hero h2 { margin-bottom: 8px; }
+  .detail-hero .chips { margin-top: 12px; }
+  .specs { margin: 0; }
+  .specs .row { min-height: 49px; padding: 12px 0; font-size: 14px; }
+  .specs dd { margin: 0; color: var(--muted); text-align: end; }
+  .storage { padding-block: 14px; }
+  .storage strong { font-size: 15px; }
+  .path { display: block; margin: 11px 0 0; padding: 10px; border-radius: 10px; color: var(--ink); background: var(--page); font: 12px/1.55 "IBM Plex Mono", Consolas, monospace; overflow-wrap: anywhere; user-select: all; }
+  .source { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 51px; color: var(--ink); font-size: 14px; text-decoration: none; }
+  .source .chevron { color: var(--muted); }
+  .source:hover { color: var(--accent); }
+  .feedback { margin: 7px 2px 0; color: var(--accent); font-size: 13px; }
+  .feedback:empty { display: none; }
+</style>
+</head>
+<body>
+<main class="app">
+  <section class="screen" id="recognition" aria-labelledby="recognition-title">
+    <header class="top"><h1 id="recognition-title" tabindex="-1">语音识别</h1></header>
+    <div class="switch" role="group" aria-label="识别方式">
+      <button type="button" data-mode="local" aria-pressed="true" aria-controls="local-panel"><span class="phone" aria-hidden="true"></span>离线识别</button>
+      <button type="button" data-mode="cloud" aria-pressed="false" aria-controls="cloud-panel"><span class="cloud" aria-hidden="true">☁</span>云端识别</button>
+    </div>
+    <div id="local-panel">
+      <p class="hint">音频留在本机</p>
+      <article class="hero" aria-labelledby="current-name">
+        <div class="hero-top"><span class="badge">使用中</span><span class="wave" aria-hidden="true"><i style="--h:7px"></i><i style="--h:14px"></i><i style="--h:20px"></i><i style="--h:13px"></i><i style="--h:7px"></i></span></div>
+        <h2 id="current-name"></h2><p id="current-summary"></p>
+        <div class="hero-bottom">
+          <div id="current-chips" class="chips"></div>
+          <a id="open-details" class="icon-button" href="#model/x-asr" aria-label="查看当前模型详情" title="模型详情"><span class="chevron" aria-hidden="true"></span></a>
+        </div>
+      </article>
+      <h2 class="label">其他已导入模型</h2>
+      <div class="group" id="model-list"></div>
+    </div>
+    <div id="cloud-panel" hidden>
+      <p class="hint">录音上传至所选服务</p>
+      <article class="hero detail-hero" aria-labelledby="cloud-name">
+        <div class="hero-top"><span class="badge">使用中</span><span class="wave" aria-hidden="true"><i style="--h:7px"></i><i style="--h:14px"></i><i style="--h:20px"></i><i style="--h:13px"></i><i style="--h:7px"></i></span></div>
+        <h2 id="cloud-name">腾讯云 · 混元 ASR</h2><p>中英及 20 种方言</p>
+        <div class="chips"><span class="chip">Hy-ASR-3.0</span></div>
+      </article>
+    </div>
+  </section>
+
+  <section class="screen" id="details" aria-labelledby="details-title" hidden>
+    <header class="top">
+      <a id="back" class="icon-button back" href="#" aria-label="返回语音识别"><span class="back-icon" aria-hidden="true"></span></a>
+      <h1 id="details-title" tabindex="-1">模型详情</h1>
+    </header>
+    <article class="hero detail-hero" aria-labelledby="detail-name">
+      <div class="hero-top"><span class="badge">使用中</span><span class="wave" aria-hidden="true"><i style="--h:7px"></i><i style="--h:14px"></i><i style="--h:20px"></i><i style="--h:13px"></i><i style="--h:7px"></i></span></div>
+      <h2 id="detail-name"></h2><p id="detail-summary"></p>
+    </article>
+
+    <h2 class="label">模型规格</h2>
+    <dl class="group specs">
+      <div class="row"><dt>识别方式</dt><dd id="detail-mode"></dd></div>
+      <div class="row"><dt>模型精度</dt><dd id="detail-precision"></dd></div>
+      <div class="row"><dt>模型文件大小</dt><dd id="detail-size"></dd></div>
+    </dl>
+
+    <h2 class="label">文件位置</h2>
+    <div class="group storage">
+      <div class="row">
+        <div><strong id="storage-kind"></strong><span class="sub" id="storage-note"></span></div>
+        <button type="button" class="copy" id="copy-path">复制路径</button>
+      </div>
+      <code class="path" id="detail-path"></code>
+      <p class="feedback" id="copy-status" role="status"></p>
+    </div>
+
+    <h2 class="label">模型来源</h2>
+    <div class="group">
+      <a id="source" class="source" target="_blank" rel="noopener noreferrer"><span id="source-label"></span><span class="chevron" aria-hidden="true"></span></a>
+    </div>
+  </section>
+</main>
+<script>
+  // Storage locations illustrate the supported modes. The page cannot read the app's files.
+  const modelDirectory = '/data/user/0/seeyuer.sayin/no_backup/local-models/';
+  const models = [
+    { id: 'x-asr', name: 'X-ASR 480ms', summary: '支持中英流式识别，边说边出字，自动添加标点。', mode: '实时出字', precision: 'FP32', size: '615 MB', storage: '内置', path: 'assets/models/x-asr-480ms/', recommended: true, source: 'https://modelscope.cn/models/finchxu/sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-2026-06-05/files' },
+    { id: 'qwen-06', name: 'Qwen3-ASR 0.6B', summary: '本机识别，录音结束后返回整段转写。', mode: '停录后出字', precision: 'INT8', size: '0.99 GB', storage: '副本', path: modelDirectory + 'qwen-06/', source: 'https://huggingface.co/csukuangfj2/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25' },
+    { id: 'r2t2', name: 'Confucius4-R2T2', summary: '录音时预览识别文字，结束后生成定稿。', mode: '实时预览', precision: 'Q4_K_M', size: '1.46 GB', storage: '引用', path: '/storage/emulated/0/Download/SayIn/Confucius4-R2T2/', source: 'https://huggingface.co/netease-youdao/Confucius4-R2T2-GGUF' },
+    { id: 'qwen-17', name: 'Qwen3-ASR 1.7B', summary: '本机识别，录音结束后返回整段转写。', mode: '停录后出字', precision: 'INT8', size: '2.40 GB', storage: '副本', path: modelDirectory + 'qwen-17/', source: 'https://huggingface.co/ilmina/qwen3-asr-1.7b-sherpa-onnx' },
+    { id: 'fun-nano', name: 'Fun-ASR-Nano 2512', summary: '本机识别，录音结束后返回整段转写。', mode: '停录后出字', precision: 'INT8', size: '1.01 GB', storage: '副本', path: modelDirectory + 'fun-nano/', source: 'https://huggingface.co/FunAudioLLM/Fun-ASR-Nano-2512' },
+  ];
+  const storage = {
+    内置: ['随应用内置', '从应用包读取，无独立模型目录。'],
+    副本: ['复制到应用目录', 'SayIn 保存一份副本。以下为示例路径。'],
+    引用: ['引用外部目录', 'SayIn 直接读取原文件，未额外保存副本。以下为示例路径。'],
+  };
+  const byId = (id) => document.getElementById(id);
+  let active = models[0];
+  let visibleModel = active;
+
+  function chip(text, extra = '') {
+    const label = document.createElement('span');
+    label.className = `chip ${extra}`;
+    label.textContent = text;
+    return label;
+  }
+
+  function renderList() {
+    byId('current-name').textContent = active.name;
+    byId('current-summary').textContent = active.summary;
+    const chips = [chip(active.mode), chip(`${active.precision} · ${active.size}`)];
+    if (active.recommended) chips.unshift(chip('推荐', 'recommended'));
+    byId('current-chips').replaceChildren(...chips);
+    byId('open-details').href = `#model/${active.id}`;
+    byId('model-list').replaceChildren(...models.filter(model => model !== active).map(model => {
+      const row = document.createElement('div');
+      row.className = 'row model-row';
+      const info = document.createElement('div');
+      const name = document.createElement('span');
+      name.className = 'model-name';
+      name.textContent = model.name;
+      const meta = document.createElement('span');
+      meta.className = 'sub';
+      meta.textContent = `${model.mode} · ${model.precision} · ${model.size}`;
+      info.append(name, meta);
+      const use = document.createElement('button');
+      use.type = 'button';
+      use.className = 'use';
+      use.textContent = '使用';
+      use.setAttribute('aria-label', `使用 ${model.name}`);
+      use.addEventListener('click', () => { active = model; renderList(); byId('open-details').focus({ preventScroll: true }); });
+      row.append(info, use);
+      return row;
+    }));
+  }
+
+  document.querySelectorAll('[data-mode]').forEach(button => button.addEventListener('click', () => {
+    const local = button.dataset.mode === 'local';
+    byId('local-panel').hidden = !local;
+    byId('cloud-panel').hidden = local;
+    document.querySelectorAll('[data-mode]').forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+  }));
+
+  function route() {
+    const model = models.find(item => location.hash === `#model/${item.id}`);
+    const wasShowingDetails = !byId('details').hidden;
+    byId('recognition').hidden = Boolean(model);
+    byId('details').hidden = !model;
+    if (!model) {
+      if (wasShowingDetails) byId('open-details').focus({ preventScroll: true });
+      return;
+    }
+    visibleModel = model;
+    byId('detail-name').textContent = model.name;
+    byId('detail-summary').textContent = model.summary;
+    byId('detail-mode').textContent = model.mode;
+    byId('detail-precision').textContent = model.precision;
+    byId('detail-size').textContent = model.size;
+    [byId('storage-kind').textContent, byId('storage-note').textContent] = storage[model.storage];
+    byId('detail-path').textContent = model.path;
+    byId('copy-path').hidden = model.storage === '内置';
+    byId('copy-status').textContent = '';
+    byId('source').href = model.source;
+    byId('source-label').textContent = `在 ${new URL(model.source).hostname === 'modelscope.cn' ? 'ModelScope' : 'Hugging Face'} 查看模型`;
+    byId('details-title').focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  }
+
+  byId('open-details').addEventListener('click', event => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    history.pushState({ fromRecognition: true }, '', event.currentTarget.hash);
+    route();
+  });
+  byId('back').addEventListener('click', event => {
+    event.preventDefault();
+    if (history.state?.fromRecognition) history.back();
+    else { history.replaceState(null, '', location.href.split('#')[0]); route(); }
+  });
+  byId('copy-path').addEventListener('click', async () => {
+    const path = visibleModel.path;
+    let copied = false;
+    try { await navigator.clipboard.writeText(path); copied = true; }
+    catch {
+      const range = document.createRange();
+      range.selectNodeContents(byId('detail-path'));
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      copied = document.execCommand('copy');
+      if (copied) selection.removeAllRanges();
+    }
+    byId('copy-status').textContent = copied ? '已复制路径' : '路径已选中，可手动复制。';
+  });
+  const initial = models.find(item => location.hash === `#model/${item.id}`);
+  if (initial) active = initial;
+  window.addEventListener('hashchange', route);
+  renderList();
+  route();
+</script>
+</body>
+</html>

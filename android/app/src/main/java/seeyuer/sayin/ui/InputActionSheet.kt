@@ -1,6 +1,7 @@
 package seeyuer.sayin.ui
 
-import android.widget.Toast
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -13,13 +14,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.platform.testTag
@@ -29,8 +30,13 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import seeyuer.miuix.component.SegmentSelector
+import seeyuer.miuix.component.LocalToastHostState
+import seeyuer.miuix.component.ToastData
+import seeyuer.miuix.component.ToastTone
 import seeyuer.sayin.R
 import seeyuer.sayin.data.*
 import seeyuer.sayin.designsystem.icon.SayInIcon
@@ -57,7 +63,6 @@ internal fun InputToolButton(
     }
     CompositionLocalProvider(LocalViewConfiguration provides configuration) {
         Box(Modifier.size(DraftToolWidth).clip(RoundedCornerShape(12.dp)).testTag(tool.testTag())
-            .semantics { contentDescription = description }
             .combinedClickable(enabled = enabled, role = Role.Button, onLongClickLabel = stringResource(R.string.input_force),
                 onLongClick = onLongClick, onClick = onClick), contentAlignment = Alignment.Center) {
             Icon(tool.icon(surface).vector, null, Modifier.size(21.dp),
@@ -71,7 +76,7 @@ internal fun InputActionSheet(
     ref: String?, state: ClientState, available: Boolean, send: (InputEvent) -> Unit,
     changeRef: (String?) -> Unit, connect: () -> Unit,
 ) {
-    val context = LocalContext.current
+    val toasts = LocalToastHostState.current
     val input = state.input
     // A changed or expired target needs a fresh inspection. An unknown outcome
     // must never offer the same retry prompt. Neither state retains a preview.
@@ -105,7 +110,13 @@ internal fun InputActionSheet(
             is InputState.Unknown -> input.pending
             else -> return@LaunchedEffect
         }
-        Toast.makeText(context, feedback, Toast.LENGTH_SHORT).show()
+        val tone = when {
+            input is InputState.Unknown -> ToastTone.Warning
+            input is InputState.Finished && (input.review || input.status == "uncertain") -> ToastTone.Warning
+            input is InputState.Finished && input.status == "cleared" -> ToastTone.Success
+            else -> ToastTone.Info
+        }
+        toasts?.show(ToastData(checkNotNull(feedback), tone, dedupeKey = "input:$feedback"))
         dispatch(InputEvent.Dismiss(pending.id))
         changeRef(null)
     }
@@ -117,8 +128,8 @@ internal fun InputActionSheet(
     OverlayBottomSheet(insideMargin = AppSheetInsideMargin, show = visible, onDismissRequest = dismiss) {
         if (dialog != null) InputSheetContent(dialog, state,
             dismiss = dismiss,
-            confirm = { skip ->
-                send(InputEvent.Confirm(dialog.request.ref, skip))
+            confirm = { event ->
+                send(event)
                 changeRef(null)
             },
             check = {
@@ -139,6 +150,7 @@ private fun InputState.Finished.feedback() = when {
     status == "rejected" -> inputReason(reason)
     status == "cleared" -> R.string.input_cleared
     pending.method == InputMethod.Escape -> R.string.input_escaped
+    pending.method == InputMethod.TerminalLine -> R.string.input_line_requested
     pending.method == InputMethod.Enter -> R.string.input_entered
     else -> R.string.input_requested
 }
@@ -164,10 +176,11 @@ private fun inputReason(reason: String?) = when (reason) {
 
 @Composable
 internal fun InputSheetContent(
-    dialog: InputState.Dialog, state: ClientState, dismiss: () -> Unit, confirm: (Boolean) -> Unit, check: () -> Unit,
+    dialog: InputState.Dialog, state: ClientState, dismiss: () -> Unit, confirm: (InputEvent.Confirm) -> Unit, check: () -> Unit,
 ) {
     val scheme = MiuixTheme.colorScheme
     val plan = dialog as? InputState.Confirming
+    var alternate by remember(plan?.id) { mutableStateOf(false) }
     val submit = dialog.request.action == DesktopInputAction.Submit
     val terminal = plan?.surface?.terminal == true
     val title = when {
@@ -176,62 +189,79 @@ internal fun InputSheetContent(
         submit -> R.string.input_submit_question
         else -> R.string.input_clear_question
     }
-    val help = when {
-        dialog is InputState.Blocked -> inputReason(dialog.reason)
-        plan == null -> R.string.input_checking
-        plan.surface == InputSurface.Window -> R.string.input_window_help
-        terminal && submit -> R.string.input_enter_help
-        terminal -> R.string.input_escape_help
-        plan.method == InputMethod.Keyboard -> R.string.input_keyboard_help
-        submit -> R.string.input_submit_help
-        else -> R.string.input_clear_help
-    }
     val button = when {
         dialog is InputState.Blocked -> if (state.receptionScope == null) R.string.input_connect else R.string.input_recheck
         terminal && submit -> R.string.input_enter
-        terminal -> R.string.input_escape
         submit -> R.string.input_submit
         else -> R.string.input_clear
     }
-    val computer = state.selectedTarget?.displayName ?: stringResource(R.string.input_computer)
     var skip by remember(dialog.request.ref) { mutableStateOf(dialog.request.skip) }
     var consumed by remember(dialog.request.ref) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp).testTag("input-sheet"),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(stringResource(title), fontSize = 20.sp, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f).semantics { heading() })
-                    Row(Modifier.weight(1f, fill = false).clip(RoundedCornerShape(20.dp))
-                        .background(scheme.surfaceContainerHigh).padding(horizontal = 10.dp, vertical = 6.dp),
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(stringResource(title), fontSize = 20.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f).semantics { heading() })
+                if (plan != null) {
+                    val icon = plan.application.icon
+                    Row(Modifier.weight(1f).wrapContentWidth(Alignment.End)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val app = plan?.application
-                        val icon = state.foregroundApplication?.takeIf { it.name == app }?.icon
-                        if (icon != null) Image(icon.asImageBitmap(), null, Modifier.size(16.dp))
-                        else Icon(SayInIcon.Computer.vector, null, Modifier.size(16.dp), tint = scheme.onSurfaceSecondary)
-                        Text(if (app == null) computer else stringResource(R.string.input_destination, computer, app),
-                            fontSize = 12.sp, color = scheme.onSurfaceSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (icon != null) Image(icon.asImageBitmap(), null, Modifier.size(16.dp).testTag("input-app-icon"))
+                        else Icon(SayInIcon.AppIcon.vector, null, Modifier.size(16.dp), tint = scheme.onSurfaceSecondary)
+                        Text(plan.application.name, modifier = Modifier.testTag("input-app-name"), fontSize = 12.sp,
+                            color = scheme.onSurfaceSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                Text(stringResource(help), color = scheme.onSurfaceSecondary, fontSize = 14.sp,
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
-            if (dialog !is InputState.Inspecting) {
-                val card = plan?.card ?: (dialog as InputState.Blocked).card
-                InputPreview(card, terminal)
-            }
-            if (plan != null && !plan.required) {
-                Column {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("input-skip")
-                        .toggleable(value = skip, role = Role.Checkbox, onValueChange = { skip = it }),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Checkbox(state = ToggleableState(skip), onClick = null)
-                        Text(stringResource(R.string.input_skip), fontSize = 15.sp)
+            if (plan != null && terminal) {
+                TerminalActionDetails(plan, alternate) { alternate = it != plan.method }
+            } else {
+                if (dialog !is InputState.Inspecting) {
+                    InputPreview(plan?.card ?: (dialog as InputState.Blocked).card)
+                }
+                val help = when {
+                    dialog is InputState.Blocked -> inputReason(dialog.reason)
+                    plan == null -> R.string.input_checking
+                    plan.method == InputMethod.Keyboard -> R.string.input_keyboard_help
+                    submit -> R.string.input_submit_help
+                    else -> R.string.input_clear_help
+                }
+                Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (plan?.reviewComposition == true) {
+                        Text(stringResource(R.string.input_ime_review), fontSize = 14.sp, lineHeight = 20.sp)
                     }
-                    if (skip) Text(stringResource(R.string.input_skip_help), fontSize = 13.sp, color = scheme.onSurfaceSecondary)
+                    Text(stringResource(help), color = scheme.onSurfaceSecondary, fontSize = 12.5.sp, lineHeight = 18.sp)
+                }
+            }
+            if (plan?.required == false) {
+                val hintAlpha by animateFloatAsState(
+                    targetValue = if (skip) 1f else 0f,
+                    animationSpec = tween(180),
+                )
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("input-skip")
+                        .toggleable(value = skip, role = Role.Checkbox, onValueChange = { skip = it })
+                        .padding(horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(state = ToggleableState(skip), onClick = null)
+                    Spacer(Modifier.width(10.dp))
+                    Text(stringResource(R.string.input_skip), fontSize = 14.sp, color = scheme.onSurface)
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        stringResource(R.string.input_skip_restore_hint),
+                        modifier = Modifier.alpha(hintAlpha)
+                            .offset { IntOffset(((1f - hintAlpha) * 6).dp.roundToPx(), 0) }
+                            .then(if (skip) Modifier else Modifier.clearAndSetSemantics { }),
+                        fontSize = 12.sp,
+                        color = scheme.onSurfaceSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
@@ -244,7 +274,7 @@ internal fun InputSheetContent(
                 onClick = {
                     if (!consumed) {
                         consumed = true
-                        if (plan != null) confirm(skip) else check()
+                        if (plan != null) confirm(InputEvent.Confirm(plan.request.ref, skip, alternate)) else check()
                     }
                 },
                 enabled = !consumed && dialog !is InputState.Inspecting,
@@ -259,7 +289,52 @@ internal fun InputSheetContent(
 }
 
 @Composable
-private fun InputPreview(card: InputCard, terminal: Boolean) {
+private fun TerminalActionDetails(plan: InputState.Confirming, alternate: Boolean, select: (InputMethod) -> Unit) {
+    if (plan.method == InputMethod.Enter) {
+        TerminalMessage(
+            R.string.input_terminal_check,
+            if (plan.surface == InputSurface.Window) R.string.input_window_help else R.string.input_enter_help,
+        )
+        return
+    }
+
+    val selected = checkNotNull(plan.choice(alternate)).method
+    val options = if (plan.alternateId == null) listOf(selected) else listOf(InputMethod.Escape, InputMethod.TerminalLine)
+    if (options.size > 1) {
+        SegmentSelector(
+            options = options,
+            selected = selected,
+            onSelect = select,
+            label = { stringResource(if (it == InputMethod.Escape) R.string.input_escape_option else R.string.input_line_option) },
+            optionModifier = {
+                Modifier.heightIn(min = 48.dp).testTag(if (it == InputMethod.Escape) "input-terminal-escape" else "input-terminal-line")
+            },
+        )
+    }
+    // Measure both explanations at the current width and font scale so the buttons stay put.
+    Box(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }) {
+        for (method in options) {
+            val visibility = if (method == selected) Modifier else Modifier.alpha(0f).clearAndSetSemantics { }
+            if (method == InputMethod.Escape) {
+                TerminalMessage(R.string.input_escape_help, R.string.input_escape_hint.takeIf { options.size > 1 }, visibility)
+            } else {
+                TerminalMessage(R.string.input_line_help, R.string.input_line_hint, visibility)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TerminalMessage(message: Int, hint: Int?, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(stringResource(message), fontSize = 15.sp, lineHeight = 21.sp)
+        if (hint != null) Text(stringResource(hint), color = MiuixTheme.colorScheme.onSurfaceSecondary,
+            fontSize = 13.5.sp, lineHeight = 19.sp)
+    }
+}
+
+@Composable
+private fun InputPreview(card: InputCard) {
     val scheme = MiuixTheme.colorScheme
     val shape = RoundedCornerShape(16.dp)
     val edge = scheme.onSurfaceSecondary.copy(alpha = .32f)
@@ -297,7 +372,6 @@ private fun InputPreview(card: InputCard, terminal: Boolean) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
                 if (card == InputCard.Password) Icon(SayInIcon.Shield.vector, null, Modifier.size(20.dp), tint = scheme.onSurfaceSecondary)
                 Text(stringResource(when {
-                    terminal -> R.string.input_terminal_card
                     card == InputCard.Empty -> R.string.input_empty
                     card == InputCard.Password -> R.string.input_password
                     else -> R.string.input_unavailable

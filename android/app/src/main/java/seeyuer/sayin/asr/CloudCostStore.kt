@@ -86,10 +86,11 @@ internal class CloudCostStore(context: Context, name: String = "cloud-cost.db") 
             val progress = latest
             try {
                 if (progress.sentSamples > 0 || progress.usage != null) withContext(NonCancellable) {
-                    val cost = if (completed) CloudPrice.forProvider(provider).estimate(progress) else null
+                    val price = CloudPrice.forProvider(provider)
+                    val cost = if (completed) price.estimate(progress) else null
                     try {
                         dao.insert(CloudCostEntry(id, provider.name, startedAt, probe, completed, progress.sentSamples,
-                            progress.usage?.inputTokens, progress.usage?.outputTokens, cost, CloudPrice.CHECKED_ON))
+                            progress.usage?.inputTokens, progress.usage?.outputTokens, cost, price.checkedOn))
                     } catch (_: Exception) {
                         writeIssues.update { it + provider }
                         Log.w("SayInAsr", "Could not save local cloud usage for ${provider.name}")

@@ -77,6 +77,7 @@ fn unexpired(now: Instant, expires: Instant) -> bool {
 struct PendingAction {
     session: String,
     id: String,
+    alternate_id: Option<String>,
     action: crate::protocol::InputAction,
     revision: String,
     generation: u64,
@@ -657,7 +658,10 @@ impl Receiver {
                     {
                         return Err(Error::Protocol("target_changed"));
                     }
-                    crate::windows::actions::prepare(client, window, action, &mut snapshot)
+                    let prepared =
+                        crate::windows::actions::prepare(client, window, action, &mut snapshot)?;
+                    let (name, path) = crate::windows::focus::application(window)?;
+                    Ok((prepared, name, path))
                 })();
                 if matches!(result, Err(Error::Protocol("target_changed"))) {
                     snapshot = preview.then_some(FocusedInputSnapshot::Unavailable);
@@ -671,7 +675,31 @@ impl Receiver {
                     Err(Error::Protocol("probe_timeout")),
                 )
             });
-        // Never transfer the display copy to the SQLite owner or pending action.
+        // A missing or late icon must not turn a successful inspection into a
+        // timeout. Reuse the bounded probe and only its remaining time budget.
+        let observed = match observed {
+            Ok((prepared, name, path)) => {
+                let icon_webp = if preview
+                    || prepared.availability() != crate::input_action::Availability::Ready
+                {
+                    probe
+                        .run(start + PREVIEW_BUDGET, move |_| {
+                            crate::application_icon::webp(&path)
+                        })
+                        .await
+                        .flatten()
+                } else {
+                    None
+                };
+                Ok((
+                    prepared,
+                    crate::application_icon::ApplicationDisplay { name, icon_webp },
+                ))
+            }
+            Err(error) => Err(error),
+        };
+        // Never transfer preview text to the SQLite owner. Display metadata
+        // belongs to the inspection reply only, not the pending action.
         let outcome = self
             .call(move |owner| {
                 if owner.shutting_down
@@ -681,15 +709,18 @@ impl Receiver {
                 {
                     return Err(Error::Protocol("target_changed"));
                 }
-                Ok(observed.map(|mut prepared| {
+                Ok(observed.map(|(prepared, application)| {
                     let method = prepared.method();
                     let availability = prepared.availability();
                     let surface = prepared.surface();
-                    let application = std::mem::take(&mut prepared.application);
                     let id = uuid::Uuid::new_v4().to_string();
+                    let alternate_id = (surface == crate::input_action::Surface::Terminal
+                        && action == crate::protocol::InputAction::Clear)
+                        .then(|| uuid::Uuid::new_v4().to_string());
                     owner.pending_action = Some(PendingAction {
                         session: session.id().into(),
                         id: id.clone(),
+                        alternate_id: alternate_id.clone(),
                         action,
                         revision,
                         generation,
@@ -698,6 +729,7 @@ impl Receiver {
                     });
                     crate::input_action::ActionPlan {
                         id,
+                        alternate_id,
                         surface,
                         application,
                         method,
@@ -740,13 +772,22 @@ impl Receiver {
             let pending = owner
                 .pending_action
                 .as_ref()
-                .filter(|pending| pending.session == session.id() && pending.id == id)
+                .filter(|pending| {
+                    pending.session == session.id()
+                        && (pending.id == id
+                            || pending.alternate_id.as_deref() == Some(id.as_str()))
+                })
                 .ok_or(Error::Protocol("target_changed"))?;
             if !unexpired(Instant::now(), pending.expires) {
                 owner.pending_action = None;
                 return Err(Error::Protocol("action_expired"));
             }
-            let pending = owner.pending_action.take().expect("matched action");
+            // A single consumed plan owns both IDs. A second confirm can only
+            // query the chosen receipt, never run the other shortcut.
+            let mut pending = owner.pending_action.take().expect("matched action");
+            if pending.id != id {
+                pending.prepared.choose_alternate_clear()?;
+            }
             if pending.generation != owner.paused.snapshot()
                 || disconnected.load(Ordering::Acquire)
                 || owner.shutting_down

@@ -5,6 +5,8 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import seeyuer.sayin.asr.CloudCredentials
+import seeyuer.sayin.asr.DeepSeekCredentials
+import seeyuer.sayin.asr.DeepSeekRecognition
 import seeyuer.sayin.asr.DoubaoAuth
 import seeyuer.sayin.asr.DoubaoCredentials
 import seeyuer.sayin.asr.QwenCredentials
@@ -44,6 +46,11 @@ internal sealed interface AuthScope {
         init { require(appId.length in 1..20 && appId.all { it in '0'..'9' } && appId.any { it != '0' }) }
     }
 
+    @Serializable @SerialName("deepseek-asr")
+    data object DeepSeekAsr : AuthScope {
+        override val endpoint get() = DeepSeekRecognition.ENDPOINT
+    }
+
     @Serializable @SerialName("azure-translate")
     data class Azure(val region: String) : AuthScope {
         override val endpoint get() = "https://api.cognitive.microsofttranslator.com/translate"
@@ -66,6 +73,12 @@ internal sealed interface AuthScope {
         init { require(baseUrl == canonicalPolishUrl(baseUrl)) }
     }
 }
+
+internal val AuthScope.allowsDeepSeekAsr: Boolean get() = this == AuthScope.DeepSeekAsr ||
+    (this is AuthScope.Polish && provider == PolishProvider.DeepSeek && protocol == PolishProtocol.Chat &&
+        auth == PolishAuth.Bearer && endpoint in setOf(
+            "https://api.deepseek.com/chat/completions", "https://api.deepseek.com/v1/chat/completions",
+        ))
 
 @Serializable
 internal sealed interface ServiceSecret {
@@ -105,7 +118,7 @@ internal data class ServiceAccount(
         require(name.length <= 120 && name.none(Char::isISOControl))
         if (secret == null) return
         when (scope) {
-            is AuthScope.Doubao, is AuthScope.QwenAsr, is AuthScope.TencentAsr -> requireNotNull(asrCredentials())
+            is AuthScope.Doubao, is AuthScope.QwenAsr, is AuthScope.TencentAsr, AuthScope.DeepSeekAsr -> requireNotNull(asrCredentials())
             is AuthScope.Azure, AuthScope.Google -> requireNotNull(translationCredentials())
             is AuthScope.Polish -> require((secret as? ServiceSecret.Key)?.value?.validKey(8192) == true)
         }
@@ -120,6 +133,8 @@ internal data class ServiceAccount(
             }
             is AuthScope.QwenAsr -> key?.let { QwenCredentials(it, scope.workspace) }
             is AuthScope.TencentAsr -> (secret as? ServiceSecret.Tencent)?.let { TencentCredentials(scope.appId, it.id, it.secret) }
+            AuthScope.DeepSeekAsr -> key?.let(::DeepSeekCredentials)
+            is AuthScope.Polish -> if (scope.allowsDeepSeekAsr) key?.let { DeepSeekCredentials.fromSharedKey(it) } else null
             else -> null
         }
     }
@@ -152,6 +167,7 @@ internal data class ServiceAccount(
                 is QwenCredentials -> ServiceAccount(id, "", AuthScope.QwenAsr(credentials.workspaceId), ServiceSecret.Key(credentials.apiKey))
                 is TencentCredentials -> ServiceAccount(id, "", AuthScope.TencentAsr(credentials.appId),
                     ServiceSecret.Tencent(credentials.secretId, credentials.secretKey))
+                is DeepSeekCredentials -> ServiceAccount(id, "", AuthScope.DeepSeekAsr, ServiceSecret.Key(credentials.apiKey))
             }
 
         fun from(credentials: TranslationApiCredentials, id: String = UUID.randomUUID().toString()): ServiceAccount {

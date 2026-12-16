@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import seeyuer.sayin.SayInApplication
 import seeyuer.sayin.config.AppConfig
+import seeyuer.sayin.config.AuthScope
 import seeyuer.sayin.config.ConfigStoreState
 import seeyuer.sayin.config.ServiceAccount
 import seeyuer.sayin.config.userConfiguration
@@ -19,11 +20,24 @@ internal data class CloudSettingsState(
     val status: CloudSettingsStatus = CloudSettingsStatus.Loading,
     val issue: CloudIssue? = null,
     val actionProvider: CloudProvider? = null,
+    val deepSeekPolishAccount: DeepSeekPolishAccount? = null,
 ) {
     val config: CloudConfiguration? = configFor(profiles.selected)
     val busy get() = status in setOf(CloudSettingsStatus.Loading, CloudSettingsStatus.Saving, CloudSettingsStatus.Testing, CloudSettingsStatus.Clearing)
     fun configFor(provider: CloudProvider): CloudConfiguration? = profiles.credentialsFor(provider)
-        ?.let { CloudConfiguration(it, profiles.hotwords, provider) }
+        ?.let { CloudConfiguration(it, profiles.hotwords) }
+}
+
+internal data class DeepSeekPolishAccount(val id: String, val label: String)
+
+internal fun AppConfig.deepSeekPolishAccount(): DeepSeekPolishAccount? {
+    val polish = core.polish
+    return polish.profiles.sortedBy { it.accountId != polish.activeId }.firstNotNullOfOrNull { profile ->
+        val account = account(profile.accountId)
+        if (account?.scope is AuthScope.Polish && account.asrCredentials() is DeepSeekCredentials) {
+            DeepSeekPolishAccount(account.id, account.name.ifBlank { profile.model })
+        } else null
+    }
 }
 
 internal class CloudSettings(application: Application) : AndroidViewModel(application) {
@@ -49,6 +63,7 @@ internal class CloudSettings(application: Application) : AndroidViewModel(applic
                         projectedAccounts = accounts
                         val loading = current.status == CloudSettingsStatus.Loading || current.issue == CloudIssue.Storage
                         mutableState.value = current.copy(profiles = profiles,
+                            deepSeekPolishAccount = config.deepSeekPolishAccount(),
                             status = if (loading) CloudSettingsStatus.Ready else current.status,
                             issue = if (loading) null else current.issue)
                     }
@@ -69,16 +84,15 @@ internal class CloudSettings(application: Application) : AndroidViewModel(applic
             mutableState.value = snapshot.copy(issue = CloudIssue.Configuration, actionProvider = provider)
             return
         }
-        require(provider.accountSlot() == credentials.provider)
+        require(provider == credentials.provider)
         persist(provider = provider) { config ->
             val asr = config.core.asr
-            val slot = provider.accountSlot()
-            val existingId = asr.accounts[slot]
+            val existingId = asr.accounts[provider]
             val previous = config.account(existingId)
-            val added = if (previous == null) ServiceAccount.from(credentials) else
+            val added = if (previous == null || previous.scope is AuthScope.Polish) ServiceAccount.from(credentials) else
                 ServiceAccount.from(credentials, previous.id).copy(name = previous.name).forEditedScope(previous)
             config.copy(
-                core = config.core.copy(asr = asr.copy(accounts = asr.accounts + (slot to added.id))),
+                core = config.core.copy(asr = asr.copy(accounts = asr.accounts + (provider to added.id))),
                 accounts = config.accounts.filterNot { it.id == added.id } + added,
             )
         }
@@ -87,6 +101,19 @@ internal class CloudSettings(application: Application) : AndroidViewModel(applic
     fun select(provider: CloudProvider) {
         if (provider == mutableState.value.profiles.selected) return
         persist(provider = provider) { config -> config.copy(core = config.core.copy(asr = config.core.asr.copy(provider = provider))) }
+    }
+
+    fun useDeepSeekPolishAccount(id: String) = persist(provider = CloudProvider.DeepSeek) { config ->
+        val account = config.account(id)
+        if (account?.scope !is AuthScope.Polish || account.asrCredentials() !is DeepSeekCredentials ||
+            config.core.polish.profiles.none { it.accountId == id }
+        ) return@persist config
+        val asr = config.core.asr
+        val previousId = asr.accounts[CloudProvider.DeepSeek]
+        config.copy(
+            core = config.core.copy(asr = asr.copy(accounts = asr.accounts + (CloudProvider.DeepSeek to id))),
+            accounts = config.accounts.filterNot { it.id == previousId && it.scope == AuthScope.DeepSeekAsr },
+        )
     }
 
     fun saveHotwords(text: String) {
@@ -99,9 +126,8 @@ internal class CloudSettings(application: Application) : AndroidViewModel(applic
 
     fun clear(provider: CloudProvider) = persist(CloudSettingsStatus.Clearing, provider) { config ->
         val asr = config.core.asr
-        val slot = provider.accountSlot()
-        config.copy(core = config.core.copy(asr = asr.copy(accounts = asr.accounts - slot)),
-            accounts = config.accounts.filterNot { it.id == asr.accounts[slot] })
+        config.copy(core = config.core.copy(asr = asr.copy(accounts = asr.accounts - provider)),
+            accounts = config.accounts.filterNot { it.id == asr.accounts[provider] && it.scope !is AuthScope.Polish })
     }
 
     private fun persist(status: CloudSettingsStatus = CloudSettingsStatus.Saving, provider: CloudProvider? = null,
@@ -120,12 +146,12 @@ internal class CloudSettings(application: Application) : AndroidViewModel(applic
                 projectedAccounts = config.core.asr.accounts.mapValues { (_, id) -> config.account(id) }
                 mutableState.value = CloudSettingsState(config.cloudProfiles(),
                     if (status == CloudSettingsStatus.Clearing) CloudSettingsStatus.Ready else CloudSettingsStatus.Saved,
-                    actionProvider = provider)
+                    actionProvider = provider, deepSeekPolishAccount = config.deepSeekPolishAccount())
             }
         }
     }
 
-    /** No permission or microphone: tests a one-second silent stream, never sends to the desktop. */
+    /** Tests with one second of generated silence and never accesses the microphone. */
     fun test(provider: CloudProvider) {
         val snapshot = mutableState.value
         val config = snapshot.configFor(provider) ?: return
@@ -144,8 +170,6 @@ internal class CloudSettings(application: Application) : AndroidViewModel(applic
     }
 }
 
-internal fun CloudProvider.accountSlot() = if (this == CloudProvider.TencentGeneral) CloudProvider.Tencent else this
-
 internal fun AppConfig.cloudProfiles(): CloudProfiles {
     val asr = core.asr
     fun credentials(provider: CloudProvider) = account(asr.accounts[provider])?.asrCredentials()
@@ -153,7 +177,9 @@ internal fun AppConfig.cloudProfiles(): CloudProfiles {
         credentials(CloudProvider.Doubao) as? DoubaoCredentials,
         credentials(CloudProvider.Qwen) as? QwenCredentials,
         credentials(CloudProvider.Tencent) as? TencentCredentials,
-        lexicon.asrHotwords)
+        lexicon.asrHotwords,
+        credentials(CloudProvider.DeepSeek) as? DeepSeekCredentials,
+        account(asr.accounts[CloudProvider.DeepSeek])?.scope is AuthScope.Polish)
 }
 
 /** Exactly the source used by the service-check action; never accesses the microphone. */

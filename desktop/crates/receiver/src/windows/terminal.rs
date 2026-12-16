@@ -1,9 +1,9 @@
-//! Match a terminal surface using focus metadata only. Never sample the buffer.
+//! Bind a terminal using focus metadata. Never sample the terminal buffer.
 use super::{
     focus::{Native, ProbeResult, Rejection, Window, process_birth},
-    uia::Automation,
+    uia::{Automation, Element},
 };
-use crate::{input_action::Surface, windows_input::executable_path};
+use crate::{input_action::Surface, protocol::InputAction, windows_input::executable_path};
 use windows::Win32::{
     Foundation::HWND,
     UI::{
@@ -11,7 +11,7 @@ use windows::Win32::{
             IUIAutomationTextEditPattern, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
             UIA_TextControlTypeId, UIA_TextEditPatternId, UIA_WindowControlTypeId,
         },
-        WindowsAndMessaging::{GW_OWNER, GetClassNameW, GetWindow},
+        WindowsAndMessaging::{GW_OWNER, GetClassNameW, GetWindow, GetWindowTextW},
     },
 };
 
@@ -34,6 +34,7 @@ pub(super) fn terminal_class(class: &str) -> bool {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Binding {
     pub surface: Surface,
+    pub prefer_line: bool,
     native: Native,
     owner: (u32, u64),
     id: Vec<i32>,
@@ -66,7 +67,44 @@ fn host(exe: &str, class: &str) -> Option<Host> {
     }
 }
 
-pub(super) fn focused(client: &Automation, window: Window) -> ProbeResult<Option<Binding>> {
+// A title is only a suggestion for the confirmation sheet. It never grants
+// access to a terminal. Do not search paths or arbitrary substrings.
+fn codex_label(prefix: &str) -> bool {
+    let label = prefix.split_once(" - ").map_or(prefix, |(label, _)| label);
+    ["codex", "codex.exe", "codex cli"]
+        .iter()
+        .any(|name| label.eq_ignore_ascii_case(name))
+}
+
+fn prefer_line(host: &Host, exe: &str, window: Window, el: &Element<'_>) -> bool {
+    let matches = |title: &[u16]| {
+        let prefix =
+            zeroize::Zeroizing::new(String::from_utf16_lossy(&title[..title.len().min(19)]));
+        codex_label(&prefix)
+    };
+    match host {
+        Host::WindowsTerminal => {
+            // TermControlAutomationPeer::GetHelpTextCore returns this pane's
+            // title. The window caption or profile may describe a different pane.
+            // SAFETY: Only queried for a focused, password-checked TermControl.
+            unsafe { el.raw.CurrentHelpText() }.is_ok_and(|title| matches(&title))
+        }
+        Host::Console if exe == "codex.exe" => true,
+        Host::Console => {
+            let mut prefix = zeroize::Zeroizing::new([0u16; 20]);
+            // SAFETY: Foreign console root and bounded UTF-16 output buffer.
+            let n = unsafe { GetWindowTextW(HWND(window.0 as *mut _), &mut prefix[..]) };
+            matches(&prefix[..n.max(0) as usize])
+        }
+        Host::Embedded | Host::Standalone => false,
+    }
+}
+
+pub(super) fn focused(
+    client: &Automation,
+    window: Window,
+    action: InputAction,
+) -> ProbeResult<Option<Binding>> {
     let root = window_class(window.0);
     let path = executable_path(window.1).map_err(|_| Rejection::Changed)?;
     let exe = path
@@ -152,7 +190,7 @@ pub(super) fn focused(client: &Automation, window: Window) -> ProbeResult<Option
         _ => return Err(Rejection::NoInput),
     };
     // SAFETY: The presence of an active composition range is sufficient;
-    // do not even request one character from a terminal provider.
+    // never request text from the terminal's document or scrollback.
     unsafe {
         if let Ok(edit) = el
             .raw
@@ -163,10 +201,14 @@ pub(super) fn focused(client: &Automation, window: Window) -> ProbeResult<Option
         }
     }
     el.check_password()?;
+    let prefer_line = action == InputAction::Clear
+        && surface == Surface::Terminal
+        && prefer_line(&host, &exe, window, &el);
     if !el.still_focused() || capture()? != native {
         return Err(Rejection::Changed);
     }
     Ok(Some(Binding {
+        prefer_line,
         native,
         owner,
         id,
@@ -178,6 +220,24 @@ pub(super) fn focused(client: &Automation, window: Window) -> ProbeResult<Option
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn line_hint_requires_an_explicit_app_label() {
+        for caption in ["Codex", "codex.exe", "CODEX CLI - test", "codex - project"] {
+            assert!(codex_label(caption));
+        }
+        for caption in [
+            "",
+            "pwsh",
+            "cmd.exe",
+            "codex-project",
+            "C:\\src\\codex",
+            "file - Codex",
+            "⠋ test",
+        ] {
+            assert!(!codex_label(caption));
+        }
+    }
+
     #[test]
     fn standalone_requires_both_class_and_executable() {
         assert!(host("wezterm-gui.exe", "org.wezfurlong.wezterm") == Some(Host::Standalone));

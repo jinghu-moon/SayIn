@@ -152,6 +152,7 @@ internal enum class SettingsRoute(val parent: SettingsRoute?) {
     SendPolicy(Root),
     Draft(Root),
     Recognition(Root),
+    LocalModelDetails(Recognition),
     Cloud(Recognition),
     Hotwords(Recognition),
     Translation(Root),
@@ -200,6 +201,7 @@ internal fun SettingsHost(
 ) {
     var route by rememberSaveable { mutableStateOf(initialRoute) }
     var modelOrigin by rememberSaveable(initialRoute) { mutableStateOf<SettingsRoute?>(null) }
+    var recognitionDetailId by rememberSaveable { mutableStateOf<String?>(null) }
     var editedTranslationProvider by rememberSaveable { mutableStateOf(CloudTranslationProvider.Qwen) }
     var editedTranslationAccountId by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(initialRoute) { route = initialRoute }
@@ -392,9 +394,17 @@ internal fun SettingsHost(
                         onSelectCloud = cloudSettings::select,
                         onOpenHotwords = { route = SettingsRoute.Hotwords },
                         onOpenModels = { openModels(SettingsRoute.Recognition) },
+                        onOpenLocalModel = { model ->
+                            recognitionDetailId = model.id
+                            scrollStates.remove(SettingsRoute.LocalModelDetails)
+                            route = SettingsRoute.LocalModelDetails
+                        },
                         modifier = pageModifier,
                         offlineScroll = scrollFor(SettingsRoute.Recognition),
                         cloudScroll = cloudRecognitionScroll,
+                    )
+                    SettingsRoute.LocalModelDetails -> LocalRecognitionModelDetailsPage(
+                        session, recognitionDetailId, pageModifier, scrollFor(currentRoute),
                     )
                     SettingsRoute.Cloud -> CloudPage(cloudEditor, cloudSettings, cloudState,
                         onOpenHotwords = { route = SettingsRoute.Hotwords },
@@ -531,6 +541,7 @@ private fun SettingsRoute.titleRes(): Int = when (this) {
     SettingsRoute.SendPolicy -> R.string.settings_send_policy
     SettingsRoute.Draft -> R.string.settings_draft
     SettingsRoute.Recognition -> R.string.settings_voice_recognition
+    SettingsRoute.LocalModelDetails -> R.string.local_model_details
     SettingsRoute.Cloud -> R.string.settings_cloud_title
     SettingsRoute.Hotwords -> R.string.settings_hotwords_title
     SettingsRoute.Translation -> R.string.settings_translation

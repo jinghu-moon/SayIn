@@ -68,7 +68,8 @@ internal data class AppConfig(
                 CloudProvider.Doubao -> scope is AuthScope.Doubao
                 CloudProvider.Qwen -> scope is AuthScope.QwenAsr
                 CloudProvider.Tencent -> scope is AuthScope.TencentAsr
-                CloudProvider.TencentGeneral -> false
+                CloudProvider.DeepSeek -> scope.allowsDeepSeekAsr &&
+                    (scope == AuthScope.DeepSeekAsr || core.polish.profiles.any { it.accountId == id })
             })
         }
 

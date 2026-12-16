@@ -90,7 +90,7 @@ internal data class RecognitionState(
 internal class SpeechRecognition(
     context: Context,
     private val openAudio: (() -> PcmSource)? = null,
-    private val onLocalDraft: ((raw: String, normalized: String) -> Unit)? = null,
+    private val onLocalDraft: ((session: Long, engine: String, raw: String, normalized: String) -> Unit)? = null,
 ) : RecognitionEngine {
     private val application = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -102,7 +102,8 @@ internal class SpeechRecognition(
     @Volatile private var lastReadAtMillis = 0L
     private var generation = 0L
     private val modelLock = Mutex()
-    private var decoder: LocalSpeechDecoder? = null
+    private data class LoadedDecoder(val modelId: String, val decoder: LocalSpeechDecoder)
+    private var local: LoadedDecoder? = null
     private val punctuationLock = Mutex()
     private val punctuation = PunctuationRestorer(application)
     private val polish by lazy { FinalTextPolish.load(application.assets) }
@@ -133,7 +134,7 @@ internal class SpeechRecognition(
                             mutableModel.value = LocalModelPhase.Warming
                             loaded.warmUp()
                             ensureActive()
-                            decoder = loaded
+                            local = LoadedDecoder(artifact?.id ?: "x-asr-bundled", loaded)
                             if (loaded is XAsrDecoder) scope.launch(Dispatchers.Default) {
                                 punctuationLock.withLock { punctuation.prepare() }
                             }
@@ -157,8 +158,8 @@ internal class SpeechRecognition(
         preparation?.let { it.cancel(); it.join() }
         withContext(Dispatchers.Default) {
             modelLock.withLock {
-                decoder?.close()
-                decoder = null
+                local?.decoder?.close()
+                local = null
             }
         }
         mutableModel.value = LocalModelPhase.Unloaded
@@ -266,9 +267,15 @@ internal class SpeechRecognition(
                     fun publish(text: String) {
                         mutableState.update { it.withPreview(session, text) }
                     }
-                    val raw = if (cloud != null) {
-                        recognizeCloud(cloud, ::openMicrophone, ::listening, ::publish,
-                            costs = (application as? SayInApplication)?.cloudCosts).text
+                    val (localModelId, raw) = if (cloud != null) {
+                        null to recognizeCloud(cloud, ::openMicrophone, ::listening, ::publish,
+                            costs = (application as? SayInApplication)?.cloudCosts,
+                            canUploadRecording = {
+                                when (mutableState.value.end) {
+                                    RecordingEnd.Manual, RecordingEnd.Silence, RecordingEnd.Limit -> true
+                                    else -> false
+                                }
+                            }).text
                     } else coroutineScope {
                         val source = openMicrophone()
                         listening()
@@ -296,7 +303,10 @@ internal class SpeechRecognition(
                             }
                             check(ready == LocalModelPhase.Ready) { "Local model did not become ready" }
                             issue = RecognitionIssue.Recognition
-                            modelLock.withLock { checkNotNull(decoder).recognize(buffer, ::publish) }
+                            modelLock.withLock {
+                                val active = checkNotNull(local)
+                                active.modelId to active.decoder.recognize(buffer, ::publish)
+                            }
                         } finally {
                             source.requestStop()
                             capture.cancel()
@@ -308,8 +318,8 @@ internal class SpeechRecognition(
                         null, RecordingEnd.NoSpeech, RecordingEnd.CaptureStalled -> ""
                         else -> {
                             val normalized = polish.apply(raw, sessionHotwords, cloud = cloudSession)
-                            if (cloudSession) normalized else {
-                                onLocalDraft?.invoke(raw, normalized)
+                            if (localModelId == null) normalized else {
+                                onLocalDraft?.invoke(session, localModelId, raw, normalized)
                                 punctuate(normalized)
                             }
                         }
@@ -400,7 +410,7 @@ internal class SpeechRecognition(
         preparation?.cancel()
         // The mutex waits for in-flight native inference before releasing its weights.
         scope.launch(NonCancellable + Dispatchers.Default) {
-            modelLock.withLock { decoder?.close(); decoder = null }
+            modelLock.withLock { local?.decoder?.close(); local = null }
             punctuationLock.withLock { punctuation.close() }
         }
         scope.cancel()

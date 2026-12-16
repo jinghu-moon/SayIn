@@ -34,7 +34,9 @@ pub struct Inspection {
 
 pub struct ActionPlan {
     pub id: String,
-    pub application: String,
+    /// Only a fine-grained terminal clear has a second, mutually exclusive choice.
+    pub alternate_id: Option<String>,
+    pub application: crate::application_icon::ApplicationDisplay,
     pub surface: Surface,
     pub method: Method,
     pub availability: Availability,
@@ -48,6 +50,7 @@ pub enum Method {
     KeyboardClear,
     Enter,
     TerminalEscape,
+    TerminalLine,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -64,6 +67,7 @@ pub enum Surface {
 pub enum Availability {
     Ready,
     ConfirmRequired,
+    ConfirmImeUncertain,
 }
 impl Method {
     pub(crate) fn key(self) -> &'static str {
@@ -73,6 +77,7 @@ impl Method {
             Self::KeyboardClear => "keyboard_clear",
             Self::Enter => "enter",
             Self::TerminalEscape => "terminal_escape",
+            Self::TerminalLine => "terminal_line",
         }
     }
 }

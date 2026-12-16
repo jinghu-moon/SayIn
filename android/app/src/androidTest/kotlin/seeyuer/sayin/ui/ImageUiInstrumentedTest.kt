@@ -22,12 +22,17 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import java.io.ByteArrayOutputStream
 import java.io.FileInputStream
 import java.util.UUID
+import android.content.ContentUris
+import android.content.ContentValues
 import android.graphics.Bitmap
+import android.graphics.Color
+import android.os.Build
 import android.os.SystemClock
 import android.content.res.Configuration
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.LocaleList
+import android.provider.MediaStore
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
@@ -363,6 +368,108 @@ class ImageUiInstrumentedTest {
         assertEquals(image,state.imageDraft!!.image)
     }
 
+    @Test fun recentImageUpdatesWhenAnotherImageIsPublishedWhileOpen() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            android.Manifest.permission.READ_MEDIA_IMAGES
+        } else android.Manifest.permission.READ_EXTERNAL_STORAGE
+        instrumentation.uiAutomation.grantRuntimePermission(context.packageName, permission)
+        val resolver = context.contentResolver
+        val fixtures = mutableListOf<Uri>()
+        fun publishImage(color: Int): Uri {
+            val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val uri = checkNotNull(resolver.insert(collection, ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, "sayin-test-${UUID.randomUUID()}.png")
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }))
+            fixtures.add(uri)
+            val bitmap = Bitmap.createBitmap(48, 64, Bitmap.Config.ARGB_8888)
+            try {
+                bitmap.eraseColor(color)
+                checkNotNull(resolver.openOutputStream(uri)).use { stream ->
+                    assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream))
+                }
+            } finally {
+                bitmap.recycle()
+            }
+            assertEquals(1, resolver.update(uri, ContentValues().apply {
+                put(MediaStore.Images.Media.IS_PENDING, 0)
+            }, null, null))
+            return uri
+        }
+
+        try {
+            publishImage(Color.RED)
+            val firstPublishedSecond = System.currentTimeMillis() / 1_000
+            var selected: Uri? = null
+            compose.setContent {
+                SayInTheme {
+                    Scaffold {
+                        ImageInputSheet(true, ClientState(), true, {}, { _, _, _ -> }, {},
+                            onChangeSelection = { _, change -> selected = (change as ImageSelectionChange.Add).images.single() },
+                        )
+                    }
+                }
+            }
+            val recentCard = compose.onNodeWithTag("image-source-recent")
+            fun awaitThumbnail(color: Int) {
+                compose.waitUntil(5_000) {
+                    if (!recentCard.isDisplayed()) return@waitUntil false
+                    val thumbnail = recentCard.captureToImage().asAndroidBitmap()
+                    thumbnail.getPixel(thumbnail.width / 2, thumbnail.height / 2) == color
+                }
+            }
+            awaitThumbnail(Color.RED)
+            compose.waitUntil(5_000) { System.currentTimeMillis() / 1_000 > firstPublishedSecond }
+            val latest = publishImage(Color.BLUE)
+            compose.waitUntil(5_000) {
+                latestImage(context)?.let(ContentUris::parseId) == ContentUris.parseId(latest)
+            }
+            awaitThumbnail(Color.BLUE)
+            recentCard.performClick()
+            compose.runOnIdle { assertEquals(ContentUris.parseId(latest), ContentUris.parseId(checkNotNull(selected))) }
+        } finally {
+            fixtures.forEach { resolver.delete(it, null, null) }
+        }
+    }
+
+    @Test fun recentPortraitAndLandscapeKeepTheSameSourceCardBounds() {
+        val portrait = Bitmap.createBitmap(40, 100, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
+        val landscape = Bitmap.createBitmap(100, 40, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }
+        var recent by mutableStateOf(portrait.asImageBitmap())
+        compose.setContent {
+            SayInTheme {
+                ImageSourceLayout(recent, showRecent = true, enabled = true, onChoose = {}, onRecent = {})
+            }
+        }
+        val recentCard = compose.onNodeWithTag("image-source-recent")
+        val albumCard = compose.onNodeWithTag("image-source-album")
+        val portraitBounds = recentCard.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val albumBounds = albumCard.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals(portraitBounds.width, albumBounds.width, 1f)
+        assertEquals(portraitBounds.height, albumBounds.height, 1f)
+        assertEquals(portraitBounds.top, albumBounds.top, 1f)
+        fun assertBackdrop(label: String, pixel: Int, imageChannel: (Int) -> Int) {
+            val tint = imageChannel(pixel)
+            assertTrue(label, tint in 1..254 && tint > Color.green(pixel) * 2)
+        }
+        val portraitCard = recentCard.captureToImage().asAndroidBitmap()
+        assertEquals(Color.RED, portraitCard.getPixel(portraitCard.width / 2, portraitCard.height / 2))
+        assertBackdrop("Portrait left margin uses the image", portraitCard.getPixel(2, portraitCard.height / 2), Color::red)
+        assertBackdrop("Portrait right margin uses the image",
+            portraitCard.getPixel(portraitCard.width - 3, portraitCard.height / 2), Color::red)
+
+        compose.runOnIdle { recent = landscape.asImageBitmap() }
+        assertEquals(portraitBounds, recentCard.fetchSemanticsNode().boundsInRoot)
+        assertEquals(albumBounds, albumCard.fetchSemanticsNode().boundsInRoot)
+        val landscapeCard = recentCard.captureToImage().asAndroidBitmap()
+        assertEquals(Color.BLUE, landscapeCard.getPixel(landscapeCard.width / 2, landscapeCard.height / 2))
+        assertBackdrop("Landscape top margin uses the image", landscapeCard.getPixel(landscapeCard.width / 2, 2), Color::blue)
+        assertBackdrop("Landscape bottom margin uses the image",
+            landscapeCard.getPixel(landscapeCard.width / 2, landscapeCard.height - 3), Color::blue)
+    }
+
     @Test fun batchPreviewSwipesAcrossRatiosWithoutChangingSendOrder() {
         fun png(width: Int, height: Int): ByteArray {
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -410,15 +517,19 @@ class ImageUiInstrumentedTest {
                 }
             }
 
-            compose.onNodeWithTag("image-preview-side-by-side").assertIsDisplayed()
-            compose.onNodeWithText(context.getString(R.string.image_preview_position, 1, 2)).assertExists()
-            compose.onNodeWithTag("image-preview-pager").performTouchInput { swipeLeft() }
+            val pager = compose.onNodeWithTag("image-preview-pager")
+            val actions = compose.onNodeWithTag("image-preview-actions")
+            compose.onNodeWithTag("image-review-card").assertIsDisplayed()
+            compose.onNodeWithTag("image-thumbnail-1").assertIsSelected()
+            val stageBounds = pager.fetchSemanticsNode().boundsInRoot
+            val actionBounds = actions.fetchSemanticsNode().boundsInRoot
+            pager.performTouchInput { swipeLeft() }
             val dimensions = context.getString(R.string.image_dimensions, 320, 180)
             compose.waitUntil(5_000) { compose.onAllNodesWithText(dimensions).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithTag("image-preview-stacked").assertIsDisplayed()
-            compose.onNodeWithText(context.getString(R.string.image_preview_position, 2, 2)).assertExists()
-            compose.onNode(hasTestTag("image-preview-open") and hasAnyAncestor(hasTestTag("image-preview-stacked")))
-                .assertIsDisplayed().performClick()
+            compose.onNodeWithTag("image-thumbnail-2").assertIsSelected()
+            assertEquals(stageBounds, pager.fetchSemanticsNode().boundsInRoot)
+            assertEquals(actionBounds, actions.fetchSemanticsNode().boundsInRoot)
+            compose.onNodeWithTag("image-preview-open").assertIsDisplayed().performClick()
             compose.onNodeWithTag("image-preview-dialog").assertIsDisplayed()
             compose.onAllNodesWithContentDescription(context.getString(R.string.image_close))
                 .filterToOne(hasAnyAncestor(hasTestTag("image-preview-dialog"))).performClick()
@@ -432,7 +543,7 @@ class ImageUiInstrumentedTest {
                 )
             }
             compose.onNodeWithTag("image-preview-pager").assertDoesNotExist()
-            compose.onNodeWithTag("image-preview-side-by-side").assertIsDisplayed()
+            compose.onNodeWithTag("image-review-card").assertIsDisplayed()
             compose.onNodeWithTag("image-upload-progress").assertExists()
             compose.onNodeWithText(context.getString(R.string.image_batch_stop)).assertIsDisplayed().performClick()
             assertTrue(cancelled)
@@ -480,8 +591,7 @@ class ImageUiInstrumentedTest {
         for (page in 2..10) {
             pager.performTouchInput { swipe(Offset(width * .25f, center.y), Offset(width * .84f, center.y), 380) }
             compose.runOnIdle { assertEquals("RTL page after swiping", page.toLong(), selection.selectedId) }
-            val position = context.getString(R.string.image_preview_position, page, items.size)
-            compose.onNodeWithText(position).assertExists()
+            compose.onNodeWithTag("image-thumbnail-$page").assertIsSelected()
             compose.onNodeWithTag("image-input").assertIsDisplayed()
         }
         compose.runOnIdle { assertEquals(10L, selection.selectedId); assertEquals(items, selection.items) }

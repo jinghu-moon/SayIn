@@ -43,14 +43,14 @@ class UnifiedSpeakInstrumentedTest {
 
     @Before fun resetConfiguration() = resetIsolatedConfiguration()
 
-    private fun mount(initial: TextFieldValue = TextFieldValue()) {
+    private fun mount(initial: TextFieldValue = TextFieldValue(), capture: PunctuationInputCapture? = null) {
         compose.setContent {
             val context = remember { object : ContextWrapper(compose.activity) {
                 override fun getSharedPreferences(name: String, mode: Int) = super.getSharedPreferences("unified-test-$name", mode)
             }.also { it.getSharedPreferences("presentation", 0).edit().clear().commit() } }
             val retained = remember {
                 engine = FakeRecognition()
-                SpeakSession(context, initial, recognition = engine).also { it.selectSource(SpeakInputSource.Local); session = it; it.onSendReady = { _, _ -> sends++ } }
+                SpeakSession(context, initial, capture = capture, recognition = engine).also { it.selectSource(SpeakInputSource.Local); session = it; it.onSendReady = { _, _ -> sends++ } }
             }
             DisposableEffect(retained) { onDispose { retained.close() } }
             val phrases = rememberTestPhraseLibrary()
@@ -265,7 +265,11 @@ class UnifiedSpeakInstrumentedTest {
     }
 
     @Test fun explicitFinishSubmitsToTheOriginalScopeAfterFinal() {
-        mount()
+        val directory = java.nio.file.Files.createTempDirectory(compose.activity.cacheDir.toPath(), "capture").toFile()
+        val capture = PunctuationInputCapture(directory) { it.run() }
+        val sent = File(directory, PunctuationInputCapture.SENT)
+        File(directory, PunctuationInputCapture.FLAG).createNewFile()
+        mount(capture = capture)
         listen("preview")
         compose.runOnIdle {
             val expected = session.receiver.receptionScope
@@ -277,9 +281,42 @@ class UnifiedSpeakInstrumentedTest {
             }
             session.finishRecording(andSend = true)
             assertEquals(0, sends)
+            capture.record(engine.state.value.session, "x-asr", "original computer", "original computer")
             engine.emit(RecognitionPhase.Idle, "original computer", finished = true)
         }
-        compose.runOnIdle { assertEquals(1, sends) }
+        compose.runOnIdle {
+            assertEquals(1, sends)
+            assertTrue(session.markSubmitted())
+            val item = OutboxItem(session.draftId, "host", "device", "target", null, 0, "held", "1", null, 1L)
+            session.updateReceiver(ready().copy(history = listOf(item)))
+            assertFalse(sent.exists())
+            val injected = ready().copy(history = listOf(item.copy(state = "injected")))
+            session.updateReceiver(injected)
+            session.updateReceiver(injected)
+            assertEquals("original computer", org.json.JSONObject(sent.readLines().single()).getString("sent"))
+        }
+        listen("next")
+        capture.record(engine.state.value.session, "x-asr", "next", "next")
+        finish("next")
+        compose.runOnIdle {
+            session.changeDraft(TextFieldValue("next?"))
+            assertTrue(session.markSubmitted())
+            val item = OutboxItem(session.draftId, "host", "device", "target", null, 0, "injected", "2", null, 2L)
+            session.updateReceiver(ready().copy(history = listOf(item)))
+            assertEquals(listOf("original computer", "next?"), sent.readLines().map { org.json.JSONObject(it).getString("sent") })
+        }
+        listen("discard")
+        capture.record(engine.state.value.session, "x-asr", "discard", "discard")
+        finish("discard")
+        compose.runOnIdle {
+            session.clearDraft()
+            session.changeDraft(TextFieldValue("unrelated keyboard text"))
+            assertTrue(session.markSubmitted())
+            val item = OutboxItem(session.draftId, "host", "device", "target", null, 0, "injected", "3", null, 3L)
+            session.updateReceiver(ready().copy(history = listOf(item)))
+            assertEquals(2, sent.readLines().size)
+        }
+        directory.deleteRecursively()
     }
 
     @Test fun switchingComputersRevokesRecordingAuthorizationEvenIfTheTargetReturns() {

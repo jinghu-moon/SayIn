@@ -15,6 +15,7 @@ import kotlinx.coroutines.ensureActive
 import seeyuer.sayin.translation.copyVerifiedModelFile
 
 internal enum class ModelImportMode { Copy, Reference }
+internal data class ImportedModelLocation(val mode: ModelImportMode, val directory: File?)
 internal class ModelReferenceException : IOException()
 
 internal data class ModelCandidate(
@@ -44,6 +45,12 @@ internal class LocalModelStorage(context: Context, private val catalog: LocalMod
     }
 
     fun isReference(model: LocalModel): Boolean = referenceManifest(model).isFile
+
+    fun importedLocation(model: LocalModel): ImportedModelLocation = if (isReference(model)) {
+        ImportedModelLocation(ModelImportMode.Reference, referenceSource(model))
+    } else {
+        ImportedModelLocation(ModelImportMode.Copy, File(root, model.id).takeIf(File::isDirectory))
+    }
 
     fun installed(): Map<String, Long> = buildMap {
         catalog.all.forEach { model ->

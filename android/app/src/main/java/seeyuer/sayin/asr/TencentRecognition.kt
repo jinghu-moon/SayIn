@@ -11,8 +11,9 @@ import okhttp3.Request
 import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
 
-internal class TencentRecognition(private val model: String) {
+internal class TencentRecognition {
     companion object {
+        const val MODEL = "Hy-ASR-3.0-preview"
         private const val HOST = "asr.cloud.tencent.com"
     }
 
@@ -33,7 +34,7 @@ internal class TencentRecognition(private val model: String) {
     ): Request {
         val path = "/asr/v2/${credentials.appId}"
         val params = sortedMapOf(
-            "engine_model_type" to model,
+            "engine_model_type" to MODEL,
             "expired" to (timestamp + 300).toString(),
             "filter_empty_result" to "0",
             "needvad" to "1",

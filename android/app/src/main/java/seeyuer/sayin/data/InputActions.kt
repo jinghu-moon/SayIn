@@ -20,7 +20,14 @@ internal enum class InputSurface(val wire: String) {
 }
 
 internal enum class InputMethod(val wire: String) {
-    Native("native_replace"), Selection("selection_delete"), Keyboard("keyboard_clear"), Enter("enter"), Escape("terminal_escape")
+    Native("native_replace"), Selection("selection_delete"), Keyboard("keyboard_clear"), Enter("enter"),
+    Escape("terminal_escape"), TerminalLine("terminal_line");
+
+    val otherTerminalClear get() = when (this) {
+        Escape -> TerminalLine
+        TerminalLine -> Escape
+        else -> null
+    }
 }
 
 internal data class InputRequest(
@@ -32,11 +39,18 @@ internal sealed interface InputState {
     sealed interface Dialog : InputState { val request: InputRequest }
     data class Inspecting(override val request: InputRequest) : Dialog
     data class Confirming(
-        override val request: InputRequest, val id: String, val application: String,
-        val surface: InputSurface, val method: InputMethod, val card: InputCard,
+        override val request: InputRequest, val id: String, val application: ForegroundApplication,
+        val surface: InputSurface, val method: InputMethod, val card: InputCard, val reviewComposition: Boolean = false,
+        val alternateId: String? = null,
     ) : Dialog {
-        val required get() = surface.terminal || method == InputMethod.Keyboard
+        val required get() = reviewComposition || surface.terminal || method == InputMethod.Keyboard
         val direct get() = !required && request.skip && !request.preview
+
+        fun choice(alternate: Boolean): Confirming? {
+            if (!alternate) return this
+            if (surface != InputSurface.Terminal || request.action != DesktopInputAction.Clear) return null
+            return copy(id = alternateId ?: return null, method = method.otherTerminalClear ?: return null, alternateId = id)
+        }
     }
     data class Blocked(
         override val request: InputRequest, val reason: String, val card: InputCard = InputCard.Unavailable,
@@ -101,12 +115,28 @@ internal fun InputRequest.inspected(frame: JSONObject): InputState.Dialog {
     val method = InputMethod.entries.single { it.wire == frame.getString("method") }
     require((action == DesktopInputAction.Submit) == (method == InputMethod.Enter))
     require(surface != InputSurface.Window || method == InputMethod.Enter)
-    require((method == InputMethod.Escape) == (surface.terminal && action == DesktopInputAction.Clear))
+    val terminalClear = surface == InputSurface.Terminal && action == DesktopInputAction.Clear
+    require((method.otherTerminalClear != null) == terminalClear)
+    val id = validId(frame.getString("id"))
+    val alternateId = if (frame.has("alternate_id")) {
+        require(terminalClear)
+        validId(frame.getString("alternate_id")).also { require(it != id) }
+    } else null
     require(!surface.terminal || card == InputCard.Unavailable)
     val app = frame.getString("application")
     require(app.isNotBlank() && app.codePointCount(0, app.length) <= 96 && app.none(Char::isISOControl))
-    val plan = InputState.Confirming(this, validId(frame.getString("id")), app, surface, method, card)
-    require(availability == if (plan.required) "confirm_required" else "ready")
+    // Never borrow the live foreground icon. It can arrive later, expire or
+    // refer to a different executable with the same display name.
+    val display = checkNotNull(ForegroundApplication.from(
+        ForegroundApplicationHint(name = app, iconWebp = frame.opt("icon_webp") as? String)
+    ))
+    val plan = InputState.Confirming(this, id, display, surface, method, card,
+        reviewComposition = availability == "confirm_ime_uncertain", alternateId = alternateId)
+    when {
+        plan.reviewComposition -> require(!surface.terminal && (method == InputMethod.Selection || method == InputMethod.Enter))
+        plan.required -> require(availability == "confirm_required")
+        else -> require(availability == "ready")
+    }
     return plan
 }
 

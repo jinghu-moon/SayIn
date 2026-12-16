@@ -1,16 +1,20 @@
 package seeyuer.sayin.asr
 
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNames
 
 @Serializable
 internal enum class DoubaoAuth { AppKey, AppIdToken }
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
-internal enum class CloudProvider(val tencentModel: String? = null) {
+internal enum class CloudProvider {
     Doubao,
     Qwen,
-    Tencent("Hy-ASR-3.0-preview"),
-    TencentGeneral("16k_zh"),
+    // An existing selection used the same Tencent account. Persist only the Hunyuan option.
+    @JsonNames("TencentGeneral") Tencent,
+    DeepSeek,
 }
 
 internal sealed interface CloudCredentials {
@@ -41,6 +45,15 @@ internal class QwenCredentials(val apiKey: String, val workspaceId: String) : Cl
     }
 }
 
+internal class DeepSeekCredentials(val apiKey: String) : CloudCredentials {
+    override val provider = CloudProvider.DeepSeek
+    init { require(credential(apiKey)) }
+
+    companion object {
+        fun fromSharedKey(apiKey: String) = if (credential(apiKey)) DeepSeekCredentials(apiKey) else null
+    }
+}
+
 private fun credential(value: String) = value.isNotEmpty() && value.length <= 4096 && value.all { it.code in 33..126 }
 
 internal class TencentCredentials(val appId: String, val secretId: String, val secretKey: String) : CloudCredentials {
@@ -57,13 +70,10 @@ internal class TencentCredentials(val appId: String, val secretId: String, val s
 internal class CloudConfiguration(
     val credentials: CloudCredentials,
     hotwords: List<String>,
-    val provider: CloudProvider = credentials.provider,
 ) {
+    val provider: CloudProvider get() = credentials.provider
     val hotwords = hotwords.toList()
-    init {
-        require(provider == credentials.provider || (credentials is TencentCredentials && provider.tencentModel != null))
-        validateHotwords(this.hotwords)
-    }
+    init { validateHotwords(this.hotwords) }
 }
 
 internal data class CloudProfiles(
@@ -72,6 +82,8 @@ internal data class CloudProfiles(
     val qwen: QwenCredentials? = null,
     val tencent: TencentCredentials? = null,
     val hotwords: List<String> = emptyList(),
+    val deepSeek: DeepSeekCredentials? = null,
+    val deepSeekUsesPolishKey: Boolean = false,
 ) {
     init { validateHotwords(hotwords) }
     val credentials: CloudCredentials? get() = credentialsFor(selected)
@@ -79,7 +91,8 @@ internal data class CloudProfiles(
     fun credentialsFor(provider: CloudProvider): CloudCredentials? = when (provider) {
         CloudProvider.Doubao -> doubao
         CloudProvider.Qwen -> qwen
-        CloudProvider.Tencent, CloudProvider.TencentGeneral -> tencent
+        CloudProvider.Tencent -> tencent
+        CloudProvider.DeepSeek -> deepSeek
     }
 }
 

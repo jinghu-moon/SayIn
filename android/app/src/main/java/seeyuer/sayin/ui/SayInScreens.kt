@@ -4,7 +4,6 @@ import seeyuer.sayin.config.configForDisplay
 import seeyuer.sayin.config.updateCore
 import seeyuer.sayin.config.userConfiguration
 
-import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.background
@@ -19,12 +18,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.onSizeChanged
 import seeyuer.miuix.theme.YuePalette
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.painterResource
@@ -50,12 +51,19 @@ import seeyuer.sayin.data.ImageSelectionChange
 import seeyuer.sayin.data.ReceptionScope
 import seeyuer.sayin.designsystem.icon.SayInIcon
 import seeyuer.miuix.component.slideBetweenPages
+import seeyuer.miuix.component.LocalToastHostState
+import seeyuer.miuix.component.ToastData
+import seeyuer.miuix.component.ToastHost
+import seeyuer.miuix.component.ToastPosition
+import seeyuer.miuix.component.ToastTone
+import seeyuer.miuix.component.rememberToastHostState
 import seeyuer.sayin.ui.settings.SettingsHost
 import seeyuer.sayin.ui.settings.SettingsRoute
 import seeyuer.sayin.ui.settings.ConfigurationRecovery
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
+import top.yukonga.miuix.kmp.utils.MiuixPopupUtils.Companion.MiuixPopupHost
 import java.text.DateFormat
 import java.util.Date
 
@@ -99,6 +107,7 @@ internal fun SayInContent(
     onSendSelection: (() -> Unit)? = null,
     inputRepository: seeyuer.sayin.data.SayInRepository? = null,
 ) {
+    val toasts = rememberToastHostState()
     var pageName by rememberSaveable { mutableStateOf(MobilePage.Speak.name) }
     val page = MobilePage.valueOf(pageName)
     fun goTo(target: MobilePage) {
@@ -112,6 +121,9 @@ internal fun SayInContent(
     var imageSheetVisible by remember { mutableStateOf(false) }
     LaunchedEffect(showImage) { if (showImage) imageSheetVisible = true }
     var settingsSubpage by remember { mutableStateOf(false) }
+    var historyDetailOpen by remember { mutableStateOf(false) }
+    var navigationHeight by remember { mutableIntStateOf(0) }
+    var speakControlsHeight by remember { mutableStateOf(0.dp) }
     var settingsEntry by remember { mutableStateOf(SettingsRoute.Root) }
     fun openSettingsPage(route: SettingsRoute) {
         if (quick) {
@@ -148,6 +160,8 @@ internal fun SayInContent(
     }
     var handledShare by rememberSaveable { mutableIntStateOf(-1) }
     var pendingShareText by remember { mutableStateOf<String?>(null) }
+    val shareLocked = stringResource(R.string.share_text_locked)
+    val shareLoaded = stringResource(R.string.share_text_loaded)
     LaunchedEffect(sharedText, shareVersion) {
         if (shareVersion == handledShare) return@LaunchedEffect
         val text = sharedText?.trim()?.takeIf { it.isNotEmpty() } ?: return@LaunchedEffect
@@ -160,11 +174,11 @@ internal fun SayInContent(
         pageName = MobilePage.Speak.name
         when {
             session.requestLocked || session.busy || session.draftRestoring ->
-                Toast.makeText(context, R.string.share_text_locked, Toast.LENGTH_SHORT).show()
+                toasts.show(ToastData(shareLocked, ToastTone.Warning, dedupeKey = "share-locked"))
             session.draft.text.isBlank() -> {
                 // A share is explicit text import, not a voice final: it is not eligible for auto-send.
                 session.changeDraft(TextFieldValue(text, TextRange(text.length)))
-                Toast.makeText(context, R.string.share_text_loaded, Toast.LENGTH_SHORT).show()
+                toasts.show(ToastData(shareLoaded, ToastTone.Success, dedupeKey = "share-loaded"))
             }
             else -> pendingShareText = text
         }
@@ -174,16 +188,42 @@ internal fun SayInContent(
     val view = LocalView.current
     // Read the raw IME inset before the Scaffold's imePadding consumes it: the input-assist sheet
     // renders in an overlay window that receives no IME insets of its own.
-    val imeBottom = with(LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp() }
+    val density = LocalDensity.current
+    val imeBottom = with(density) { WindowInsets.ime.getBottom(this).toDp() }
+    val safeTop = if (quick) 0.dp else with(density) { WindowInsets.safeDrawing.getTop(this).toDp() }
+    val navigationBottom = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
+    val showNavigation = !quick && !settingsSubpage
+    val toastAtTop = (page == MobilePage.History && historyDetailOpen) ||
+        (page == MobilePage.Settings && settingsSubpage)
+    val toastObscured = showConnection || pendingReplacement != null || imageSheetVisible || pendingShareText != null
     DisposableEffect(view, keepAwake) {
         val previous = view.keepScreenOn
         view.keepScreenOn = keepAwake
         onDispose { view.keepScreenOn = previous }
     }
-    Scaffold(
+    CompositionLocalProvider(LocalToastHostState provides toasts) { Scaffold(
         modifier = Modifier.fillMaxSize(),
         // A constant background keeps the canvas stable while pages slide; each page paints itself.
         containerColor = MiuixTheme.colorScheme.background,
+        popupHost = {
+            Box {
+                Box { MiuixPopupHost() }
+                val bottomBar = if (showNavigation) with(density) { navigationHeight.toDp() } else navigationBottom
+                val controls = if (page == MobilePage.Speak) speakControlsHeight else 0.dp
+                // History details keep their own bottom actions while copy feedback is visible.
+                val aboveSheet = toastAtTop && !toastObscured
+                ToastHost(
+                    toasts,
+                    Modifier.zIndex(if (aboveSheet) 1f else -1f).testTag("sayin-toast-host"),
+                    position = if (toastAtTop) ToastPosition.Top else ToastPosition.Bottom,
+                    active = !toastObscured,
+                    contentPadding = PaddingValues(
+                        top = safeTop + 8.dp,
+                        bottom = maxOf(imeBottom, navigationBottom, bottomBar) + controls + 8.dp,
+                    ),
+                )
+            }
+        },
         topBar = {
             // Same status-bar spacer on every page and while the IME is open: the bar itself lives
             // inside each page, so its height never changes and typing cannot push it away.
@@ -195,9 +235,9 @@ internal fun SayInContent(
         bottomBar = {
             // Keep the bar composed at the window bottom. The IME window slides over it instead of
             // the layout removing it, so the page never has to jump to make room.
-            if (!quick && !settingsSubpage) {
+            if (showNavigation) {
                 val navigationLine = if (MiuixTheme.colorScheme.background == YuePalette.Neutral100) YuePalette.Neutral200 else YuePalette.Neutral850
-                Row(Modifier.fillMaxWidth().background(MiuixTheme.colorScheme.background)
+                Row(Modifier.fillMaxWidth().onSizeChanged { navigationHeight = it.height }.background(MiuixTheme.colorScheme.background)
                     .drawBehind { drawLine(navigationLine, androidx.compose.ui.geometry.Offset.Zero, androidx.compose.ui.geometry.Offset(size.width, 0f), 1.dp.toPx()) }
                     .navigationBarsPadding().padding(top = 6.dp, bottom = 8.dp)) {
                     MobilePage.entries.forEach { item ->
@@ -240,12 +280,14 @@ internal fun SayInContent(
                         onImage = { session.cancelAutoSend(); showImage = true },
                         quick = quick, onExpand = { onExpand(null) }, onDismiss = onDismiss,
                         onRequestAction = onHistoryAction, pageActive = currentPage == page,
+                        onControlsHeight = { speakControlsHeight = it },
                         openPhrases = openPhrases, onPhrasesOpened = { openPhrases = false })
                     MobilePage.History -> Box(Modifier.fillMaxSize().background(MiuixTheme.colorScheme.surface),
                         contentAlignment = Alignment.TopCenter) {
                         Box(Modifier.widthIn(max = 1000.dp).fillMaxSize().testTag("page-History")) {
                             MobileHistoryPage(state, onHistoryAction, loadHistoryImage,
-                                onHideHistory = onHideHistory, onCleanupHistory = onCleanupHistory)
+                                onHideHistory = onHideHistory, onCleanupHistory = onCleanupHistory,
+                                onDetailVisibility = { historyDetailOpen = it })
                         }
                     }
                     MobilePage.Connection -> Column(Modifier.fillMaxSize().background(MiuixTheme.colorScheme.surface)) {
@@ -352,7 +394,7 @@ internal fun SayInContent(
                 }
             }
         }
-    }
+    } }
 }
 
 @Composable

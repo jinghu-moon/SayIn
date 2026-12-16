@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -19,6 +20,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iconkit.core.KitIcons
@@ -27,7 +30,9 @@ import com.iconkit.lobe.Hunyuan
 import com.iconkit.lobe.Lobe
 import seeyuer.sayin.R
 import seeyuer.sayin.asr.CloudIssue
+import seeyuer.sayin.asr.CloudPrice
 import seeyuer.sayin.asr.CloudProvider
+import seeyuer.sayin.asr.CloudRate
 import seeyuer.sayin.asr.CloudSettingsState
 import seeyuer.sayin.asr.CloudSettingsStatus
 import seeyuer.sayin.asr.LocalSilence
@@ -38,11 +43,16 @@ import seeyuer.sayin.models.LocalModel
 import seeyuer.sayin.models.ModelCategory
 import seeyuer.sayin.ui.SpeakInputSource
 import seeyuer.sayin.ui.SpeakSession
+import seeyuer.sayin.ui.activeTitleRes
 import seeyuer.sayin.ui.titleRes
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import java.math.BigDecimal
+
+/** Active engine card: SayIn brand blue with lightweight capsule details. */
+private val ActiveProviderTop = Color(0xFF1F75DB)
 
 @Composable
 internal fun RecognitionPage(
@@ -52,6 +62,7 @@ internal fun RecognitionPage(
     onSelectCloud: (CloudProvider) -> Unit,
     onOpenHotwords: () -> Unit,
     onOpenModels: () -> Unit,
+    onOpenLocalModel: (LocalModel) -> Unit,
     modifier: Modifier,
     offlineScroll: ScrollState,
     cloudScroll: ScrollState,
@@ -94,7 +105,7 @@ internal fun RecognitionPage(
             if (cloud) {
                 CloudServiceList(cloudState, canChangeEngine, onOpenCloud, onSelectCloud)
             } else {
-                OfflineModelList(session, ModelCategory.Recognition, onOpenModels)
+                OfflineModelList(session, ModelCategory.Recognition, onOpenModels, onOpenLocalModel)
             }
             RecognitionBehavior(session, cloudState, onOpenHotwords)
             RecognitionNote(SayInIcon.InfoCircle, stringResource(R.string.settings_recognition_short_note))
@@ -103,14 +114,19 @@ internal fun RecognitionPage(
 }
 
 @Composable
-internal fun OfflineModelList(session: SpeakSession, category: ModelCategory, openManagement: () -> Unit) {
+internal fun OfflineModelList(
+    session: SpeakSession,
+    category: ModelCategory,
+    openManagement: () -> Unit,
+    openDetails: ((LocalModel) -> Unit)? = null,
+) {
     val models = session.localModels
     val selected = session.selectedLocalModel(category)
     val installed = models.catalog.entries(category).filter { it.id in models.installed || it.id == selected?.id }
     val others = installed.filter { it.id != selected?.id }
     val icon = category.icon
     if (selected != null) {
-        ActiveLocalModelCard(selected, selected.id == models.catalog.recommendedId(category))
+        ActiveLocalModelCard(selected, selected.id == models.catalog.recommendedId(category), openDetails)
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (others.isNotEmpty()) RecognitionSectionLabel(R.string.recognition_other_models)
@@ -182,6 +198,9 @@ internal fun CloudServiceList(
             }
         },
         title = { it.titleRes() },
+        activeTitle = { it.activeTitleRes() },
+        activeDescription = { it.descriptionRes() },
+        activeContent = { provider -> CloudProviderInfo(provider) },
         logo = { ProviderLogo(it, Modifier.size(36.dp)) },
         busy = state.busy,
         canSelect = canSelect,
@@ -190,6 +209,9 @@ internal fun CloudServiceList(
         tagPrefix = "cloud",
         onOpen = onOpen,
         onSelect = onSelect,
+        watermark = { it.watermark },
+        watermarkAlpha = .12f,
+        activeButtonMinHeight = 40.dp,
     )
 }
 
@@ -199,6 +221,9 @@ internal fun <T : Enum<T>> CloudServiceCards(
     current: T?,
     status: (T) -> Int,
     title: (T) -> Int,
+    activeTitle: (T) -> Int = title,
+    activeDescription: (T) -> Int? = { null },
+    activeContent: (@Composable (T) -> Unit)? = null,
     logo: @Composable (T) -> Unit,
     busy: Boolean,
     canSelect: Boolean,
@@ -208,41 +233,64 @@ internal fun <T : Enum<T>> CloudServiceCards(
     onOpen: (T) -> Unit,
     onSelect: (T) -> Unit,
     watermark: (T) -> ImageVector? = { null },
+    watermarkAlpha: Float = DefaultProviderWatermarkAlpha,
+    activeButtonMinHeight: Dp = 48.dp,
     canConfigure: (T) -> Boolean = { true },
     isAvailable: (T) -> Boolean = { status(it) == R.string.settings_engine_cloud_configured_short },
     canOpenDetails: (T) -> Boolean = canConfigure,
 ) {
     if (current != null) {
-        ActiveEngineCard(stringResource(title(current)), activeIcon, Modifier.testTag(activeTag), watermark(current)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                val summary = if (canConfigure(current)) {
-                    stringResource(R.string.settings_cloud_provider_summary,
-                        stringResource(R.string.settings_engine_cloud_configured_short),
-                        stringResource(R.string.settings_cloud_credentials_note))
-                } else {
-                    stringResource(status(current))
-                }
-                Text(summary,
-                    Modifier.weight(1f), fontSize = 12.sp, lineHeight = 17.sp, color = Color.White)
-                if (canOpenDetails(current)) {
-                    Button(
-                        onClick = { onOpen(current) },
-                        modifier = Modifier.testTag("$tagPrefix-provider-${current.name}"),
-                        minHeight = 48.dp,
-                        enabled = !busy,
-                        cornerRadius = 24.dp,
-                        insideMargin = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        colors = ButtonDefaults.buttonColors(color = Color.White.copy(alpha = .18f), contentColor = Color.White),
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                stringResource(if (canConfigure(current)) R.string.speak_edit else R.string.settings_cloud_service_details),
-                                fontSize = 14.sp, color = Color.White, fontWeight = FontWeight.Bold,
-                            )
-                            Icon(SayInIcon.ChevronRight.vector, null, Modifier.size(16.dp), tint = Color.White)
+        val providerContent: (@Composable () -> Unit)? = activeContent?.let { callback -> { callback(current) } }
+        val editAction: (@Composable () -> Unit)? = if (providerContent != null && canOpenDetails(current)) {
+            {
+                ActiveCardDetailsButton(
+                    enabled = !busy,
+                    onOpen = { onOpen(current) },
+                    tag = "$tagPrefix-provider-${current.name}",
+                    label = R.string.speak_edit,
+                )
+            }
+        } else null
+        val description = activeDescription?.invoke(current)?.let { stringResource(it) }
+        ActiveEngineCard(
+            stringResource(activeTitle(current)), activeIcon, Modifier.testTag(activeTag),
+            watermark(current), watermarkAlpha,
+            description = description,
+            action = editAction,
+        ) {
+            if (providerContent != null) {
+                providerContent()
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val summary = if (canConfigure(current)) {
+                        stringResource(R.string.settings_cloud_provider_summary,
+                            stringResource(R.string.settings_engine_cloud_configured_short),
+                            stringResource(R.string.settings_cloud_credentials_note))
+                    } else {
+                        stringResource(status(current))
+                    }
+                    Text(summary,
+                        Modifier.weight(1f), fontSize = 12.sp, lineHeight = 17.sp, color = Color.White)
+                    if (canOpenDetails(current)) {
+                        Button(
+                            onClick = { onOpen(current) },
+                            modifier = Modifier.testTag("$tagPrefix-provider-${current.name}"),
+                            minHeight = activeButtonMinHeight,
+                            enabled = !busy,
+                            cornerRadius = 24.dp,
+                            insideMargin = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            colors = ButtonDefaults.buttonColors(color = Color.White.copy(alpha = .18f), contentColor = Color.White),
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    stringResource(if (canConfigure(current)) R.string.speak_edit else R.string.settings_cloud_service_details),
+                                    fontSize = 14.sp, color = Color.White, fontWeight = FontWeight.Bold,
+                                )
+                                Icon(SayInIcon.ChevronRight.vector, null, Modifier.size(16.dp), tint = Color.White)
+                            }
                         }
                     }
                 }
@@ -286,6 +334,79 @@ internal fun <T : Enum<T>> CloudServiceCards(
 }
 
 @Composable
+private fun CloudProviderInfo(provider: CloudProvider) {
+    val priceText = if (provider == CloudProvider.Qwen) {
+        stringResource(R.string.cloud_card_price_qwen_hour)
+    } else {
+        cloudPriceText(provider)
+    }
+    FlowRow(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        ActiveEngineBadge(stringResource(cloudModelBadgeRes(provider)))
+        ActiveEngineBadge(priceText)
+    }
+}
+
+@Composable
+private fun ActiveCardDetailsButton(
+    enabled: Boolean,
+    onOpen: () -> Unit,
+    tag: String,
+    label: Int,
+) {
+    Button(
+        onClick = onOpen,
+        modifier = Modifier.testTag(tag).widthIn(min = 48.dp),
+        minHeight = 48.dp,
+        enabled = enabled,
+        cornerRadius = 0.dp,
+        insideMargin = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+        colors = ButtonDefaults.buttonColors(color = Color.Transparent, contentColor = Color.White),
+    ) {
+        Icon(
+            SayInIcon.ChevronRight.vector,
+            stringResource(label),
+            Modifier.size(20.dp),
+            tint = Color.White,
+        )
+    }
+}
+
+@Composable
+private fun cloudPriceText(provider: CloudProvider): String {
+    val price = remember(provider) { CloudPrice.forProvider(provider) }
+    return when (val rate = price.rate) {
+        is CloudRate.Hourly -> stringResource(
+            R.string.cloud_card_price_hour,
+            trimYuan(BigDecimal.valueOf(rate.micros, 6)),
+        )
+        is CloudRate.Tokens -> stringResource(
+            R.string.cloud_card_price_token,
+            trimYuan(rate.inputYuanPerMillion),
+        )
+    }
+}
+
+private fun cloudModelBadgeRes(provider: CloudProvider) = when (provider) {
+    CloudProvider.Doubao -> R.string.cloud_model_doubao
+    CloudProvider.Qwen -> R.string.cloud_model_qwen
+    CloudProvider.Tencent -> R.string.cloud_model_tencent
+    CloudProvider.DeepSeek -> R.string.cloud_model_deepseek
+}
+
+private fun CloudProvider.descriptionRes() = when (this) {
+    CloudProvider.Doubao -> R.string.cloud_doubao_description
+    CloudProvider.Qwen -> R.string.cloud_qwen_description
+    CloudProvider.Tencent -> R.string.cloud_tencent_description
+    CloudProvider.DeepSeek -> R.string.cloud_deepseek_description
+}
+
+private fun trimYuan(value: BigDecimal): String = value.stripTrailingZeros().toPlainString()
+
+@Composable
 private fun RecognitionBehavior(session: SpeakSession, state: CloudSettingsState, openHotwords: () -> Unit) {
     RecognitionGroup {
         BasicComponent(
@@ -325,15 +446,22 @@ private fun RecognitionBehavior(session: SpeakSession, state: CloudSettingsState
 }
 
 @Composable
-private fun ActiveLocalModelCard(model: LocalModel, recommended: Boolean) {
+private fun ActiveLocalModelCard(model: LocalModel, recommended: Boolean, openDetails: ((LocalModel) -> Unit)?) {
     val icon = SayInIcon.Waveform.takeIf { model.category == ModelCategory.Recognition }
     val watermark = when (model.id) {
         "hy-mt3-1.8b-q4" -> KitIcons.Lobe.Hunyuan
         "index-translate-2b-q4" -> KitIcons.Lobe.Bilibiliindex
         else -> null
     }
-    ActiveEngineCard(model.name, icon, Modifier.testTag("local-model-card-${model.id}"), watermark) {
-        Text(stringResource(model.description), fontSize = 13.sp, lineHeight = 19.sp, color = Color.White)
+    ActiveEngineCard(model.name, icon, Modifier.testTag("local-model-card-${model.id}"), watermark,
+        description = stringResource(model.description),
+        action = openDetails?.let { open ->
+            {
+                ActiveCardDetailsButton(true, { open(model) }, "local-model-details-${model.id}",
+                    R.string.local_model_details)
+            }
+        },
+    ) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (recommended) ActiveEngineBadge(stringResource(R.string.local_model_recommended), emphasized = true)
             ActiveEngineBadge(stringResource(model.mode))
@@ -343,24 +471,27 @@ private fun ActiveLocalModelCard(model: LocalModel, recommended: Boolean) {
 }
 
 @Composable
-private fun ActiveEngineCard(
+internal fun ActiveEngineCard(
     title: String,
     icon: SayInIcon?,
     modifier: Modifier,
     watermark: ImageVector? = null,
-    content: @Composable ColumnScope.() -> Unit,
+    watermarkAlpha: Float = DefaultProviderWatermarkAlpha,
+    topColor: Color = ActiveProviderTop,
+    description: String? = null,
+    action: (@Composable () -> Unit)? = null,
+    content: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     Card(
         modifier.fillMaxWidth(),
         cornerRadius = 24.dp,
-        colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.primary, contentColor = Color.White),
+        colors = CardDefaults.defaultColors(color = topColor, contentColor = Color.White),
         insideMargin = PaddingValues(0.dp),
     ) {
         Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))) {
-            watermark?.let { ProviderWatermark(it) }
-            Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically) {
+            watermark?.let { ProviderWatermark(it, watermarkAlpha) }
+            Column(Modifier.fillMaxWidth().padding(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 16.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Row(
                         Modifier.background(Color.White.copy(alpha = .18f), CircleShape)
                             .padding(horizontal = 10.dp, vertical = 5.dp),
@@ -371,13 +502,38 @@ private fun ActiveEngineCard(
                         Text(stringResource(R.string.local_model_selected), fontSize = 12.sp,
                             fontWeight = FontWeight.Bold, color = Color.White)
                     }
+                    Spacer(Modifier.weight(1f))
                     if (icon != null) {
                         Icon(icon.vector, null, Modifier.size(width = 64.dp, height = 30.dp),
                             tint = Color.White.copy(alpha = .40f))
                     }
                 }
-                Text(title, fontSize = 22.sp, lineHeight = 27.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                content()
+                Spacer(Modifier.height(10.dp))
+                Text(title, fontSize = 22.sp, lineHeight = 27.sp, fontWeight = FontWeight.Bold, color = Color.White,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (description != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        description,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        color = Color.White.copy(alpha = .85f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (content != null) {
+                    Spacer(Modifier.height(10.dp))
+                    Column(
+                        Modifier.fillMaxWidth().then(
+                            if (action != null) Modifier.padding(end = 44.dp) else Modifier,
+                        ),
+                        content = content,
+                    )
+                }
+            }
+            if (action != null) {
+                Box(Modifier.align(Alignment.BottomEnd).padding(bottom = 5.dp, end = 8.dp)) { action() }
             }
         }
     }

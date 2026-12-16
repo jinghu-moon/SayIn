@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.net.Uri
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -51,6 +50,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import seeyuer.sayin.R
+import seeyuer.miuix.component.LocalToastHostState
+import seeyuer.miuix.component.ToastData
+import seeyuer.miuix.component.ToastHostState
+import seeyuer.miuix.component.ToastTone
 import seeyuer.sayin.data.OutboxKey
 import seeyuer.sayin.data.*
 import seeyuer.miuix.component.SegmentSelector
@@ -101,8 +104,10 @@ internal fun MobileHistoryPage(
     onHideHistory: (List<OutboxKey>) -> Unit = {},
     onCleanupHistory: (Long) -> Unit = {},
     kind: String? = null,
+    onDetailVisibility: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
+    val toasts = LocalToastHostState.current
     val scope = rememberCoroutineScope()
     var search by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     var filter by remember { mutableStateOf(HistoryFilter.All) }
@@ -174,13 +179,13 @@ internal fun MobileHistoryPage(
         pendingExport = PendingExport(name, content)
     }
     val markdownExport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
-        writeExport(context, scope, uri, pendingExport)
+        writeExport(context, scope, toasts, uri, pendingExport)
     }
     val jsonExport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        writeExport(context, scope, uri, pendingExport)
+        writeExport(context, scope, toasts, uri, pendingExport)
     }
     val backupExport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        writeExport(context, scope, uri, pendingExport)
+        writeExport(context, scope, toasts, uri, pendingExport)
     }
     fun openFilterSheet() {
         draftDate = dateFilter
@@ -299,6 +304,9 @@ internal fun MobileHistoryPage(
         }
     }
     val detail = state.history.firstOrNull { it.key == detailKey && !it.historyHidden }
+    val detailVisibility by rememberUpdatedState(onDetailVisibility)
+    SideEffect { detailVisibility(detail != null) }
+    DisposableEffect(Unit) { onDispose { detailVisibility(false) } }
     HistoryDetails(detail, state, loadImage, action, onDismiss = { detailKey = null })
     OverlayBottomSheet(insideMargin = AppSheetInsideMargin, show = deleteKey != null, onDismissRequest = { deleteKey = null }) {
         if (deleteKey != null) Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -714,18 +722,30 @@ private fun historyCheckboxColors() = CheckboxDefaults.checkboxColors(
     uncheckedForegroundColor = Color.Transparent,
 )
 
-private fun writeExport(context: android.content.Context, scope: kotlinx.coroutines.CoroutineScope, uri: Uri?,
-    pending: PendingExport?) {
+private fun writeExport(
+    context: android.content.Context, scope: kotlinx.coroutines.CoroutineScope, toasts: ToastHostState?,
+    uri: Uri?, pending: PendingExport?,
+) {
     if (uri == null || pending == null) return
     scope.launch {
-        val result = withContext(Dispatchers.IO) {
-            runCatching {
-                context.contentResolver.openOutputStream(uri)?.use { it.write(pending.bytes) }
-                    ?: error("No output stream")
+        val toastId = toasts?.show(ToastData(context.getString(R.string.history_exporting), ToastTone.Loading))
+        var finished = false
+        try {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(pending.bytes) }
+                        ?: error("No output stream")
+                }
             }
+            if (toastId != null) {
+                val message = if (result.isSuccess) R.string.history_export_done else R.string.history_export_failed
+                val tone = if (result.isSuccess) ToastTone.Success else ToastTone.Danger
+                toasts.update(toastId, ToastData(context.getString(message), tone))
+            }
+            finished = true
+        } finally {
+            if (!finished && toastId != null) toasts.dismiss(toastId)
         }
-        Toast.makeText(context, if (result.isSuccess) R.string.history_export_done else R.string.history_export_failed,
-            Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -1116,9 +1136,12 @@ private fun HistoryCopyButton(
     primary: Boolean = false, iconOnly: Boolean = false,
 ) {
     val context = LocalContext.current
+    val toasts = LocalToastHostState.current
     val scope = rememberCoroutineScope()
     var copied by remember(imageKey, text) { mutableStateOf(false) }
     var copying by remember(imageKey, text) { mutableStateOf(false) }
+    val imageUnavailable = stringResource(R.string.history_image_unavailable)
+    val copyFailed = stringResource(R.string.history_copy_failed)
     LaunchedEffect(copied) {
         if (copied) { delay(1500); copied = false }
     }
@@ -1132,10 +1155,12 @@ private fun HistoryCopyButton(
                             ClipData.newUri(context.contentResolver, "SayIn image", HistoryImages.uri(context, imageKey))
                         }.getOrNull()
                     }
-                    if (clip == null) Toast.makeText(context, R.string.history_image_unavailable, Toast.LENGTH_SHORT).show()
+                    if (clip == null) toasts?.show(ToastData(imageUnavailable,
+                        ToastTone.Danger, dedupeKey = "history-image-unavailable"))
                     else {
                         copied = runCatching { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip) }.isSuccess
-                        if (!copied) Toast.makeText(context, R.string.history_copy_failed, Toast.LENGTH_SHORT).show()
+                        if (!copied) toasts?.show(ToastData(copyFailed,
+                            ToastTone.Danger, dedupeKey = "history-copy-failed"))
                     }
                 } finally {
                     copying = false

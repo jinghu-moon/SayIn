@@ -1339,7 +1339,11 @@ impl Ledger {
             (crate::protocol::InputAction::Submit, "enter")
                 | (
                     crate::protocol::InputAction::Clear,
-                    "native_replace" | "selection_delete" | "keyboard_clear" | "terminal_escape"
+                    "native_replace"
+                        | "selection_delete"
+                        | "keyboard_clear"
+                        | "terminal_escape"
+                        | "terminal_line"
                 )
         ) {
             return Err(Error::Protocol("INVALID_REQUEST"));
