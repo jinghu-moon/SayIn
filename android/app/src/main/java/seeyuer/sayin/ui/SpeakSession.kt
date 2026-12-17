@@ -49,6 +49,7 @@ internal class SpeakSession(
         it.id == context.userConfiguration.committed?.config?.core?.translation?.modelId
     } ?: catalog.defaultModel,
     modelStore: TranslationModelStore? = null,
+    private val polishClient: (PolishConfig) -> PolishClient = { PolishClient(it) },
 ) : Closeable {
     private val configuration = context.userConfiguration
     private var settings by mutableStateOf(configuration.committed?.config ?: AppConfig())
@@ -974,7 +975,7 @@ internal class SpeakSession(
                 PolishCallResult.Failure(PolishFailure.Unknown, requestSent = false)
             } else withContext(NonCancellable + Dispatchers.IO) {
                 if (request.cancelled) return@withContext PolishCallResult.Failure(PolishFailure.Unknown, requestSent = false)
-                val client = PolishClient(config)
+                val client = polishClient(config)
                 if (useStreaming) {
                     client.callStreaming(
                         mode = mode, targetLanguage = language, appName = appName, scene = scene,

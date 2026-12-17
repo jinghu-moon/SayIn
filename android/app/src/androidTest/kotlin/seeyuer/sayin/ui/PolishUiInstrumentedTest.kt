@@ -1,5 +1,6 @@
 package seeyuer.sayin.ui
 
+import android.graphics.Bitmap
 import kotlinx.coroutines.runBlocking
 import seeyuer.sayin.config.userConfiguration
 
@@ -8,21 +9,45 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
 import java.io.FileInputStream
+import java.util.concurrent.atomic.AtomicInteger
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
 import seeyuer.sayin.designsystem.SayInTheme
+import seeyuer.sayin.polish.PolishAuth
+import seeyuer.sayin.polish.PolishClient
+import seeyuer.sayin.polish.PolishConfig
+import seeyuer.sayin.polish.PolishMaxTokensField
+import seeyuer.sayin.polish.PolishMode
+import seeyuer.sayin.polish.PolishProtocol
+import seeyuer.sayin.polish.PolishProvider
+import seeyuer.sayin.polish.PolishThinking
 import seeyuer.sayin.ui.settings.PolishSettingsPage
 import seeyuer.sayin.ui.settings.PolishServicesPage
+import seeyuer.sayin.ui.settings.PolishUsagePage
 import top.yukonga.miuix.kmp.basic.Scaffold
 
 class PolishUiInstrumentedTest {
@@ -49,6 +74,7 @@ class PolishUiInstrumentedTest {
             compose.onNodeWithTag("polish-usage").assertExists()
             compose.onNodeWithTag("polish-auto").assertExists()
             compose.onNodeWithTag("polish-app-rules").assertExists()
+            captureBaseline("cloud-settings")
         } finally {
             session.close()
         }
@@ -72,6 +98,7 @@ class PolishUiInstrumentedTest {
             compose.runOnIdle { show.value = true }
             compose.waitUntil(5_000) { compose.onAllNodesWithTag("polish-open-settings").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("polish-open-settings").assertExists()
+            captureBaseline("missing-account-sheet", wholeWindow = true)
         } finally {
             session.close()
         }
@@ -99,6 +126,93 @@ class PolishUiInstrumentedTest {
             assertEquals(listOf("first-key", "second-key"), descriptions.map { it.key })
         } finally {
             session.close()
+        }
+    }
+
+    @Test fun refinementBaselineReproducesNoChangeLosingConfirmation() {
+        check(compose.activity.packageName == "seeyuer.sayin.imagetest")
+        val calls = AtomicInteger()
+        val revised = "把文档发给我。"
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            calls.incrementAndGet()
+            val body = JSONObject().put("choices", JSONArray().put(JSONObject()
+                .put("message", JSONObject().put("content", revised))
+                .put("finish_reason", "stop")))
+                .put("usage", JSONObject().put("prompt_tokens", 10).put("completion_tokens", 8))
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("Fixture").body(body.toString().toResponseBody()).build()
+        }.build()
+        val original = "开头｜把文挡发给我。｜结尾"
+        val result = "开头｜把文档发给我。｜结尾"
+        val selected = TextRange(3, original.length - 3)
+        val fixture = PolishConfig(
+            PolishProvider.Custom, PolishProtocol.Chat, "https://refinement.invalid/v1",
+            "refinement-fixture", "synthetic-key", PolishAuth.Bearer, "",
+            PolishMaxTokensField.MaxTokens, PolishThinking.None, name = "Refinement fixture",
+        )
+        val session = SpeakSession(compose.activity, TextFieldValue(original, selected),
+            polishClient = { PolishClient(it, http) })
+        compose.waitUntil(5_000) { !session.polish.saving }
+        val previous = session.polish.activeId
+        val streaming = session.polish.streamingPreview
+        try {
+            compose.runOnIdle {
+                session.setVisible(this, true)
+                session.polish.save(fixture)
+            }
+            compose.waitUntil(5_000) { session.polish.configurations.any { it.id == fixture.id } && !session.polish.saving }
+            compose.runOnIdle { session.polish.selectConfig(fixture.id) }
+            compose.waitUntil(5_000) { session.polish.activeId == fixture.id && !session.polish.saving }
+            compose.runOnIdle { session.polish.updateStreamingPreview(false) }
+            compose.waitUntil(5_000) { session.canPolish && !session.polish.streamingPreview && !session.polish.saving }
+            compose.runOnIdle { session.startPolish(PolishMode.Text) }
+            compose.waitUntil(5_000) { session.polishState.hasResult && !session.polishState.running }
+            compose.runOnIdle {
+                assertEquals(result, session.draft.text)
+                assertTrue(session.polishConfirmationPending)
+                session.changeDraft(session.draft.copy(selection = selected))
+                session.startPolish(PolishMode.Text)
+            }
+            compose.waitUntil(5_000) { calls.get() == 2 && session.polishState.hasResult && !session.polishState.running }
+            compose.runOnIdle {
+                assertEquals(result, session.draft.text)
+                // This is the P0 defect. P2 replaces it with the pending-confirmation invariant.
+                assertFalse(session.polishConfirmationPending)
+                session.undo()
+                assertEquals(original, session.draft.text)
+                session.redo()
+                assertEquals(result, session.draft.text)
+            }
+            val report = runBlocking { session.polish.usageReport(1, configId = fixture.id) }
+            assertEquals(2, report.entries.size)
+            assertTrue(report.entries.all { it.outcome == "success" })
+            compose.setContent { SayInTheme { PolishUsagePage(session, Modifier.fillMaxSize(), rememberScrollState()) } }
+            val rowTag = "polish-usage-row-${report.entries.first().callId}"
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag(rowTag).fetchSemanticsNodes().isNotEmpty() }
+            captureBaseline("cloud-usage")
+        } finally {
+            compose.runOnIdle { previous?.let(session.polish::selectConfig) }
+            compose.waitUntil(5_000) { !session.polish.saving }
+            compose.runOnIdle { session.polish.deleteConfig(fixture.id) }
+            compose.waitUntil(5_000) { !session.polish.saving }
+            compose.runOnIdle { session.polish.updateStreamingPreview(streaming) }
+            compose.waitUntil(5_000) { !session.polish.saving }
+            session.close()
+        }
+    }
+
+    private fun captureBaseline(name: String, wholeWindow: Boolean = false) {
+        if (InstrumentationRegistry.getArguments().getString("refinementBaseline") != "true") return
+        val directory = File(compose.activity.filesDir, "refinement-baseline").apply { mkdirs() }
+        val screenshot = if (wholeWindow) {
+            checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+        } else {
+            compose.onRoot().captureToImage().asAndroidBitmap()
+        }
+        try {
+            File(directory, "$name.png").outputStream().use { screenshot.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        } finally {
+            screenshot.recycle()
         }
     }
 }

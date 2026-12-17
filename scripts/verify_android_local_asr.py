@@ -175,7 +175,7 @@ def main():
             with log.open("wb") as stream:
                 subprocess.run(
                     ["adb", "-s", args.serial, "shell", "am", "instrument", "-w", "-r",
-                     "-e", "class", "seeyuer.sayin.asr.LocalAsrReplayInstrumentedTest",
+                     "-e", "class", "seeyuer.sayin.asr.LocalAsrReplayInstrumentedTest#replaysCorpusThroughSpeechRecognition",
                      "-e", "asrFixtureRun", run, "-e", "asrCorpus", ",".join(samples),
                      "-e", "asrModelId", args.model, "-e", "asrContinuous", str(args.continuous).lower(),
                      *options, RUNNER],

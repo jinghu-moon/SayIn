@@ -91,6 +91,33 @@ class PolishClientTest {
         assertTrue(messages.getJSONObject(1).getString("content").contains("嗯那个"))
     }
 
+    @Test fun `P0 reproduces source overriding selected proofreading and disabled app rules leaking into the prompt`() {
+        server.enqueue(response(body = chatResponse("请检查一下。")))
+        client(base(PolishProvider.DeepSeek)).call(
+            mode = PolishMode.Text,
+            text = "请检查一下",
+            source = PolishSource.LocalAsr,
+            appName = "VS Code",
+            scene = null,
+        )
+        val body = JSONObject(server.takeRequest(1, TimeUnit.SECONDS)!!.body!!.utf8())
+        val system = body.getJSONArray("messages").getJSONObject(0).getString("content")
+        // Characterization of two known P0 defects. P2 replaces these assertions with the intended behavior.
+        assertTrue(system.contains("语音转写整理器"))
+        assertTrue(system.contains("目标应用：VS Code"))
+    }
+
+    @Test fun `P0 reproduces returned text differing from the entity decoded validation value`() {
+        val original = "请保留 a && b 的写法。"
+        val wire = "请保留 a &amp;&amp; b 的写法。"
+        server.enqueue(response(body = chatResponse(wire)))
+        val result = client(base(PolishProvider.DeepSeek)).call(PolishMode.Text, text = original)
+        assertTrue(result is PolishCallResult.Success)
+        // P2 must validate and return the same value instead of writing the wire representation.
+        assertEquals(original, PolishPrompts.unescapeOutput(wire, original))
+        assertEquals(wire, (result as PolishCallResult.Success).text)
+    }
+
     @Test fun `openai preset uses max completion tokens and no temperature`() {
         server.enqueue(response(body = chatResponse()))
         client(base(PolishProvider.OpenAi)).call(PolishMode.Voice, text = "hello")

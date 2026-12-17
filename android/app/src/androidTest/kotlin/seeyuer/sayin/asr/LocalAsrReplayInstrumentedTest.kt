@@ -28,6 +28,45 @@ import seeyuer.sayin.translation.TranslationCatalog
 
 @RunWith(AndroidJUnit4::class)
 class LocalAsrReplayInstrumentedTest {
+    @Test fun cancelsR2t2WhileFinishingWithoutPublishing() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        assumeTrue(BuildConfig.LOCAL_MODEL_FIXTURES && InstrumentationRegistry.getArguments().getString("r2t2CancelProbe") == "true")
+        val context = instrumentation.targetContext
+        check(context.packageName == "seeyuer.sayin.imagetest")
+        val pcm = instrumentation.context.assets.open("x-asr-smoke.pcm").use { it.readBytes() }
+        val audio = ReplayAudio(pcm, paddingMs = 0)
+        val artifact = importedModel(context, "r2t2")
+        withContext(Dispatchers.Main) {
+            var published = false
+            val engine = SpeechRecognition(context, openAudio = { audio }) { _, _, _, _ -> published = true }
+            engine.localArtifact = { artifact }
+            try {
+                engine.prepareLocal()
+                val model = withTimeout(120_000) {
+                    engine.model.first { it in setOf(LocalModelPhase.Ready, LocalModelPhase.Missing, LocalModelPhase.Failed) }
+                }
+                check(model == LocalModelPhase.Ready) { "R2T2 did not become ready: $model" }
+                engine.start(cloud = null, autoFinish = false, localSilenceMillis = LocalSilence.DefaultMillis)
+                withTimeout(10_000) { engine.state.first { it.phase == RecognitionPhase.Listening } }
+                delay(3_000)
+                engine.finish()
+                check(engine.state.value.phase == RecognitionPhase.Finishing)
+                delay(250)
+                check(engine.state.value.phase == RecognitionPhase.Finishing)
+                val cancelledAt = SystemClock.elapsedRealtime()
+                engine.cancel()
+                val state = withTimeout(120_000) { engine.state.first { it.phase == RecognitionPhase.Idle } }
+                check(!state.finished && state.issue == null && !published)
+                instrumentation.sendStatus(2, Bundle().apply {
+                    putLong("r2t2_cancel_to_idle_ms", SystemClock.elapsedRealtime() - cancelledAt)
+                    putInt("r2t2_cancel_captured_ms", audio.capturedMs)
+                })
+            } finally {
+                engine.close()
+            }
+        }
+    }
+
     @Test fun replaysCorpusThroughSpeechRecognition() = runBlocking {
         val args = InstrumentationRegistry.getArguments()
         val fixtureRun = args.getString("asrFixtureRun")
