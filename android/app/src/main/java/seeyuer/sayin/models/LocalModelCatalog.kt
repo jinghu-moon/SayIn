@@ -24,7 +24,7 @@ internal data class LocalModel(
     val label = "$name · $precision"
 }
 
-internal class LocalModelCatalog(context: Context, translations: TranslationCatalog, includeRefinement: Boolean = false) {
+internal class LocalModelCatalog(context: Context, translations: TranslationCatalog) {
     val defaultRecognitionId = "x-asr"
     val defaultTranslationId = translations.defaultModel.id
     val recognition: List<LocalModel> = context.assets.open("local-asr-catalog.json")
@@ -52,7 +52,7 @@ internal class LocalModelCatalog(context: Context, translations: TranslationCata
             listOf(ModelFile(model.fileName, model.bytes, model.sha256)),
             "/${model.repository}/resolve/${model.revision}/${model.fileName}", model.modelScope)
     }
-    val refinementModels = if (includeRefinement) RefinementCatalog.read(context) else emptyList()
+    val refinementModels = RefinementCatalog.read(context).filter { it.id == "qwen35-08b" }
     val refinement = refinementModels.map { model ->
         LocalModel(model.id, ModelCategory.Refinement, model.displayName, model.quantization,
             listOf(ModelFile(model.fileName, model.artifact.bytes, model.artifact.sha256)),

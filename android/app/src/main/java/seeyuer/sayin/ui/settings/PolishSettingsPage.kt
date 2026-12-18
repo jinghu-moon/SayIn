@@ -112,10 +112,6 @@ internal fun PolishSettingsPage(session: SpeakSession, modifier: Modifier, scrol
                                 openModels: () -> Unit,
                                 openServices: () -> Unit, openUsage: () -> Unit,
                                 openApps: () -> Unit = {}, openTerms: () -> Unit = {}, openPrompt: () -> Unit = {}) {
-    if (!session.refinementSelectionAvailable) {
-        CloudPolishSettings(session, modifier, scroll, openServices, openUsage, openApps, openTerms, openPrompt)
-        return
-    }
     val localScroll = rememberScrollState()
     SegmentedControl(
         first = RefinementProcessing.Local, second = RefinementProcessing.Cloud,
@@ -133,7 +129,9 @@ internal fun PolishSettingsPage(session: SpeakSession, modifier: Modifier, scrol
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 OfflineModelList(session, ModelCategory.Refinement, openModels)
-                RefinementPreferences(session, false, {}, openApps, openTerms, openPrompt)
+                Notice(stringResource(R.string.refinement_local_quality))
+                RefinementPreferences(session, session.refinementReady, session::setAutoLocalRefinement,
+                    openApps, openTerms, openPrompt)
             }
             RefinementProcessing.Cloud -> CloudPolishSettings(
                 session, Modifier.fillMaxSize(), scroll, openServices, openUsage, openApps, openTerms, openPrompt,
@@ -371,7 +369,7 @@ private fun RefinementPreferences(
     PolishSection(R.string.polish_behavior_section) {
         SwitchPreference(title = stringResource(R.string.polish_auto),
             summary = stringResource(R.string.polish_auto_summary),
-            checked = canEnableAuto && manager.autoPolishBound, enabled = canEnableAuto,
+            checked = canEnableAuto && session.autoRefinementEnabled, enabled = canEnableAuto,
             modifier = Modifier.testTag("polish-auto"), onCheckedChange = onAutoChange)
         PolishDivider()
         SwitchPreference(title = stringResource(R.string.polish_streaming),

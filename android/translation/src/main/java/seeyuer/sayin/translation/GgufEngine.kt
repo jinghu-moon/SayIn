@@ -31,10 +31,15 @@ data class GgufRequest(
 enum class GgufEnd { Complete, Cancelled, Truncated, Error, InputTooLong, Timeout, ModelMissing, Integrity }
 enum class GgufStage { Verifying, Loading, Generating, Prefill, Decoding }
 data class GgufProgress(val stage: GgufStage, val fraction: Float = 0f)
+class VerifiedGgufFile internal constructor(private val file: File, private val identity: FileIdentity) {
+    fun isCurrent(): Boolean = FileIdentity.read(file) == identity
+}
+
 data class GgufResult(
     val end: GgufEnd, val text: String = "", val sourceTokens: Int = 0, val promptTokens: Int = 0,
     val generatedTokens: Int = 0, val prefillMicros: Long = 0, val firstMicros: Long = 0,
     val totalMicros: Long = 0, val verifyMillis: Long = 0, val loadMillis: Long = 0,
+    val verifiedFile: VerifiedGgufFile? = null,
 )
 
 internal interface NativeEvents { fun progress(fraction: Float); fun piece(bytes: ByteArray); fun stage(value: Int) }
@@ -236,7 +241,8 @@ class SerialGguf : Closeable {
             val checkedEnd = if (invalid && end == GgufEnd.Complete) GgufEnd.Error else end
             val checkedText = if (generation.strict && invalid) "" else text ?: Utf8Preview.completePrefix(result.output)
             return GgufResult(checkedEnd, checkedText, result.sourceTokens, result.promptTokens, result.generatedTokens,
-                result.prefillMicros, result.firstMicros, result.totalMicros, verification, loading)
+                result.prefillMicros, result.firstMicros, result.totalMicros, verification, loading,
+                local?.takeIf { checkedEnd == GgufEnd.Complete }?.let { VerifiedGgufFile(it, identity) })
         } finally {
             if (input is Input.Local) descriptor.close()
         }
@@ -258,9 +264,15 @@ class SerialGguf : Closeable {
     /** Await this before starting CPU-heavy ASR or replacing a model file. Never blocks the UI thread. */
     suspend fun release() {
         cancel()
+        afterCurrentWork(::retire)
+    }
+
+    suspend fun awaitIdle() = afterCurrentWork {}
+
+    private suspend fun afterCurrentWork(action: () -> Unit) {
         suspendCancellableCoroutine { continuation ->
             try { owner.execute {
-                retire()
+                action()
                 if (continuation.isActive) continuation.resume(Unit)
             } } catch (_: RejectedExecutionException) { if (continuation.isActive) continuation.resume(Unit) }
         }

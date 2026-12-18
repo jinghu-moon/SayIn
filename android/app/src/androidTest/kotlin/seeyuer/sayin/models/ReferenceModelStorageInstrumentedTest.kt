@@ -23,7 +23,7 @@ class ReferenceModelStorageInstrumentedTest {
         val correct = "fixture-weight".encodeToByteArray()
         val file = File(source, "test.gguf").apply { writeBytes(correct) }
         val sha = MessageDigest.getInstance("SHA-256").digest(correct).joinToString("") { "%02x".format(it) }
-        val storage = LocalModelStorage(context, LocalModelCatalog(context, TranslationCatalog.read(context), true))
+        val storage = LocalModelStorage(context, LocalModelCatalog(context, TranslationCatalog.read(context)))
         val model = LocalModel("refinement-copy-fixture", ModelCategory.Refinement, "Fixture", "TEST",
             listOf(ModelFile(file.name, correct.size.toLong(), sha)), null, null)
         val candidate = ModelCandidate(model, mapOf(file.name to Uri.fromFile(file)), sourceDirectory = source)

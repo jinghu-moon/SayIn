@@ -45,7 +45,7 @@ internal class SpeakSession(
     private val onDraftChanged: (TextFieldValue) -> Unit = {},
     private val capture: PunctuationInputCapture? = PunctuationInputCapture.forBuild(context),
     val recognition: RecognitionEngine = SpeechRecognition(context, onLocalDraft = capture?.let { it::record }),
-    private val translator: Translator = SerialTranslator(),
+    translator: Translator? = null,
     private val catalog: TranslationCatalog = TranslationCatalog.read(context),
     translationModel: TranslationModel = catalog.models.firstOrNull {
         it.id == context.userConfiguration.committed?.config?.core?.translation?.modelId
@@ -63,15 +63,19 @@ internal class SpeakSession(
     private val configurationAvailable get() = configurationReady && !applyingConfiguration
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val gguf = SerialGguf()
+    private val usesSharedGguf = translator == null
+    private val translator = translator ?: SerialTranslator(gguf)
     val polish = PolishManager(appContext, scope)
     var polishState by mutableStateOf(PolishState()); private set
     private var polishRequest: RefinementCancellation? = null
+    private var localRefinementRequest: Job? = null
     private var voiceOrigin = false
     private var typedSinceVoice = false
     private var recordingStartedEmpty = false
     // A single completed local utterance can be corrected before sending. Never infer a pair from timestamps.
     private var captureSession: Long? = null
-    private val localCatalog = LocalModelCatalog(context, catalog, includeRefinement = BuildConfig.LOCAL_MODEL_FIXTURES)
+    private val localCatalog = LocalModelCatalog(context, catalog)
     private val storage = LocalModelStorage(context, localCatalog)
     private val cloudTranslator by lazy { CloudTranslationClient() }
     private val translationApiSettings = CloudTranslationProvider.entries.filter { it.usesDedicatedKey }
@@ -120,7 +124,8 @@ internal class SpeakSession(
         if (cloud) cloudTranslationProvider.languages else currentTranslationModel.languageProfile
     val translationModels get() = catalog.models
     private var translationStore = modelStore ?: createTranslationStore(translationModel)
-    val localModels = LocalModelManager(localCatalog, storage, scope, { !applyingConfiguration }, ::refreshModels)
+    val localModels = LocalModelManager(localCatalog, storage, scope,
+        { !applyingConfiguration && !polishState.running }, ::refreshModels)
     var changingModel by mutableStateOf(false); private set
 
     private fun createTranslationStore(model: TranslationModel): TranslationModelStore {
@@ -150,11 +155,15 @@ internal class SpeakSession(
     val canChangeModels get() = configurationAvailable && !busy && !requestLocked && !translation.running && !translationStopping &&
         !polishState.running && !changingModel && !localModels.busy
     val refinementProcessing get() = settings.core.polish.processing
-    val refinementSelectionAvailable get() = ModelCategory.Refinement in localCatalog.categories
     val selectedRefinementModelId get() = settings.core.polish.localModelId
     val selectedRefinementModel get() = localCatalog.refinement.firstOrNull {
         it.id == selectedRefinementModelId && it.id in localModels.installed
     }
+    val refinementReady get() = when (refinementProcessing) {
+        RefinementProcessing.Local -> selectedRefinementModel != null
+        RefinementProcessing.Cloud -> polish.ready
+    }
+    val autoRefinementEnabled get() = refinementReady && settings.core.polish.auto
 
     var draft by mutableStateOf(initialDraft); private set
     var draftId by mutableStateOf(UUID.randomUUID().toString()); private set
@@ -241,7 +250,8 @@ internal class SpeakSession(
     val canOpenPolish get() = configurationAvailable && visible && !busy && !requestLocked && !draftRestoring && !draftStorageIssue &&
         !translation.running && !translationStopping && !translationPreparing && !polishState.running &&
         displayedDraft.composition == null && displayedDraft.text.isNotBlank() && !translationShown
-    val canPolish get() = canOpenPolish && polish.ready
+    val canPolish get() = canOpenPolish && refinementReady && !changingModel &&
+        (refinementProcessing == RefinementProcessing.Cloud || !localModels.busy)
     val polishConfirmationPending get() = polishState.confirmationPending
     fun suggestedPolishMode(): PolishMode = when {
         draft.selection.min != draft.selection.max -> PolishMode.Text
@@ -404,7 +414,7 @@ internal class SpeakSession(
             currentRecognitionModel.takeIf { it.id in localModels.installed }
                 ?.let { LocalVoiceArtifact(it.id, storage.directory(it)) }
         }
-        (recognition as? SpeechRecognition)?.beforeLocalPrepare = translator::release
+        (recognition as? SpeechRecognition)?.beforeLocalPrepare = this::releaseGguf
         (recognition as? SpeechRecognition)?.hotwords = {
             (context.applicationContext as? SayInApplication)?.cloudSettings?.state?.value?.profiles?.hotwords.orEmpty()
         }
@@ -445,7 +455,7 @@ internal class SpeakSession(
                             )
                             else -> {
                                 completeInput(SpeakSendMode.Manual)
-                                if (shouldAutoPolish(recordingStartedEmpty, typedSinceVoice, polish.autoPolishBound)) {
+                                if (shouldAutoPolish(recordingStartedEmpty, typedSinceVoice, autoRefinementEnabled)) {
                                     startPolish(PolishMode.Voice)
                                 }
                             }
@@ -488,6 +498,9 @@ internal class SpeakSession(
         if (old.polish.refinementParameters() != core.polish.refinementParameters() ||
             previous.activeRefinementAccount()?.copy(name = "") != next.activeRefinementAccount()?.copy(name = "") ||
             previous.lexicon.polishHotwords != next.lexicon.polishHotwords) cancelPolish()
+        if (old.polish.processing == RefinementProcessing.Local &&
+            (core.polish.processing != RefinementProcessing.Local || old.polish.localModelId != core.polish.localModelId)
+        ) scope.launch { gguf.release() }
         if (availableRecognitionId != core.asr.modelId) {
             availableRecognitionId = core.asr.modelId
             val id = availableRecognitionId ?: localCatalog.defaultRecognitionId
@@ -568,7 +581,7 @@ internal class SpeakSession(
                     // Allows an Activity/quick-card handover to retain the same task owner.
                     delay(500)
                     if (!visible) {
-                        cancelPolish(); stopTranslation(); translator.release()
+                        cancelPolish(); stopTranslation(); releaseGguf()
                     }
                 }
             }
@@ -577,7 +590,7 @@ internal class SpeakSession(
 
     private fun prepareVisibleLocalModel() {
         if (configurationAvailable && visible && source == SpeakInputSource.Local && recognitionInstalled && recognition is SpeechRecognition &&
-            !busy && !translationPreparing && !translation.running && !translationStopping &&
+            !busy && !translationPreparing && !translation.running && !translationStopping && !polishState.running &&
             model == LocalModelPhase.Unloaded
         ) recognition.prepareLocal()
     }
@@ -780,7 +793,8 @@ internal class SpeakSession(
     fun start(cloud: CloudConfiguration?, holdToSpeak: Boolean = false) {
         if (!configurationAvailable || !visible || busy || translationPreparing || requestLocked || draftRestoring || !source.isRecognition || (source == SpeakInputSource.Cloud && cloud == null)) return
         if (source == SpeakInputSource.Local && recognition is SpeechRecognition && !recognitionInstalled) return
-        val mustStopTranslation = source == SpeakInputSource.Cloud || translation.running || translationStopping
+        val mustStopTranslation = source == SpeakInputSource.Cloud || translation.running || translationStopping ||
+            localRefinementRequest?.isActive == true
         autoStopped = false
         cancelPolish()
         invalidateAssist()
@@ -803,7 +817,7 @@ internal class SpeakSession(
         waitingForTranslationStop = mustStopTranslation
         if (mustStopTranslation) {
             scope.launch {
-                translator.release()
+                releaseGguf()
                 if (generation != preparationGeneration) return@launch
                 waitingForTranslationStop = false
                 requestRecording()
@@ -912,7 +926,11 @@ internal class SpeakSession(
                     translateStyle: PolishTranslateStyle? = null) {
         if (!canPolish) return
         val committed = configuration.committed?.config ?: return
-        val config = committed.activeRefinementAccount() ?: return
+        val config = committed.activeRefinementAccount()
+        val local = if (committed.core.polish.processing == RefinementProcessing.Local) {
+            selectedRefinementModel?.takeIf { it.id == committed.core.polish.localModelId }
+        } else null
+        if (config == null && local == null) return
         val selection = draft.selection
         val selected = selection.min != selection.max
         val start = if (selected) selection.min else 0
@@ -933,20 +951,24 @@ internal class SpeakSession(
             return
         }
         cancelAutoSend()
-        val ticket = PolishTicket(
-            id = UUID.randomUUID().toString(), draftId = draftId, version = interaction.version,
-            start = start, end = end, sourceText = sourceText, mode = mode, targetLanguage = prepared.targetLanguage,
-            configId = config.id, configRevision = config.revision,
-            configFingerprint = config.fingerprint, promptHash = PolishPrompts.hash(prepared.messages.system),
-            promptVersion = PolishPrompts.PROMPT_VERSION,
-            guardRevision = PolishPrompts.GUARD_REVISION,
-        )
+        val ticket = PolishTicket(draftId, interaction.version, start, end, sourceText)
         val cancellation = RefinementCancellation()
-        val backend = polish.cloudBackend(config, polishClient)
+        val progress = MutableStateFlow<GgufProgress?>(null)
+        val localBackend = local?.let { entry ->
+            val model = localCatalog.refinementModels.single { it.id == entry.id }
+            LocalRefinementBackend(gguf, model, storage.directory(entry).resolve(model.fileName),
+                recognition::releaseLocal, { progress.value = it })
+        }
+        val backend = localBackend ?: polish.cloudBackend(checkNotNull(config), polishClient)
         polishRequest = cancellation
-        polishState = polishState.copy(ticket = ticket, running = true, outcome = null, preview = null)
-        scope.launch {
+        polishState = polishState.copy(running = true, outcome = null, preview = null, progress = null)
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             val previews = Channel<String>(Channel.CONFLATED)
+            val progressJob = launch {
+                progress.collect {
+                    if (polishRequest === cancellation) polishState = polishState.copy(progress = it)
+                }
+            }
             val previewJob = launch {
                 for (preview in previews) {
                     if (polishRequest === cancellation) polishState = polishState.copy(preview = preview.ifEmpty { null })
@@ -955,28 +977,37 @@ internal class SpeakSession(
             }
             val result = try {
                 backend.run(prepared, cancellation) { previews.trySend(it) }
+            } catch (cancelled: CancellationException) {
+                if (polishRequest === cancellation) cancelPolish()
+                throw cancelled
+            } catch (_: Exception) {
+                RefinementResult.Failed(PolishFailure.Unknown)
             } finally {
                 previews.cancel()
                 previewJob.cancel()
+                progressJob.cancel()
             }
             if (polishRequest !== cancellation || cancellation.cancelled || !isActive) return@launch
             polishRequest = null
-            polishState = polishState.copy(running = false, preview = null)
+            polishState = polishState.copy(running = false, preview = null, progress = null)
             val current = configuration.committed?.config
-            val active = current?.activeRefinementAccount()
-            if (current == null || active == null || !ticket.matches(draftId, interaction.version) ||
+            if (current == null || !visible || !ticket.matches(draftId, interaction.version) ||
                 draft.selection != selection || draft.composition != null ||
                 ticket.start !in 0..ticket.end || ticket.end > draft.text.length ||
                 draft.text.substring(ticket.start, ticket.end) != ticket.sourceText ||
                 current.core.polish.refinementParameters() != committed.core.polish.refinementParameters() ||
-                current.lexicon.polishHotwords != committed.lexicon.polishHotwords || active.id != ticket.configId ||
-                active.revision != ticket.configRevision || active.fingerprint != ticket.configFingerprint || active.key != config.key
+                current.lexicon.polishHotwords != committed.lexicon.polishHotwords ||
+                current.activeRefinementAccount()?.copy(name = "") != config?.copy(name = "")
             ) {
                 polishState = polishState.copy(outcome = PolishOutcome.Cancelled)
                 return@launch
             }
             when (result) {
                 is RefinementResult.Completed -> {
+                    if (localBackend != null && !localBackend.matchesLoadedFile()) {
+                        polishState = polishState.copy(outcome = PolishOutcome.Failure(PolishFailure.ModelUnavailable))
+                        return@launch
+                    }
                     val original = draft.text
                     if (original.length - (ticket.end - ticket.start) + result.text.length > SPEAKING_DRAFT_MAX_LENGTH) {
                         polishState = polishState.copy(outcome = PolishOutcome.Failure(PolishFailure.TooLarge))
@@ -993,7 +1024,6 @@ internal class SpeakSession(
                     changeDraft(TextFieldValue(next, TextRange(caret)))
                     history.breakGroup()
                     polishState = PolishState(
-                        ticket = ticket, running = false,
                         outcome = PolishOutcome.Success(mode, result.durationMillis),
                         confirmationPending = true, originalText = original, resultText = next,
                     )
@@ -1001,13 +1031,15 @@ internal class SpeakSession(
                 is RefinementResult.Failed -> polishState = polishState.copy(outcome = PolishOutcome.Failure(result.reason))
             }
         }
+        if (localBackend != null) localRefinementRequest = job
+        job.start()
     }
 
     fun cancelPolish() {
         if (!polishState.running) return
         polishRequest?.cancel()
         polishRequest = null
-        polishState = polishState.copy(running = false, outcome = PolishOutcome.Cancelled, preview = null)
+        polishState = polishState.copy(running = false, outcome = PolishOutcome.Cancelled, preview = null, progress = null)
     }
 
     private fun snapshot() = SpeakingSnapshot(draft.copy(composition = null),
@@ -1277,11 +1309,20 @@ internal class SpeakSession(
         }
     }
 
-    fun releaseTranslation() { stopTranslation(); scope.launch { translator.release() } }
+    private suspend fun releaseGguf() {
+        translator.release()
+        if (!usesSharedGguf) gguf.release()
+    }
+
+    fun releaseLanguageModels() {
+        if (localRefinementRequest?.isActive == true) cancelPolish()
+        stopTranslation()
+        scope.launch { releaseGguf() }
+    }
 
     fun uiLanguageChanged(tags: String) {
         if (tags == uiLanguage) return
-        uiLanguage = tags; cancelAutoSend(); releaseTranslation()
+        uiLanguage = tags; cancelAutoSend(); releaseLanguageModels()
     }
 
     fun selectTranslationDirection(direction: TranslationDirection): Boolean {
@@ -1385,7 +1426,6 @@ internal class SpeakSession(
 
     fun selectRefinementProcessing(value: RefinementProcessing): Boolean {
         if (value == settings.core.polish.processingOverride) return true
-        if (value == RefinementProcessing.Local && !refinementSelectionAvailable) return false
         return updateRefinementSelection { current ->
             current.copy(processingOverride = value, auto = current.auto && current.processing == value)
         }
@@ -1397,6 +1437,16 @@ internal class SpeakSession(
         return updateRefinementSelection { current ->
             if (current.localModelId == id) current else current.copy(localModelId = id,
                 auto = current.auto && current.processing == RefinementProcessing.Cloud)
+        }
+    }
+
+    fun setAutoLocalRefinement(enabled: Boolean) {
+        if (enabled && selectedRefinementModel == null) return
+        val modelId = selectedRefinementModelId
+        configuration.updateCore { core ->
+            val preferences = core.polish
+            if (preferences.processing != RefinementProcessing.Local || preferences.localModelId != modelId) core
+            else core.copy(polish = preferences.copy(auto = enabled))
         }
     }
 
@@ -1428,7 +1478,7 @@ internal class SpeakSession(
             when (model.category) {
                 ModelCategory.Recognition -> if (model.id == currentRecognitionModel.id) recognition.releaseLocal()
                 ModelCategory.Translation -> if (model.id == currentTranslationModel.id) translator.release()
-                ModelCategory.Refinement -> Unit
+                ModelCategory.Refinement -> if (model.id == selectedRefinementModelId) gguf.release()
             }
         }
     }
@@ -1445,7 +1495,7 @@ internal class SpeakSession(
     }
 
     override fun close() {
-        cancelAutoSend(); polishRequest?.cancel(); translator.close(); recognition.close(); scope.cancel()
+        cancelAutoSend(); polishRequest?.cancel(); translator.close(); gguf.close(); recognition.close(); scope.cancel()
     }
 }
 

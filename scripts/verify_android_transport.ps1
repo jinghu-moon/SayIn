@@ -66,8 +66,8 @@ $testClass = if ($ControlPerformance) { 'seeyuer.sayin.data.ControlPerformanceIn
     elseif ($ImageBatch) { 'seeyuer.sayin.data.ImageInputInstrumentedTest#batchSubmitsInOrderAndStopsAtInvalidSecondImage' }
     else { 'seeyuer.sayin.data.ImageInputInstrumentedTest' }
 $suiteName = if ($FullSuite) { 'text-and-ui' } else { $testClass }
-# 252 existing cases plus the text refinement session baseline.
-$expectedTextUiTests = 256
+# Includes the opt-in local refinement case, skipped by the routine suite.
+$expectedTextUiTests = 257
 $expectedImageTests = 7
 $expectedTests = if ($FullSuite) { $expectedTextUiTests } elseif ($TransportOnly -or $HotTargets -or $ImageBatch -or $ControlPerformance -or $MissingReceipt -or $PairReplacement -or $PairReplacementExpiry) { 1 } else { $expectedImageTests }
 $expectedCalls = if ($HotTargets -or $ControlPerformance) { 0 } elseif ($BatchPathReceipt) { 13 } elseif ($PairReplacement -or $PairReplacementExpiry -or $BatchInterruption) { 1 } elseif ($ImageBatch) { 3 } elseif ($FullSuite -or $TransportOnly) { 2 } else { 1 }

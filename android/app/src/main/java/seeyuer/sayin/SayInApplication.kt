@@ -43,6 +43,6 @@ class SayInApplication : Application(), ViewModelStoreOwner {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL) initializedModel?.speaking?.releaseTranslation()
+        if (level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL) initializedModel?.speaking?.releaseLanguageModels()
     }
 }

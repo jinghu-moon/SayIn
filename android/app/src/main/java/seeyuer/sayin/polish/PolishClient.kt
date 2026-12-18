@@ -15,7 +15,7 @@ import org.json.JSONObject
 
 internal enum class PolishFailure {
     MissingConfig, Unauthorized, RateLimited, Timeout, Network, Server, InvalidResponse,
-    Truncated, Refused, TooLarge, InvalidTerms, InvalidInstruction, Unknown
+    Truncated, Refused, TooLarge, InvalidTerms, InvalidInstruction, Unknown, InputTooLong, ModelUnavailable
 }
 
 internal sealed interface PolishCallResult {

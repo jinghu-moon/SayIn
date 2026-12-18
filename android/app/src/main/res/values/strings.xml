@@ -1103,6 +1103,10 @@
     <string name="polish_error_refused">model refused the request</string>
     <string name="polish_error_too_large">response too large</string>
     <string name="polish_error_unknown">unknown error</string>
+    <string name="refinement_model_required">Choose an installed offline model in settings.</string>
+    <string name="refinement_model_unavailable">model file is missing or changed. Check the file in Models.</string>
+    <string name="refinement_input_too_long">input exceeds the model limit. Select a shorter passage.</string>
+    <string name="refinement_local_quality">Offline results may change details. Review the draft before sending.</string>
     <string name="polish_current_service">Current service</string>
     <string name="polish_behavior_section">Polishing behavior</string>
     <string name="polish_usage_section">Usage</string>

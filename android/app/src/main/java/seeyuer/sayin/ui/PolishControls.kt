@@ -44,8 +44,11 @@ internal fun PolishSheet(
             Text(stringResource(R.string.polish_title), style = MiuixTheme.textStyles.title2)
             Text(stringResource(R.string.polish_sheet_description), fontSize = 13.sp,
                 color = MiuixTheme.colorScheme.onSurfaceSecondary)
-            if (!session.polish.ready) {
-                Text(stringResource(R.string.polish_not_configured), fontSize = 13.sp,
+            if (!session.refinementReady) {
+                val message = if (session.refinementProcessing == seeyuer.sayin.config.RefinementProcessing.Local) {
+                    R.string.refinement_model_required
+                } else R.string.polish_not_configured
+                Text(stringResource(message), fontSize = 13.sp,
                     color = MiuixTheme.colorScheme.error)
                 Button({ onDismiss(); onConfigure() }, Modifier.fillMaxWidth().testTag("polish-open-settings")) {
                     Text(stringResource(R.string.polish_open_settings))
@@ -131,7 +134,13 @@ internal fun PolishStatus(session: SpeakSession) {
     var compare by remember { mutableStateOf(false) }
     val failure = state.outcome as? PolishOutcome.Failure
     val text = when {
-        state.running -> stringResource(R.string.polish_running)
+        state.running -> when (state.progress?.stage) {
+            seeyuer.sayin.translation.GgufStage.Verifying -> stringResource(R.string.translation_verifying,
+                (state.progress.fraction * 100).toInt())
+            seeyuer.sayin.translation.GgufStage.Loading -> stringResource(R.string.translation_loading,
+                (state.progress.fraction * 100).toInt())
+            else -> stringResource(R.string.polish_running)
+        }
         state.outcome is PolishOutcome.NoChange -> stringResource(R.string.polish_no_change)
         failure != null -> stringResource(R.string.polish_failed, stringResource(failure.kind.labelRes()))
         state.outcome is PolishOutcome.Cancelled -> stringResource(R.string.polish_cancelled_short)
@@ -148,6 +157,10 @@ internal fun PolishStatus(session: SpeakSession) {
         state.preview?.takeIf { state.running && it.isNotBlank() }?.let {
             Text(stringResource(R.string.polish_preview) + ": " + it, Modifier.fillMaxWidth().testTag("polish-preview"),
                 fontSize = 12.sp, maxLines = 3, color = MiuixTheme.colorScheme.primary)
+        }
+        if (state.running) {
+            TextButton(stringResource(R.string.polish_cancel), session::cancelPolish,
+                Modifier.testTag("polish-stop"), minHeight = 36.dp, colors = plainTextButtonColors())
         }
         val original = state.originalText
         val result = state.resultText
@@ -190,6 +203,8 @@ internal fun PolishFailure.labelRes(): Int = when (this) {
     PolishFailure.Unknown -> R.string.polish_error_unknown
     PolishFailure.InvalidTerms -> R.string.polish_terms_invalid
     PolishFailure.InvalidInstruction -> R.string.polish_prompt_invalid
+    PolishFailure.InputTooLong -> R.string.refinement_input_too_long
+    PolishFailure.ModelUnavailable -> R.string.refinement_model_unavailable
 }
 
 @Composable

@@ -128,7 +128,7 @@ class PolishUiInstrumentedTest {
         assumeTrue(InstrumentationRegistry.getArguments().getString("refinementStorage") == "true")
         val context = instrumentation.targetContext
         check(context.packageName == "seeyuer.sayin.imagetest")
-        val catalog = LocalModelCatalog(context, TranslationCatalog.read(context), true)
+        val catalog = LocalModelCatalog(context, TranslationCatalog.read(context))
         val model = catalog.refinement.single { it.id == "qwen35-08b" }
         val fileName = model.files.single().path
         val source = File(checkNotNull(context.getExternalFilesDir(null)), "p3-model-source")

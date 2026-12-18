@@ -634,7 +634,7 @@ internal fun SpeakPage(
                 if (exceptional) Text(if (session.draftStorageIssue) stringResource(R.string.speak_draft_storage_issue) else hint,
                     Modifier.fillMaxWidth().testTag("draft-hint").semantics { liveRegion = LiveRegionMode.Polite }, fontSize = 12.sp,
                     color = color.onSurfaceSecondary)
-                if (!compact) PolishStatus(session)
+                PolishStatus(session)
                 if (session.microphoneDenied && !compact) TextButton(stringResource(R.string.asr_open_settings), {
                     context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
                 }, minHeight = 48.dp, colors = plainTextButtonColors())
