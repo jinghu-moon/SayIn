@@ -2,7 +2,6 @@ package seeyuer.sayin.ui
 
 import seeyuer.sayin.polish.PolishFailure
 import seeyuer.sayin.polish.PolishMode
-import seeyuer.sayin.polish.PolishSource
 
 internal data class PolishTicket(
     val id: String,
@@ -17,8 +16,6 @@ internal data class PolishTicket(
     val configRevision: Long,
     val configFingerprint: String,
     val promptHash: String,
-    val source: PolishSource? = null,
-    val style: String? = null,
     val promptVersion: String = "",
     val guardRevision: String = "",
 ) {
@@ -27,6 +24,7 @@ internal data class PolishTicket(
 
 internal sealed interface PolishOutcome {
     data class Success(val mode: PolishMode, val durationMillis: Long) : PolishOutcome
+    data object NoChange : PolishOutcome
     data class Failure(val kind: PolishFailure) : PolishOutcome
     data object Cancelled : PolishOutcome
 }

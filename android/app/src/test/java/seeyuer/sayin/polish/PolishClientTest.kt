@@ -60,9 +60,13 @@ class PolishClientTest {
 
     private fun client(config: PolishConfig) = PolishClient(config, allowLoopbackHttp = true)
 
+    private fun prepared(text: String, mode: PolishMode = PolishMode.Voice, target: String? = null) =
+        checkNotNull(RefinementRequest.prepare(text, mode, PolishSource.Speech, target, null, null,
+            seeyuer.sayin.config.PolishPreferences(), ""))
+
     @Test fun `missing configuration is marked unsent without a request`() {
         val result = client(base(PolishProvider.DeepSeek).copy(key = ""))
-            .call(PolishMode.Voice, text = "hello")
+            .call(prepared("hello").messages)
         assertTrue(result is PolishCallResult.Failure)
         result as PolishCallResult.Failure
         assertEquals(PolishFailure.MissingConfig, result.kind)
@@ -72,7 +76,7 @@ class PolishClientTest {
 
     @Test fun `chat success uses one request and parses usage`() {
         server.enqueue(response(body = chatResponse()))
-        val result = client(base(PolishProvider.DeepSeek)).call(PolishMode.Voice, text = "嗯那个")
+        val result = client(base(PolishProvider.DeepSeek)).call(prepared("嗯那个").messages)
         assertTrue(result is PolishCallResult.Success)
         result as PolishCallResult.Success
         assertEquals("clean text", result.text)
@@ -91,36 +95,37 @@ class PolishClientTest {
         assertTrue(messages.getJSONObject(1).getString("content").contains("嗯那个"))
     }
 
-    @Test fun `P0 reproduces source overriding selected proofreading and disabled app rules leaking into the prompt`() {
+    @Test fun `explicit proofreading with disabled app rules sends the prepared messages unchanged`() {
         server.enqueue(response(body = chatResponse("请检查一下。")))
-        client(base(PolishProvider.DeepSeek)).call(
-            mode = PolishMode.Text,
-            text = "请检查一下",
-            source = PolishSource.LocalAsr,
-            appName = "VS Code",
-            scene = null,
-        )
+        val request = checkNotNull(RefinementRequest.prepare(
+            "请检查一下", PolishMode.Text, PolishSource.Speech, null, null, "VS Code",
+            seeyuer.sayin.config.PolishPreferences(appRulesEnabled = false), "",
+        ))
+        client(base(PolishProvider.DeepSeek)).call(request.messages)
         val body = JSONObject(server.takeRequest(1, TimeUnit.SECONDS)!!.body!!.utf8())
-        val system = body.getJSONArray("messages").getJSONObject(0).getString("content")
-        // Characterization of two known P0 defects. P2 replaces these assertions with the intended behavior.
-        assertTrue(system.contains("语音转写整理器"))
-        assertTrue(system.contains("目标应用：VS Code"))
+        val messages = body.getJSONArray("messages")
+        val system = messages.getJSONObject(0).getString("content")
+        assertEquals(request.messages.system, system)
+        assertEquals(request.messages.user, messages.getJSONObject(1).getString("content"))
+        assertTrue(system.contains("文本校对器"))
+        assertFalse(system.contains("语音转写整理器"))
+        assertFalse(system.contains("目标应用"))
+        assertFalse(system.contains("场景补充"))
     }
 
-    @Test fun `P0 reproduces returned text differing from the entity decoded validation value`() {
-        val original = "请保留 a && b 的写法。"
-        val wire = "请保留 a &amp;&amp; b 的写法。"
+    @Test fun `entity decoding and limits authorize the same value returned for commit`() {
+        val original = "  请保留 a && b 和 &lt;。\n"
+        val wire = "请保留 a &amp;&amp; b 和 &amp;lt;。"
         server.enqueue(response(body = chatResponse(wire)))
-        val result = client(base(PolishProvider.DeepSeek)).call(PolishMode.Text, text = original)
-        assertTrue(result is PolishCallResult.Success)
-        // P2 must validate and return the same value instead of writing the wire representation.
-        assertEquals(original, PolishPrompts.unescapeOutput(wire, original))
-        assertEquals(wire, (result as PolishCallResult.Success).text)
+        val request = prepared(original, PolishMode.Text)
+        val result = client(base(PolishProvider.DeepSeek)).call(request.messages) as PolishCallResult.Success
+        assertEquals(wire, result.text)
+        assertEquals(RefinementResult.Completed(original, 0), request.validate(result.text, 0))
     }
 
     @Test fun `openai preset uses max completion tokens and no temperature`() {
         server.enqueue(response(body = chatResponse()))
-        client(base(PolishProvider.OpenAi)).call(PolishMode.Voice, text = "hello")
+        client(base(PolishProvider.OpenAi)).call(prepared("hello").messages)
         val body = JSONObject(server.takeRequest().body!!.utf8())
         assertTrue(body.has("max_completion_tokens"))
         assertFalse(body.has("max_tokens"))
@@ -130,7 +135,7 @@ class PolishClientTest {
 
     @Test fun `unverified openai model does not inherit reasoning or completion field`() {
         server.enqueue(response(body = chatResponse("ok")))
-        client(base(PolishProvider.OpenAi).copy(model = "custom-gpt")).call(PolishMode.Voice, text = "hello")
+        client(base(PolishProvider.OpenAi).copy(model = "custom-gpt")).call(prepared("hello").messages)
         val body = JSONObject(server.takeRequest().body!!.utf8())
         assertTrue(body.has("max_tokens"))
         assertFalse(body.has("max_completion_tokens"))
@@ -140,7 +145,7 @@ class PolishClientTest {
     @Test fun `unverified anthropic model does not inherit thinking fields`() {
         server.enqueue(response(body = messagesResponse("ok")))
         client(base(PolishProvider.Anthropic, PolishProtocol.Messages).copy(model = "custom-claude"))
-            .call(PolishMode.Voice, text = "hello")
+            .call(prepared("hello").messages)
         val body = JSONObject(server.takeRequest().body!!.utf8())
         assertFalse(body.has("thinking"))
         assertFalse(body.has("output_config"))
@@ -149,7 +154,7 @@ class PolishClientTest {
     @Test fun `anthropic success uses system and thinking fields`() {
         server.enqueue(response(body = messagesResponse()))
         val result = client(base(PolishProvider.Anthropic, PolishProtocol.Messages))
-            .call(PolishMode.Translate, targetLanguage = "ja", text = "请改到周五")
+            .call(prepared("请改到周五", PolishMode.Translate, "ja").messages)
         assertTrue(result is PolishCallResult.Success)
         assertEquals("译文", (result as PolishCallResult.Success).text)
         val request = server.takeRequest()
@@ -217,7 +222,7 @@ class PolishClientTest {
         server.enqueue(response(body = body))
         val partials = mutableListOf<String>()
         val result = client(base(PolishProvider.DeepSeek)).callStreaming(
-            PolishMode.Voice, text = "嗯那个", onPartial = { partials += it },
+            prepared("嗯那个").messages, onPartial = { partials += it },
         )
         assertTrue(result is PolishCallResult.Success)
         result as PolishCallResult.Success
@@ -252,7 +257,7 @@ class PolishClientTest {
                 data: [DONE]
             """.trimIndent()))
             val result = PolishClient(config.withKey("fixture"), client)
-                .callStreaming(PolishMode.Voice, text = "嗯那个") as PolishCallResult.Success
+                .callStreaming(prepared("嗯那个").messages) as PolishCallResult.Success
             assertEquals(2L, result.outputTokens)
         }
     }
@@ -267,7 +272,7 @@ class PolishClientTest {
         """.trimIndent()
         server.enqueue(response(body = body))
         val result = client(base(PolishProvider.Anthropic, PolishProtocol.Messages))
-            .callStreaming(PolishMode.Voice, text = "x")
+            .callStreaming(prepared("x").messages)
         assertTrue(result is PolishCallResult.Success)
         result as PolishCallResult.Success
         assertEquals("译", result.text)
@@ -284,7 +289,7 @@ class PolishClientTest {
             data: {"type":"error"}
         """.trimIndent()))
         val result = client(base(PolishProvider.Anthropic, PolishProtocol.Messages))
-            .callStreaming(PolishMode.Voice, text = "x") as PolishCallResult.Failure
+            .callStreaming(prepared("x").messages) as PolishCallResult.Failure
         assertEquals("actual-claude", result.responseModel)
         assertEquals(10L, result.usage?.inputTotal)
         assertEquals(3L, result.usage?.cacheRead)
@@ -312,19 +317,19 @@ class PolishClientTest {
     }
 
     @Test fun `missing key is rejected before network`() {
-        val result = client(base(PolishProvider.DeepSeek).copy(key = "")).call(PolishMode.Voice, text = "x")
+        val result = client(base(PolishProvider.DeepSeek).copy(key = "")).call(prepared("x").messages)
         assertEquals(PolishFailure.MissingConfig, (result as PolishCallResult.Failure).kind)
         assertEquals(0, server.requestCount)
     }
 
     private fun assertFailure(expected: PolishFailure, config: PolishConfig) {
-        val result = client(config).call(PolishMode.Voice, text = "test")
+        val result = client(config).call(prepared("test").messages)
         assertTrue(result is PolishCallResult.Failure)
         assertEquals(expected, (result as PolishCallResult.Failure).kind)
     }
 
     private fun assertFailureStreaming(expected: PolishFailure, config: PolishConfig) {
-        val result = client(config).callStreaming(PolishMode.Voice, text = "test")
+        val result = client(config).callStreaming(prepared("test").messages)
         assertTrue(result is PolishCallResult.Failure)
         assertEquals(expected, (result as PolishCallResult.Failure).kind)
     }

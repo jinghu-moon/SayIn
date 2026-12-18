@@ -15,7 +15,7 @@ import org.json.JSONObject
 
 internal enum class PolishFailure {
     MissingConfig, Unauthorized, RateLimited, Timeout, Network, Server, InvalidResponse,
-    Truncated, Refused, TooLarge, Unknown
+    Truncated, Refused, TooLarge, InvalidTerms, InvalidInstruction, Unknown
 }
 
 internal sealed interface PolishCallResult {
@@ -39,47 +39,30 @@ internal sealed interface PolishCallResult {
     ) : PolishCallResult
 }
 
-internal data class PolishGuardContext(
-    val input: String,
-    val mode: PolishMode,
-    val targetLanguage: String? = null,
-    val source: PolishSource? = null,
-)
-
 internal class PolishClient(
     private val config: PolishConfig,
     private val client: OkHttpClient = defaultClient(),
     private val allowLoopbackHttp: Boolean = false,
 ) {
-    fun call(mode: PolishMode, targetLanguage: String? = null, appName: String? = null,
-             scene: PolishScene? = null, customRewrite: String? = null, text: String,
-             hotwords: String? = null, onCall: (Call) -> Unit = {},
-             source: PolishSource? = null, style: PolishTranslateStyle? = null,
-             terms: String? = null, userStyle: String? = null): PolishCallResult {
-        val system = PolishPrompts.system(mode, targetLanguage, appName, customRewrite, scene, hotwords,
-            source = source, style = style, terms = terms, userStyle = userStyle)
-        return callRaw(system, PolishPrompts.user(text), maxTokens = 4096, onCall = onCall,
-            guard = PolishGuardContext(text, mode, targetLanguage, source))
-    }
+    fun call(messages: RefinementMessages, onCall: (Call) -> Boolean = { true }): PolishCallResult =
+        callRaw(messages.system, messages.user, maxTokens = 4096, onCall = onCall)
 
-    fun test(): PolishCallResult =
-        callRaw("你是连接测试器。只输出 OK，不解释。", "<input_text>OK</input_text>",
+    fun test(): PolishCallResult {
+        val result = callRaw("你是连接测试器。只输出 OK，不解释。", "<input_text>OK</input_text>",
             maxTokens = 512, acceptTruncated = true)
-
-    fun callStreaming(mode: PolishMode, targetLanguage: String? = null, appName: String? = null,
-                      scene: PolishScene? = null, customRewrite: String? = null, text: String,
-                      hotwords: String? = null, onCall: (Call) -> Unit = {},
-                      onPartial: (String) -> Unit = {},
-                      source: PolishSource? = null, style: PolishTranslateStyle? = null,
-                      terms: String? = null, userStyle: String? = null): PolishCallResult {
-        val system = PolishPrompts.system(mode, targetLanguage, appName, customRewrite, scene, hotwords,
-            source = source, style = style, terms = terms, userStyle = userStyle)
-        return streamRaw(system, PolishPrompts.user(text), 4096, onCall, onPartial,
-            guard = PolishGuardContext(text, mode, targetLanguage, source))
+        if (result is PolishCallResult.Success && result.text.isBlank()) return PolishCallResult.Failure(
+            PolishFailure.InvalidResponse, result.httpStatus, result.durationMillis, result.usage,
+            responseModel = result.responseModel,
+        )
+        return result
     }
 
-    fun callRaw(system: String, user: String, maxTokens: Int, onCall: (Call) -> Unit = {},
-                acceptTruncated: Boolean = false, guard: PolishGuardContext? = null): PolishCallResult {
+    fun callStreaming(messages: RefinementMessages, onCall: (Call) -> Boolean = { true },
+                      onPartial: (String) -> Unit = {}): PolishCallResult =
+        streamRaw(messages.system, messages.user, 4096, onCall, onPartial)
+
+    private fun callRaw(system: String, user: String, maxTokens: Int, onCall: (Call) -> Boolean = { true },
+                        acceptTruncated: Boolean = false): PolishCallResult {
         val error = config.validate(allowLoopbackHttp)
         if (error != null) return PolishCallResult.Failure(PolishFailure.MissingConfig, requestSent = false)
         val started = System.nanoTime()
@@ -87,7 +70,9 @@ internal class PolishClient(
             return PolishCallResult.Failure(PolishFailure.InvalidResponse, requestSent = false)
         }
         return try {
-            client.newCall(request).also(onCall).execute().use { response ->
+            val call = client.newCall(request)
+            if (!onCall(call)) return PolishCallResult.Failure(PolishFailure.Unknown, requestSent = false)
+            call.execute().use { response ->
                 val elapsed = (System.nanoTime() - started) / 1_000_000
                 if (!response.isSuccessful) {
                     return PolishCallResult.Failure(httpFailure(response.code), response.code, elapsed)
@@ -96,7 +81,7 @@ internal class PolishClient(
                     ?: return PolishCallResult.Failure(PolishFailure.TooLarge, response.code, elapsed)
                 val body = decodeStrict(bytes)
                     ?: return PolishCallResult.Failure(PolishFailure.InvalidResponse, response.code, elapsed)
-                parse(body, response.code, elapsed, acceptTruncated, guard)
+                parse(body, response.code, elapsed, acceptTruncated)
             }
         } catch (_: SocketTimeoutException) {
             PolishCallResult.Failure(PolishFailure.Timeout, durationMillis = elapsed(started))
@@ -165,8 +150,7 @@ internal class PolishClient(
     }
 
     private fun streamRaw(system: String, user: String, maxTokens: Int,
-                          onCall: (Call) -> Unit, onPartial: (String) -> Unit,
-                          guard: PolishGuardContext? = null): PolishCallResult {
+                          onCall: (Call) -> Boolean, onPartial: (String) -> Unit): PolishCallResult {
         val error = config.validate(allowLoopbackHttp)
         if (error != null) return PolishCallResult.Failure(PolishFailure.MissingConfig, requestSent = false)
         val started = System.nanoTime()
@@ -190,7 +174,9 @@ internal class PolishClient(
             kind, status, elapsed(started), usage, responseModel = responseModel,
         )
         return try {
-            client.newCall(request).also(onCall).execute().use { response ->
+            val call = client.newCall(request)
+            if (!onCall(call)) return PolishCallResult.Failure(PolishFailure.Unknown, requestSent = false)
+            call.execute().use { response ->
                 status = response.code
                 if (!response.isSuccessful) {
                     return failure(httpFailure(response.code))
@@ -220,6 +206,7 @@ internal class PolishClient(
                             val choices = json.optJSONArray("choices")
                             val choice = choices?.optJSONObject(0)
                             val delta = choice?.optJSONObject("delta")
+                            if (delta?.has("refusal") == true && !delta.isNull("refusal")) return failure(PolishFailure.Refused)
                             if (delta?.has("tool_calls") == true) return failure(PolishFailure.InvalidResponse)
                             delta?.opt("content")?.let { textContent(it) }?.let { text.append(it) }
                             choice?.optString("finish_reason")?.takeIf { it.isNotBlank() }?.let { finishReason = it }
@@ -254,10 +241,6 @@ internal class PolishClient(
                         }
                     }
                     val current = text.toString()
-                    if (current.codePointCount(0, current.length) > MAX_OUTPUT_CODEPOINTS ||
-                        current.toByteArray(Charsets.UTF_8).size > MAX_OUTPUT_BYTES) {
-                        return failure(PolishFailure.TooLarge)
-                    }
                     if (text.length != previousLength) onPartial(current)
                 }
                 if (!done) return failure(PolishFailure.InvalidResponse)
@@ -268,9 +251,6 @@ internal class PolishClient(
                     "content_filter", "refusal" -> return failure(PolishFailure.Refused)
                     else -> return failure(PolishFailure.InvalidResponse)
                 }
-                val problem = guard?.let { PolishPrompts.outputProblem(text.toString(), it.input, it.mode, it.targetLanguage, it.source) }
-                    ?: PolishPrompts.outputProblem(text.toString())
-                if (problem != null) return failure(if (problem == "too_long") PolishFailure.TooLarge else PolishFailure.InvalidResponse)
                 PolishCallResult.Success(text.toString(), usage, elapsed(started), response.code, responseModel)
             }
         } catch (_: SocketTimeoutException) {
@@ -282,13 +262,12 @@ internal class PolishClient(
         }
     }
 
-    private fun parse(body: String, status: Int, elapsed: Long, acceptTruncated: Boolean,
-                        guard: PolishGuardContext? = null): PolishCallResult {
+    private fun parse(body: String, status: Int, elapsed: Long, acceptTruncated: Boolean): PolishCallResult {
         val json = runCatching { JSONObject(body) }.getOrNull()
             ?: return PolishCallResult.Failure(PolishFailure.InvalidResponse, status, elapsed)
         return when (config.protocol) {
-            PolishProtocol.Chat -> parseChat(json, status, elapsed, acceptTruncated, guard)
-            PolishProtocol.Messages -> parseMessages(json, status, elapsed, acceptTruncated, guard)
+            PolishProtocol.Chat -> parseChat(json, status, elapsed, acceptTruncated)
+            PolishProtocol.Messages -> parseMessages(json, status, elapsed, acceptTruncated)
         }
     }
 
@@ -296,7 +275,7 @@ internal class PolishClient(
         PolishUsage.fromChat(json.optJSONObject("usage"), gemini = config.officialCatalogProvider == "google")
 
     private fun parseChat(json: JSONObject, status: Int, elapsed: Long,
-                          acceptTruncated: Boolean, guard: PolishGuardContext? = null): PolishCallResult {
+                          acceptTruncated: Boolean): PolishCallResult {
         val choices = json.optJSONArray("choices")
         if (choices == null || choices.length() != 1) return PolishCallResult.Failure(PolishFailure.InvalidResponse, status, elapsed)
         val choice = choices.optJSONObject(0) ?: return PolishCallResult.Failure(PolishFailure.InvalidResponse, status, elapsed)
@@ -318,19 +297,12 @@ internal class PolishClient(
         if (message.has("tool_calls")) return PolishCallResult.Failure(PolishFailure.InvalidResponse, status, elapsed, usage)
         val text = textContent(message.opt("content"))
             ?: return PolishCallResult.Failure(PolishFailure.InvalidResponse, status, elapsed, usage)
-        val problem = guard?.let { PolishPrompts.outputProblem(text, it.input, it.mode, it.targetLanguage, it.source) }
-            ?: PolishPrompts.outputProblem(text)
-        return if (problem != null) {
-            PolishCallResult.Failure(
-                if (problem == "too_long") PolishFailure.TooLarge else PolishFailure.InvalidResponse,
-                status, elapsed, usage,
-            )
-        } else PolishCallResult.Success(text, usage, elapsed, status,
+        return PolishCallResult.Success(text, usage, elapsed, status,
             responseModel = json.optString("model").takeIf { it.isNotBlank() })
     }
 
     private fun parseMessages(json: JSONObject, status: Int, elapsed: Long,
-                              acceptTruncated: Boolean, guard: PolishGuardContext? = null): PolishCallResult {
+                              acceptTruncated: Boolean): PolishCallResult {
         val usage = PolishUsage.fromMessages(json.optJSONObject("usage"))
         when (json.optString("stop_reason")) {
             "end_turn" -> Unit
@@ -352,14 +324,7 @@ internal class PolishClient(
                 }
             }
         }
-        val problem = guard?.let { PolishPrompts.outputProblem(text, it.input, it.mode, it.targetLanguage, it.source) }
-            ?: PolishPrompts.outputProblem(text)
-        return if (problem != null) {
-            PolishCallResult.Failure(
-                if (problem == "too_long") PolishFailure.TooLarge else PolishFailure.InvalidResponse,
-                status, elapsed, usage,
-            )
-        } else PolishCallResult.Success(text, usage, elapsed, status,
+        return PolishCallResult.Success(text, usage, elapsed, status,
             responseModel = json.optString("model").takeIf { it.isNotBlank() })
     }
 
@@ -378,8 +343,6 @@ internal class PolishClient(
     companion object {
         private val JSON = "application/json; charset=utf-8".toMediaType()
         const val MAX_RESPONSE_BYTES = 65_536
-        const val MAX_OUTPUT_CODEPOINTS = 4000
-        const val MAX_OUTPUT_BYTES = 16_384
 
         internal fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .retryOnConnectionFailure(false)

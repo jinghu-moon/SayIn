@@ -1043,6 +1043,7 @@
     <string name="polish_run_again">再次 AI 润色</string>
     <string name="polish_cancel">取消 AI 润色</string>
     <string name="polish_done">已润色 · 可撤销</string>
+    <string name="polish_no_change">无需修改</string>
     <string name="polish_cancelled">已取消 AI 润色</string>
     <string name="polish_send_note">润色后的草稿必须显式点发送，不会重新进入自动倒计时</string>
 

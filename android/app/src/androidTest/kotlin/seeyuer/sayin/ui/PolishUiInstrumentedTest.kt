@@ -23,6 +23,8 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.io.FileInputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -129,14 +131,23 @@ class PolishUiInstrumentedTest {
         }
     }
 
-    @Test fun refinementBaselineReproducesNoChangeLosingConfirmation() {
+    @Test fun noChangeKeepsThePriorComparisonAndPendingConfirmation() {
         check(compose.activity.packageName == "seeyuer.sayin.imagetest")
         val calls = AtomicInteger()
+        val responseReady = CountDownLatch(1)
+        val staleSelectionReady = CountDownLatch(1)
         val revised = "把文档发给我。"
         val http = OkHttpClient.Builder().addInterceptor { chain ->
-            calls.incrementAndGet()
+            val attempt = calls.incrementAndGet()
+            if (attempt == 4) check(responseReady.await(10, TimeUnit.SECONDS))
+            if (attempt == 5) check(staleSelectionReady.await(10, TimeUnit.SECONDS))
+            val reply = when (attempt) {
+                3 -> "<think>private reasoning</think>"
+                4, 5 -> "先把文档发给我。"
+                else -> revised
+            }
             val body = JSONObject().put("choices", JSONArray().put(JSONObject()
-                .put("message", JSONObject().put("content", revised))
+                .put("message", JSONObject().put("content", reply))
                 .put("finish_reason", "stop")))
                 .put("usage", JSONObject().put("prompt_tokens", 10).put("completion_tokens", 8))
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
@@ -173,24 +184,54 @@ class PolishUiInstrumentedTest {
                 session.changeDraft(session.draft.copy(selection = selected))
                 session.startPolish(PolishMode.Text)
             }
-            compose.waitUntil(5_000) { calls.get() == 2 && session.polishState.hasResult && !session.polishState.running }
+            compose.waitUntil(5_000) { calls.get() == 2 && session.polishState.outcome == PolishOutcome.NoChange }
             compose.runOnIdle {
                 assertEquals(result, session.draft.text)
-                // This is the P0 defect. P2 replaces it with the pending-confirmation invariant.
-                assertFalse(session.polishConfirmationPending)
+                assertTrue(session.polishConfirmationPending)
+                assertEquals(original, session.polishState.originalText)
+                assertEquals(result, session.polishState.resultText)
+                session.startPolish(PolishMode.Text)
+            }
+            compose.waitUntil(5_000) { session.polishState.outcome is PolishOutcome.Failure }
+            compose.runOnIdle {
+                assertEquals(result, session.draft.text)
+                assertTrue(session.polishConfirmationPending)
+                session.startPolish(PolishMode.Text)
+            }
+            compose.waitUntil(5_000) { calls.get() == 4 }
+            compose.runOnIdle {
+                session.cancelPolish()
+                assertTrue(session.polishConfirmationPending)
                 session.undo()
                 assertEquals(original, session.draft.text)
                 session.redo()
                 assertEquals(result, session.draft.text)
             }
+            responseReady.countDown()
+            compose.waitUntil(5_000) {
+                runBlocking { session.polish.usageReport(1, configId = fixture.id) }.entries.any { it.outcome == "cancelled" }
+            }
+            compose.runOnIdle {
+                assertEquals(result, session.draft.text)
+                session.changeDraft(session.draft.copy(selection = selected))
+                session.startPolish(PolishMode.Text)
+            }
+            compose.waitUntil(5_000) { calls.get() == 5 }
+            compose.runOnIdle { session.changeDraft(session.draft.copy(selection = TextRange(0))) }
+            staleSelectionReady.countDown()
+            compose.waitUntil(5_000) { session.polishState.outcome == PolishOutcome.Cancelled && !session.polishState.running }
+            compose.runOnIdle { assertEquals(TextFieldValue(result, TextRange(0)), session.draft) }
             val report = runBlocking { session.polish.usageReport(1, configId = fixture.id) }
-            assertEquals(2, report.entries.size)
-            assertTrue(report.entries.all { it.outcome == "success" })
+            assertEquals(5, report.entries.size)
+            assertEquals(3, report.entries.count { it.outcome == "success" })
+            assertTrue(report.entries.any { it.outcome == "invalidresponse" })
             compose.setContent { SayInTheme { PolishUsagePage(session, Modifier.fillMaxSize(), rememberScrollState()) } }
             val rowTag = "polish-usage-row-${report.entries.first().callId}"
             compose.waitUntil(5_000) { compose.onAllNodesWithTag(rowTag).fetchSemanticsNodes().isNotEmpty() }
             captureBaseline("cloud-usage")
         } finally {
+            responseReady.countDown()
+            staleSelectionReady.countDown()
             compose.runOnIdle { previous?.let(session.polish::selectConfig) }
             compose.waitUntil(5_000) { !session.polish.saving }
             compose.runOnIdle { session.polish.deleteConfig(fixture.id) }

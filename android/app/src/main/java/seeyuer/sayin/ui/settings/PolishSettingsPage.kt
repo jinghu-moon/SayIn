@@ -33,6 +33,7 @@ import seeyuer.sayin.designsystem.icon.SayInIcon
 import seeyuer.sayin.polish.*
 import seeyuer.sayin.ui.AppSheetInsideMargin
 import seeyuer.sayin.ui.SpeakSession
+import seeyuer.sayin.ui.labelRes
 import seeyuer.sayin.ui.plainTextButtonColors
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
@@ -937,18 +938,4 @@ internal fun providerLabel(provider: PolishProvider): Int = when (provider) {
     PolishProvider.Doubao -> R.string.polish_provider_doubao
     PolishProvider.Zai -> R.string.polish_provider_zai
     PolishProvider.Custom -> R.string.polish_provider_custom
-}
-
-private fun PolishFailure.labelRes(): Int = when (this) {
-    PolishFailure.MissingConfig -> R.string.polish_error_missing
-    PolishFailure.Unauthorized -> R.string.polish_error_unauthorized
-    PolishFailure.RateLimited -> R.string.polish_error_rate
-    PolishFailure.Timeout -> R.string.polish_error_timeout
-    PolishFailure.Network -> R.string.polish_error_network
-    PolishFailure.Server -> R.string.polish_error_server
-    PolishFailure.InvalidResponse -> R.string.polish_error_invalid
-    PolishFailure.Truncated -> R.string.polish_error_truncated
-    PolishFailure.Refused -> R.string.polish_error_refused
-    PolishFailure.TooLarge -> R.string.polish_error_too_large
-    PolishFailure.Unknown -> R.string.polish_error_unknown
 }

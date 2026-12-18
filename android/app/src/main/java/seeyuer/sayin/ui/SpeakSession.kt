@@ -12,6 +12,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import java.io.Closeable
 import java.util.UUID
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import seeyuer.sayin.config.AppConfig
 import seeyuer.sayin.config.ConfigStoreState
@@ -32,7 +33,6 @@ import seeyuer.sayin.translation.*
 import seeyuer.sayin.models.*
 import seeyuer.sayin.BuildConfig
 import seeyuer.sayin.SayInApplication
-import okhttp3.Call
 
 /** One process-local speaking session, independent of any page, Activity or entry point.
  * A send ticket is deliberately ephemeral: changing visibility can never restore it.
@@ -63,23 +63,7 @@ internal class SpeakSession(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val polish = PolishManager(appContext, scope)
     var polishState by mutableStateOf(PolishState()); private set
-    private var polishRequest: PolishRequest? = null
-
-    private class PolishRequest {
-        @Volatile var cancelled = false
-            private set
-        @Volatile private var call: Call? = null
-
-        fun attach(value: Call) {
-            call = value
-            if (cancelled) value.cancel()
-        }
-
-        fun cancel() {
-            cancelled = true
-            call?.cancel()
-        }
-    }
+    private var polishRequest: RefinementCancellation? = null
     private var voiceOrigin = false
     private var typedSinceVoice = false
     private var recordingStartedEmpty = false
@@ -416,10 +400,6 @@ internal class SpeakSession(
         (recognition as? SpeechRecognition)?.hotwords = {
             (context.applicationContext as? SayInApplication)?.cloudSettings?.state?.value?.profiles?.hotwords.orEmpty()
         }
-        polish.onConfigurationChanged = {
-            cancelPolish()
-            polishState = PolishState(confirmationPending = polishState.confirmationPending)
-        }
         scope.launch { recognition.state.collect { result ->
             if (result.phase == RecognitionPhase.Listening && asr.phase != RecognitionPhase.Listening) recordingStartedAtMillis = SystemClock.elapsedRealtime()
             if (acceptRecognition && asr.phase == RecognitionPhase.Listening && result.phase != RecognitionPhase.Listening)
@@ -497,7 +477,9 @@ internal class SpeakSession(
         if (!translation.complete && (old.translation != core.translation || previous.accounts != next.accounts)) {
             invalidateTranslation()
         }
-        if (old.polish != core.polish || previous.accounts != next.accounts) cancelPolish()
+        if (old.polish.refinementParameters() != core.polish.refinementParameters() ||
+            previous.activeRefinementAccount()?.copy(name = "") != next.activeRefinementAccount()?.copy(name = "") ||
+            previous.lexicon.polishHotwords != next.lexicon.polishHotwords) cancelPolish()
         if (availableRecognitionId != core.asr.modelId) {
             availableRecognitionId = core.asr.modelId
             val id = availableRecognitionId ?: localCatalog.defaultRecognitionId
@@ -921,108 +903,83 @@ internal class SpeakSession(
     fun startPolish(mode: PolishMode, targetLanguage: String? = null,
                     translateStyle: PolishTranslateStyle? = null) {
         if (!canPolish) return
-        val config = polish.config ?: run {
-            polishState = PolishState(outcome = PolishOutcome.Failure(PolishFailure.MissingConfig))
-            return
-        }
-        val language = if (mode == PolishMode.Translate) targetLanguage ?: polish.targetLanguage else null
-        if (mode == PolishMode.Translate && PolishPrompts.validateTargetLanguage(language.orEmpty()) != null) {
-            polishState = PolishState(outcome = PolishOutcome.Failure(PolishFailure.InvalidResponse))
-            return
-        }
+        val committed = configuration.committed?.config ?: return
+        val config = committed.activeRefinementAccount() ?: return
         val selection = draft.selection
         val selected = selection.min != selection.max
         val start = if (selected) selection.min else 0
         val end = if (selected) selection.max else draft.text.length
+        if (start !in 0..end || end > draft.text.length) return
         val sourceText = draft.text.substring(start, end)
         if (sourceText.isBlank()) return
-        val appName = receiver.foregroundApplication?.name
-        val scene = polish.sceneFor(appName)
         val source = when {
             selected -> PolishSource.Selection
-            voiceOrigin && !typedSinceVoice -> PolishSource.LocalAsr
+            voiceOrigin && !typedSinceVoice -> PolishSource.Speech
             voiceOrigin && typedSinceVoice -> PolishSource.Mixed
             else -> PolishSource.Ime
         }
-        val custom = polish.customRewrite.takeIf { mode == PolishMode.Custom }
-        val terms = polish.hotwords.takeIf { mode == PolishMode.Translate }
-        val userStyle = polish.customRewrite.takeIf { mode != PolishMode.Custom }
-        val style = if (mode == PolishMode.Translate) {
-            translateStyle ?: PolishPrompts.autoTranslateStyle(appName)
-        } else null
-        val system = PolishPrompts.system(mode, language, appName, custom, scene, polish.hotwords,
-            source = source, style = style, terms = terms, userStyle = userStyle)
+        val prepared = RefinementRequest.prepare(sourceText, mode, source, targetLanguage, translateStyle,
+            receiver.foregroundApplication?.name, committed.core.polish, committed.lexicon.polishHotwords) ?: run {
+            val reason = committed.core.polish.refinementPreferenceProblem(committed.lexicon.polishHotwords)
+            polishState = polishState.copy(outcome = PolishOutcome.Failure(reason ?: PolishFailure.InvalidResponse))
+            return
+        }
+        cancelAutoSend()
         val ticket = PolishTicket(
             id = UUID.randomUUID().toString(), draftId = draftId, version = interaction.version,
-            start = start, end = end, sourceText = sourceText, mode = mode, targetLanguage = language,
+            start = start, end = end, sourceText = sourceText, mode = mode, targetLanguage = prepared.targetLanguage,
             configId = config.id, configRevision = config.revision,
-            configFingerprint = config.fingerprint, promptHash = PolishPrompts.hash(system),
-            source = source, style = style?.id, promptVersion = PolishPrompts.PROMPT_VERSION,
+            configFingerprint = config.fingerprint, promptHash = PolishPrompts.hash(prepared.messages.system),
+            promptVersion = PolishPrompts.PROMPT_VERSION,
             guardRevision = PolishPrompts.GUARD_REVISION,
         )
-        polishRequest?.cancel()
-        val request = PolishRequest()
-        polishRequest = request
-        polishState = PolishState(ticket = ticket, running = true, confirmationPending = polishState.confirmationPending)
-        val useStreaming = polish.streamingPreview
-        val hotwords = polish.hotwords
+        val cancellation = RefinementCancellation()
+        val backend = polish.cloudBackend(config, polishClient)
+        polishRequest = cancellation
+        polishState = polishState.copy(ticket = ticket, running = true, outcome = null, preview = null)
         scope.launch {
-            val accounting = runCatching {
-                polish.beginCall(config, if (mode == PolishMode.Translate) PolishCallPurpose.Translation
-                else PolishCallPurpose.Polish)
-            }.getOrNull()
-            val result = if (accounting == null) {
-                PolishCallResult.Failure(PolishFailure.Unknown, requestSent = false)
-            } else withContext(NonCancellable + Dispatchers.IO) {
-                if (request.cancelled) return@withContext PolishCallResult.Failure(PolishFailure.Unknown, requestSent = false)
-                val client = polishClient(config)
-                if (useStreaming) {
-                    client.callStreaming(
-                        mode = mode, targetLanguage = language, appName = appName, scene = scene,
-                        customRewrite = custom, text = sourceText, hotwords = hotwords,
-                        source = source, style = style, terms = terms, userStyle = userStyle,
-                        onCall = request::attach,
-                        onPartial = { partial ->
-                            scope.launch {
-                                if (polishState.running && polishState.ticket?.id == ticket.id) {
-                                    polishState = polishState.copy(preview = partial)
-                                }
-                            }
-                        },
-                    )
-                } else {
-                    client.call(
-                        mode = mode, targetLanguage = language, appName = appName, scene = scene,
-                        customRewrite = custom, text = sourceText, hotwords = hotwords,
-                        source = source, style = style, terms = terms, userStyle = userStyle,
-                        onCall = request::attach,
-                    )
+            val previews = Channel<String>(Channel.CONFLATED)
+            val previewJob = launch {
+                for (preview in previews) {
+                    if (polishRequest === cancellation) polishState = polishState.copy(preview = preview.ifEmpty { null })
+                    delay(50)
                 }
             }
-            withContext(NonCancellable) {
-                if (accounting != null) runCatching { polish.finishCall(accounting, result, request.cancelled) }
+            val result = try {
+                backend.run(prepared, cancellation) { previews.trySend(it) }
+            } finally {
+                previews.cancel()
+                previewJob.cancel()
             }
-            if (polishRequest !== request || !isActive || polishState.ticket?.id != ticket.id || !polishState.running) return@launch
+            if (polishRequest !== cancellation || cancellation.cancelled || !isActive) return@launch
             polishRequest = null
+            polishState = polishState.copy(running = false, preview = null)
+            val current = configuration.committed?.config
+            val active = current?.activeRefinementAccount()
+            if (current == null || active == null || !ticket.matches(draftId, interaction.version) ||
+                draft.selection != selection || draft.composition != null ||
+                ticket.start !in 0..ticket.end || ticket.end > draft.text.length ||
+                draft.text.substring(ticket.start, ticket.end) != ticket.sourceText ||
+                current.core.polish.refinementParameters() != committed.core.polish.refinementParameters() ||
+                current.lexicon.polishHotwords != committed.lexicon.polishHotwords || active.id != ticket.configId ||
+                active.revision != ticket.configRevision || active.fingerprint != ticket.configFingerprint || active.key != config.key
+            ) {
+                polishState = polishState.copy(outcome = PolishOutcome.Cancelled)
+                return@launch
+            }
             when (result) {
-                is PolishCallResult.Success -> {
-                    if (draftId != ticket.draftId || interaction.version != ticket.version ||
-                        polish.config?.id != ticket.configId ||
-                        polish.config?.revision != ticket.configRevision ||
-                        polish.config?.fingerprint != ticket.configFingerprint ||
-                        draft.text.substring(ticket.start, ticket.end) != ticket.sourceText) {
-                        polishState = PolishState(ticket = ticket, outcome = PolishOutcome.Cancelled)
-                        return@launch
-                    }
-                    val next = if (ticket.start == ticket.end) result.text
-                    else draft.text.replaceRange(ticket.start, ticket.end, result.text)
+                is RefinementResult.Completed -> {
                     val original = draft.text
-                    if (next == original) {
-                        polishState = PolishState(ticket = ticket, outcome = PolishOutcome.Success(mode, result.durationMillis),
-                            originalText = original, resultText = next)
+                    if (original.length - (ticket.end - ticket.start) + result.text.length > SPEAKING_DRAFT_MAX_LENGTH) {
+                        polishState = polishState.copy(outcome = PolishOutcome.Failure(PolishFailure.TooLarge))
                         return@launch
                     }
-                    val caret = if (ticket.start == ticket.end) result.text.length else ticket.start + result.text.length
+                    if (result.text == ticket.sourceText) {
+                        polishState = polishState.copy(outcome = PolishOutcome.NoChange)
+                        return@launch
+                    }
+                    val next = original.replaceRange(ticket.start, ticket.end, result.text)
+                    val caret = ticket.start + result.text.length
                     captureSession = null
                     history.breakGroup()
                     changeDraft(TextFieldValue(next, TextRange(caret)))
@@ -1033,13 +990,7 @@ internal class SpeakSession(
                         confirmationPending = true, originalText = original, resultText = next,
                     )
                 }
-                is PolishCallResult.Failure -> {
-                    polishState = PolishState(
-                        ticket = ticket, running = false,
-                        outcome = PolishOutcome.Failure(result.kind),
-                        confirmationPending = polishState.confirmationPending,
-                    )
-                }
+                is RefinementResult.Failed -> polishState = polishState.copy(outcome = PolishOutcome.Failure(result.reason))
             }
         }
     }
@@ -1048,8 +999,7 @@ internal class SpeakSession(
         if (!polishState.running) return
         polishRequest?.cancel()
         polishRequest = null
-        polishState = PolishState(ticket = polishState.ticket, outcome = PolishOutcome.Cancelled,
-            confirmationPending = polishState.confirmationPending)
+        polishState = polishState.copy(running = false, outcome = PolishOutcome.Cancelled, preview = null)
     }
 
     private fun snapshot() = SpeakingSnapshot(draft.copy(composition = null),

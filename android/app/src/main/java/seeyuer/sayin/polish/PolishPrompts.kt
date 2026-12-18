@@ -22,9 +22,9 @@ internal enum class PolishMode(val id: String, val builtin: Boolean = true) {
 }
 
 internal enum class PolishSource {
-    LocalAsr, CloudAsr, Ime, Clipboard, Selection, Mixed;
+    LocalAsr, CloudAsr, Speech, Ime, Clipboard, Selection, Mixed;
 
-    val usesVoicePrompt: Boolean get() = this == LocalAsr || this == CloudAsr
+    val usesVoicePrompt: Boolean get() = this == LocalAsr || this == CloudAsr || this == Speech
 }
 
 internal enum class PolishTranslateStyle(val id: String, val line: String) {
@@ -68,8 +68,8 @@ internal enum class PolishScene(val id: String, val prompt: String) {
 }
 
 internal object PolishPrompts {
-    const val PROMPT_VERSION = "2"
-    const val GUARD_REVISION = "guard-1"
+    const val PROMPT_VERSION = "3"
+    const val GUARD_REVISION = "guard-2"
     const val INPUT_OPEN = "<input_text>"
     const val INPUT_CLOSE = "</input_text>"
 
@@ -250,11 +250,7 @@ internal object PolishPrompts {
             return translationSystem(targetLanguage, appName, source, style, terms ?: hotwords,
                 userStyle, includeTranslationExamples)
         }
-        val baseMode = when (mode) {
-            PolishMode.Voice -> if (source != null && !source.usesVoicePrompt) PolishMode.Text else PolishMode.Voice
-            PolishMode.Text -> if (source != null && source.usesVoicePrompt) PolishMode.Voice else PolishMode.Text
-            else -> PolishMode.Text
-        }
+        val baseMode = if (mode == PolishMode.Voice) PolishMode.Voice else PolishMode.Text
         val parts = mutableListOf(if (baseMode == PolishMode.Voice) voice else text)
         if (baseMode == PolishMode.Voice && voiceItn) parts += ITN_LINE
         if (scene != null && scene != PolishScene.General && scene.prompt.isNotBlank()) parts += scene.prompt
@@ -338,10 +334,34 @@ internal object PolishPrompts {
         }
     }
 
-    /** Restores the three escaped characters only when the original text did not contain them literally. */
+    /** Decode a single layer while accounting for entities the original contained literally. */
     fun unescapeOutput(value: String, input: String): String {
-        if (input.contains("&amp;") || input.contains("&lt;") || input.contains("&gt;")) return value
-        return value.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+        val protected = listOf("&amp;", "&lt;", "&gt;").associateWith { entity ->
+            val originalCount = Regex(Regex.escape(entity)).findAll(input).count()
+            val escapedCount = Regex(Regex.escape(escapeXml(entity))).findAll(value).count()
+            (originalCount - escapedCount).coerceAtLeast(0)
+        }.toMutableMap()
+        return Regex("&(?:amp;(?:amp;|lt;|gt;)?|lt;|gt;)").replace(value) { match ->
+            val entity = match.value
+            val remaining = protected[entity] ?: 0
+            when {
+                remaining > 0 -> {
+                    protected[entity] = remaining - 1
+                    entity
+                }
+                entity == "&lt;" -> "<"
+                entity == "&gt;" -> ">"
+                else -> "&" + entity.removePrefix("&amp;")
+            }
+        }
+    }
+
+    fun restoreOutput(value: String, input: String): String {
+        val restored = unescapeOutput(value, input)
+        if (restored.isBlank()) return restored
+        val prefix = input.takeWhile(Char::isWhitespace)
+        val suffix = input.takeLastWhile(Char::isWhitespace)
+        return prefix + restored.trim() + suffix
     }
 
     fun hash(system: String): String =
@@ -369,21 +389,32 @@ internal object PolishPrompts {
         targetLanguage: String? = null,
         source: PolishSource? = null,
     ): String? {
-        val restored = unescapeOutput(value, input).trim()
-        outputProblem(restored)?.let { return it }
+        return restoredOutputProblem(restoreOutput(value, input), input, mode, targetLanguage)
+    }
+
+    fun restoredOutputProblem(value: String, input: String, mode: PolishMode, targetLanguage: String?): String? {
+        if (value.codePointCount(0, value.length) > MAX_OUTPUT_CODE_POINTS ||
+            value.toByteArray(Charsets.UTF_8).size > MAX_OUTPUT_BYTES) return "too_long"
+        if (!Charsets.UTF_8.newEncoder().canEncode(value)) return "encoding"
+        val restored = value.trim()
+        if (restored.isEmpty()) return "empty"
+        val originalControls = controlOutput.findAll(input).groupingBy { it.value }.eachCount()
+        val returnedControls = controlOutput.findAll(restored).groupingBy { it.value }.eachCount()
+        if (returnedControls != originalControls) return "control"
         if (mode == PolishMode.Translate) {
             targetScriptProblem(restored, targetLanguage.orEmpty())?.let { return it }
             fidelityProblem(restored, input, translation = true, includeIdentifiers = false)?.let { return it }
             return leakProblem(restored, input)
         }
-        val baseMode = if (mode == PolishMode.Voice) baseModeFor(source ?: PolishSource.LocalAsr) else baseModeFor(source ?: PolishSource.Ime)
         ratioFor(mode)?.let { (low, high) ->
             ratioProblem(restored, input, low, high)?.let { return it }
         }
         fidelityProblem(restored, input, translation = false,
-            includeIdentifiers = baseMode == PolishMode.Text)?.let { return it }
+            includeIdentifiers = mode != PolishMode.Voice)?.let { return it }
         return leakProblem(restored, input)
     }
+
+    private val controlOutput = Regex("</?(?:think|tool_call|tool_response|input_text)>|<[|｜][^<>\\r\\n]*[|｜]>")
 
     fun canonicalTargetLanguage(value: String): String? {
         if (value.isBlank() || value.length > 35) return null
@@ -409,22 +440,16 @@ internal object PolishPrompts {
     }
 
     private fun sanitizeUserStyle(value: String?): String? {
-        val trimmed = value?.trim().orEmpty()
-        if (trimmed.isEmpty() || trimmed.length > 200) return null
-        if (trimmed.any { it == '\n' || it == '\r' || it.isISOControl() }) return null
-        return escapeXml(trimmed)
+        if (value.isNullOrBlank()) return null
+        if (!PolishPreferenceRules.validPrompt(value)) return null
+        return escapeXml(value.trim())
     }
 
     private fun glossary(value: String?, translation: Boolean): String? {
-        val raw = value?.trim().orEmpty()
-        if (raw.isEmpty()) return null
-        val lines = raw.split(Regex("[,，\\n]")).map { it.trim() }
-            .filter { it.isNotEmpty() && it.length <= 60 && !it.any { c -> c == '<' || c == '>' || c.isISOControl() } }
-            .take(20)
+        val lines = PolishPreferenceRules.parseTerms(value.orEmpty()).orEmpty()
         if (lines.isEmpty()) return null
-        val entries = lines.joinToString("\n") { line ->
-            if (line.contains('=')) line.split('=', limit = 2).joinToString("=") { escapeXml(it.trim()) }
-            else "${escapeXml(line)}=${escapeXml(line)}"
+        val entries = lines.joinToString("\n") { (source, target) ->
+            "${escapeXml(source)}=${escapeXml(target)}"
         }
         val lead = if (translation)
             "术语表（遇到源词时必须采用对应译法）：\n<glossary>"

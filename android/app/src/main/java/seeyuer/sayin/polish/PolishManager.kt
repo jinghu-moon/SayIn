@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -69,7 +70,6 @@ internal class PolishManager(context: Context, private val scope: CoroutineScope
         private set
     var customModelsError by mutableStateOf<String?>(null)
         private set
-    var onConfigurationChanged: (() -> Unit)? = null
     private var selectedPreferences by mutableStateOf(PolishPreferences())
     val targetLanguage get() = selectedPreferences.targetLanguage
     val appRulesEnabled get() = selectedPreferences.appRulesEnabled
@@ -119,14 +119,12 @@ internal class PolishManager(context: Context, private val scope: CoroutineScope
     }
 
     private fun publish(value: AppConfig) {
-        val previous = config
         val oldList = configurations
         selectedPreferences = value.core.polish
         hotwords = value.lexicon.polishHotwords
         configurations = selectedPreferences.profiles.mapNotNull { profile -> value.account(profile.accountId)?.polishConfig(profile) }
         activeId = selectedPreferences.activeId
         state = config?.let { PolishConfigState.Ready(it) } ?: PolishConfigState.Missing
-        if (previous != config) onConfigurationChanged?.invoke()
         if (oldList != configurations) {
             resetEditorResults()
             syncCatalogWork()
@@ -219,10 +217,14 @@ internal class PolishManager(context: Context, private val scope: CoroutineScope
         return PolishScene.forApplication(application)
     }
 
-    fun updateCustomRewrite(value: String) { updatePreferences { it.copy(customRewrite = value.take(2000)) } }
+    fun updateCustomRewrite(value: String) {
+        if (PolishPreferenceRules.validPrompt(value)) updatePreferences { it.copy(customRewrite = value.trim()) }
+    }
 
     fun updateHotwords(value: String) {
-        repository.update { it.copy(lexicon = it.lexicon.copy(polishHotwords = value.take(1000))) }
+        val terms = PolishPreferenceRules.parseTerms(value) ?: return
+        val normalized = terms.joinToString("\n") { (source, target) -> "$source=$target" }
+        repository.update { it.copy(lexicon = it.lexicon.copy(polishHotwords = normalized)) }
     }
 
     fun updateStreamingPreview(value: Boolean) { updatePreferences { it.copy(streaming = value) } }
@@ -342,21 +344,57 @@ internal class PolishManager(context: Context, private val scope: CoroutineScope
         }
     }
 
-    internal data class CallAccounting(
+    fun cloudBackend(config: PolishConfig, client: (PolishConfig) -> PolishClient): RefinementBackend =
+        RefinementBackend { request, cancellation, preview -> refineWithCloud(config, request, cancellation, client, preview) }
+
+    private suspend fun refineWithCloud(
+        config: PolishConfig,
+        request: RefinementRequest,
+        cancellation: RefinementCancellation,
+        client: (PolishConfig) -> PolishClient,
+        onPreview: (String) -> Unit,
+    ): RefinementResult = withContext(NonCancellable) {
+        val purpose = if (request.mode == PolishMode.Translate) PolishCallPurpose.Translation else PolishCallPurpose.Polish
+        val accounting = runCatching { beginCall(config, purpose) }.getOrNull()
+            ?: return@withContext RefinementResult.Failed(PolishFailure.Unknown)
+        val (raw, result) = withContext(Dispatchers.IO) {
+            val raw = if (cancellation.cancelled) {
+                PolishCallResult.Failure(PolishFailure.Unknown, requestSent = false)
+            } else {
+                val transport = client(config)
+                val attach: (okhttp3.Call) -> Boolean = { cancellation.attach(it::cancel) }
+                if (request.streaming) transport.callStreaming(request.messages, attach) { onPreview(request.preview(it)) }
+                else transport.call(request.messages, attach)
+            }
+            val result = when (raw) {
+                is PolishCallResult.Success -> request.validate(raw.text, raw.durationMillis)
+                is PolishCallResult.Failure -> RefinementResult.Failed(raw.kind)
+            }
+            raw to result
+        }
+        val accounted = if (raw is PolishCallResult.Success && result is RefinementResult.Failed) {
+            PolishCallResult.Failure(result.reason, raw.httpStatus, raw.durationMillis, raw.usage,
+                responseModel = raw.responseModel)
+        } else raw
+        runCatching { finishCall(accounting, accounted, cancellation.cancelled) }
+        result
+    }
+
+    private data class CallAccounting(
         val row: PolishUsageEntity,
         val catalog: PolishCatalog?,
         val catalogProvider: String?,
         val purpose: PolishCallPurpose,
     )
 
-    suspend fun beginCall(config: PolishConfig, purpose: PolishCallPurpose): CallAccounting {
+    private suspend fun beginCall(config: PolishConfig, purpose: PolishCallPurpose): CallAccounting {
         catalogStore.initialize()
         val catalog = catalogState.value?.first
         val row = withContext(Dispatchers.IO) { usageStore.begin(config, purpose) }
         return CallAccounting(row, catalog, config.officialCatalogProvider, purpose)
     }
 
-    suspend fun finishCall(call: CallAccounting, result: PolishCallResult, cancelled: Boolean = false) {
+    private suspend fun finishCall(call: CallAccounting, result: PolishCallResult, cancelled: Boolean = false) {
         val outcome = when (result) {
             is PolishCallResult.Success -> "success"
             is PolishCallResult.Failure -> if (!result.requestSent) "unsent" else result.kind.name.lowercase()
@@ -393,18 +431,4 @@ internal class PolishManager(context: Context, private val scope: CoroutineScope
             usageChanges.update { it + 1 }
         }
     }
-}
-
-internal fun PolishFailure.userMessage(): String = when (this) {
-    PolishFailure.MissingConfig -> "未配置服务"
-    PolishFailure.Unauthorized -> "凭据被拒绝"
-    PolishFailure.RateLimited -> "请求过于频繁"
-    PolishFailure.Timeout -> "请求超时"
-    PolishFailure.Network -> "网络不可用"
-    PolishFailure.Server -> "服务端错误"
-    PolishFailure.InvalidResponse -> "响应格式无效"
-    PolishFailure.Truncated -> "响应被截断"
-    PolishFailure.Refused -> "模型拒绝了请求"
-    PolishFailure.TooLarge -> "响应过长"
-    PolishFailure.Unknown -> "未知错误"
 }

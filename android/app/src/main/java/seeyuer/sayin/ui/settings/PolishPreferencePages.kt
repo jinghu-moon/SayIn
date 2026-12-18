@@ -118,7 +118,7 @@ internal fun PolishTermsPage(session: SpeakSession, modifier: Modifier,
                              scroll: androidx.compose.foundation.ScrollState) {
     val manager = session.polish
     var draft by remember { mutableStateOf(manager.hotwords) }
-    var error by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf(!PolishPreferenceRules.validTerms(draft)) }
     Column(modifier.verticalScroll(scroll).padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(stringResource(R.string.polish_terms_format), fontSize = 12.sp,
             color = MiuixTheme.colorScheme.onSurfaceSecondary)
@@ -137,7 +137,7 @@ internal fun PolishPromptPage(session: SpeakSession, modifier: Modifier,
                               scroll: androidx.compose.foundation.ScrollState) {
     val manager = session.polish
     var draft by remember { mutableStateOf(manager.customRewrite) }
-    var error by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf(!PolishPreferenceRules.validPrompt(draft)) }
     Column(modifier.verticalScroll(scroll).padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(stringResource(R.string.polish_prompt_summary), fontSize = 12.sp,
             color = MiuixTheme.colorScheme.onSurfaceSecondary)

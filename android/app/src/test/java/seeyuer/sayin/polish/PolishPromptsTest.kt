@@ -36,8 +36,8 @@ class PolishPromptsTest {
         listOf(PolishSource.Ime, PolishSource.Clipboard, PolishSource.Selection, PolishSource.Mixed).forEach {
             assertEquals(PolishMode.Text, PolishPrompts.baseModeFor(it))
         }
-        assertTrue(PolishPrompts.system(PolishMode.Voice, source = PolishSource.Ime).contains("文本校对器"))
-        assertTrue(PolishPrompts.system(PolishMode.Text, source = PolishSource.LocalAsr).contains("语音转写整理器"))
+        assertTrue(PolishPrompts.system(PolishMode.Voice, source = PolishSource.Ime).contains("语音转写整理器"))
+        assertTrue(PolishPrompts.system(PolishMode.Text, source = PolishSource.LocalAsr).contains("文本校对器"))
     }
 
     @Test fun `voice and text V2 contracts and examples are present`() {
@@ -55,7 +55,8 @@ class PolishPromptsTest {
 
     @Test fun `U02 output unescape leaves literal entities alone`() {
         assertEquals("a && b", PolishPrompts.unescapeOutput("a &amp;&amp; b", "a && b"))
-        assertEquals("a &amp;&amp; b", PolishPrompts.unescapeOutput("a &amp;&amp; b", "a &amp; b"))
+        assertEquals("a &amp;& b", PolishPrompts.unescapeOutput("a &amp;&amp; b", "a &amp; b"))
+        assertEquals("&amp; and x < y", PolishPrompts.unescapeOutput("&amp;amp; and x &lt; y", "&amp; and x < y"))
         assertEquals("x < y > z", PolishPrompts.unescapeOutput("x &lt; y &gt; z", "x < y > z"))
     }
 
@@ -98,12 +99,11 @@ class PolishPromptsTest {
     @Test fun `U06 glossary and user style slots validate and escape`() {
         val withBadLine = PolishPrompts.system(PolishMode.Text, hotwords = "bad<line=x\nGood=Good")
         assertFalse(withBadLine.contains("bad<line"))
-        assertTrue(withBadLine.contains("Good=Good"))
+        assertFalse(withBadLine.contains("<glossary>"))
 
         val many = (1..21).joinToString("\n") { "t$it=t$it" }
         val withTwenty = PolishPrompts.system(PolishMode.Text, hotwords = many)
-        assertTrue(withTwenty.contains("t20=t20"))
-        assertFalse(withTwenty.contains("t21=t21"))
+        assertFalse(withTwenty.contains("<glossary>"))
 
         assertFalse(PolishPrompts.system(PolishMode.Text, userStyle = "line1\nline2").contains("<user_style>"))
         assertFalse(PolishPrompts.system(PolishMode.Text, userStyle = "x".repeat(201)).contains("<user_style>"))
@@ -178,8 +178,8 @@ class PolishPromptsTest {
         val b = PolishPrompts.hash(PolishPrompts.system(PolishMode.Text))
         assertNotEquals(a, b)
         assertEquals(a, PolishPrompts.hash(PolishPrompts.system(PolishMode.Voice)))
-        assertEquals("2", PolishPrompts.PROMPT_VERSION)
-        assertEquals("guard-1", PolishPrompts.GUARD_REVISION)
+        assertEquals("3", PolishPrompts.PROMPT_VERSION)
+        assertEquals("guard-2", PolishPrompts.GUARD_REVISION)
         val base = PolishPrompts.system(PolishMode.Translate, "en")
         assertNotEquals(PolishPrompts.hash(base),
             PolishPrompts.hash(PolishPrompts.system(PolishMode.Translate, "en", terms = "SayIn=SayIn")))

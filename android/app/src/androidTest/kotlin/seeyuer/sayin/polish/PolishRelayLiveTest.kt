@@ -2,7 +2,6 @@ package seeyuer.sayin.polish
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -34,9 +33,12 @@ class PolishRelayLiveTest {
         assertTrue("connection failed: $test", test is PolishCallResult.Success)
 
         if (args.getString("relayPolish") == "true") {
-            val result = PolishClient(config).call(PolishMode.Text, text = "um this is a test of the ai polish feature")
-            assertTrue("polish failed: $result", result is PolishCallResult.Success)
-            assertNotNull((result as PolishCallResult.Success).text)
+            val request = checkNotNull(RefinementRequest.prepare("um this is a test of the ai polish feature",
+                PolishMode.Text, PolishSource.Ime, null, null, null, seeyuer.sayin.config.PolishPreferences(), ""))
+            val result = PolishClient(config).call(request.messages)
+            assertTrue("polish failed", result is PolishCallResult.Success)
+            val response = result as PolishCallResult.Success
+            assertTrue(request.validate(response.text, response.durationMillis) is RefinementResult.Completed)
         }
     }
 }

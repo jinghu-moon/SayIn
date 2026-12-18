@@ -1052,6 +1052,7 @@
     <string name="polish_run_again">Run AI polish again</string>
     <string name="polish_cancel">Cancel AI polish</string>
     <string name="polish_done">Polished · undo is available</string>
+    <string name="polish_no_change">No changes needed</string>
     <string name="polish_cancelled">AI polish cancelled</string>
     <string name="polish_send_note">The polished draft waits for an explicit Send; it never enters the automatic countdown</string>
 

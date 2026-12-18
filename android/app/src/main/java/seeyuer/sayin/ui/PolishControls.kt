@@ -21,7 +21,6 @@ import seeyuer.sayin.polish.PolishFailure
 import seeyuer.sayin.polish.PolishMode
 import seeyuer.sayin.polish.PolishPrompts
 import seeyuer.sayin.polish.PolishTranslateStyle
-import seeyuer.sayin.polish.userMessage
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
@@ -96,6 +95,8 @@ internal fun PolishSheet(
                     color = MiuixTheme.colorScheme.error)
                 is PolishOutcome.Success -> Text(stringResource(R.string.polish_done), fontSize = 12.sp,
                     color = MiuixTheme.colorScheme.primary)
+                PolishOutcome.NoChange -> Text(stringResource(R.string.polish_no_change), fontSize = 12.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceSecondary)
                 PolishOutcome.Cancelled -> Text(stringResource(R.string.polish_cancelled), fontSize = 12.sp,
                     color = MiuixTheme.colorScheme.onSurfaceSecondary)
                 null -> Unit
@@ -131,9 +132,10 @@ internal fun PolishStatus(session: SpeakSession) {
     val failure = state.outcome as? PolishOutcome.Failure
     val text = when {
         state.running -> stringResource(R.string.polish_running)
-        state.confirmationPending -> stringResource(R.string.polish_confirm_send)
+        state.outcome is PolishOutcome.NoChange -> stringResource(R.string.polish_no_change)
         failure != null -> stringResource(R.string.polish_failed, stringResource(failure.kind.labelRes()))
         state.outcome is PolishOutcome.Cancelled -> stringResource(R.string.polish_cancelled_short)
+        state.confirmationPending -> stringResource(R.string.polish_confirm_send)
         else -> null
     }
     if (text == null && state.originalText == null) return
@@ -186,6 +188,8 @@ internal fun PolishFailure.labelRes(): Int = when (this) {
     PolishFailure.Refused -> R.string.polish_error_refused
     PolishFailure.TooLarge -> R.string.polish_error_too_large
     PolishFailure.Unknown -> R.string.polish_error_unknown
+    PolishFailure.InvalidTerms -> R.string.polish_terms_invalid
+    PolishFailure.InvalidInstruction -> R.string.polish_prompt_invalid
 }
 
 @Composable

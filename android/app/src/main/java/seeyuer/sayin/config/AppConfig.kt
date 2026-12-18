@@ -97,7 +97,6 @@ internal data class AppConfig(
         }
 
         val polish = core.polish
-        require(polish.customRewrite.length <= 2000 && lexicon.polishHotwords.length <= 1000)
         require(PolishPrompts.validateTargetLanguage(polish.targetLanguage) == null)
         require(polish.appRules.keys.none(String::isBlank))
         require(polish.profiles.size <= 32 && polish.profiles.map(PolishProfile::accountId).toSet().size == polish.profiles.size)
