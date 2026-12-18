@@ -1,0 +1,10 @@
+{
+  "qwen35-08b": "<|im_start|>system\nSAYIN_SYSTEM<|im_end|>\n<|im_start|>user\nSAYIN_USER<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+  "qwen35-2b": "<|im_start|>system\nSAYIN_SYSTEM<|im_end|>\n<|im_start|>user\nSAYIN_USER<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+  "minicpm5-1b": "<s><|im_start|>system\nSAYIN_SYSTEM<|im_end|>\n<|im_start|>user\nSAYIN_USER<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+  "minicpm5-2b": "<s><|im_start|>system\nSAYIN_SYSTEM<|im_end|>\n<|im_start|>user\nSAYIN_USER<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+  "lfm3-17b": "<|startoftext|><|im_start|>system\nSAYIN_SYSTEM<|im_end|>\n<|im_start|>user\nSAYIN_USER<|im_end|>\n<|im_start|>assistant\n<think></think>",
+  "spark26-17b": "<\uff5cstart\u2581of\u2581sentence\uff5c><|System|>\nyou are a helpful assistant.\n\nSAYIN_SYSTEM<\uff5cend\u2581of\u2581sentence\uff5c><\uff5cstart\u2581of\u2581sentence\uff5c><|User|>SAYIN_USER<\uff5cend\u2581of\u2581sentence\uff5c><\uff5cstart\u2581of\u2581sentence\uff5c><|Bot|></think>",
+  "youtu-2b": "<|begin_of_text|>SAYIN_SYSTEM<|User|>SAYIN_USER<|Assistant|><think>\n\n</think>\n\n",
+  "glm-edge-15b": "<|system|>\nSAYIN_SYSTEM<|user|>\nSAYIN_USER<|assistant|>\n"
+}

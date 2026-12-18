@@ -115,28 +115,74 @@ void fill(llama_batch_ext * batch, const llama_token * tokens, int count, int of
     }
     if (!llama_batch_ext_set_output_logits(batch, count - 1, true)) throw std::runtime_error("logits");
 }
-Result translate(Session & s, const std::string & source, const std::string & prefix, const std::string & suffix,
-                 int limit, int timeout_ms, Events & events) {
+bool is_control(const llama_vocab * vocab, llama_token token) {
+    const auto type = llama_vocab_get_attr(vocab, token);
+    return llama_vocab_is_eog(vocab, token) ||
+        (type & (LLAMA_TOKEN_ATTR_CONTROL | LLAMA_TOKEN_ATTR_USER_DEFINED | LLAMA_TOKEN_ATTR_UNKNOWN));
+}
+
+std::vector<llama_token> plain_tokens(const llama_vocab * vocab, const std::string & text) {
+    auto tokens = tokenize(vocab, text, false);
+    std::vector<llama_token> result;
+    for (const auto token : tokens) {
+        if (!is_control(vocab, token)) {
+            result.push_back(token);
+            continue;
+        }
+        // Some chat vocabularies still recognize USER_DEFINED with parse_special=false.
+        // Split only those literals into Unicode scalars to preserve their spelling.
+        const std::string literal = llama_vocab_get_text(vocab, token);
+        for (size_t pos = 0; pos < literal.size();) {
+            const auto start = pos++;
+            while (pos < literal.size() && (static_cast<unsigned char>(literal[pos]) & 0xc0) == 0x80) ++pos;
+            const auto ordinary = tokenize(vocab, literal.substr(start, pos - start), false);
+            if (ordinary.empty() || std::any_of(ordinary.begin(), ordinary.end(),
+                    [vocab](llama_token item) { return is_control(vocab, item); })) {
+                throw std::runtime_error("unrepresentable text token");
+            }
+            append(result, ordinary);
+        }
+    }
+    return result;
+}
+
+Result generate(Session & s, const std::vector<std::string> & segments, const std::vector<jboolean> & trusted,
+                bool add_bos, int source_limit, int context_limit, int limit, int timeout_ms,
+                bool strict, bool measure_only, const std::vector<std::string> & stops, Events & events) {
     Result r;
     const auto start = Clock::now();
     Abort abort{&s, start + std::chrono::milliseconds(timeout_ms)};
     auto stopped = [&]() { return s.cancelled.load() ? Cancelled : (Clock::now() >= abort.deadline ? Timeout : Error); };
-    if (!s.model || source.empty() || source.size() > 256000 || limit < 1 || limit > 2048 || timeout_ms < 1) return r;
+    if (!s.model || segments.empty() || context_limit < 1 || limit < 1 || timeout_ms < 1) return r;
     const auto * vocab = llama_model_get_vocab(s.model);
-    // Only the model template can introduce special tokens. Tokenize draft text separately.
-    const auto content = tokenize(vocab, source, false);
-    r.source_tokens = static_cast<int>(content.size());
-    if (content.size() > 1024) { r.status = InputTooLong; return r; }
+    std::vector<llama_token> stop_tokens;
+    for (const auto & marker : stops) {
+        const auto tokens = tokenize(vocab, marker, true);
+        if (tokens.size() != 1 || !llama_vocab_is_eog(vocab, tokens.front())) return r;
+        stop_tokens.push_back(tokens.front());
+    }
+    const auto context_size = std::min(context_limit, llama_model_n_ctx_train(s.model));
+    if (context_size < 1) return r;
     std::vector<llama_token> prompt;
-    if (llama_vocab_get_add_bos(vocab)) prompt.push_back(llama_vocab_bos(vocab));
-    append(prompt, tokenize(vocab, prefix, true));
-    append(prompt, content);
-    append(prompt, tokenize(vocab, suffix, true));
+    if (add_bos && llama_vocab_get_add_bos(vocab)) prompt.push_back(llama_vocab_bos(vocab));
+    for (size_t i = 0; i < segments.size(); ++i) {
+        if (abort_decode(&abort)) { r.status = stopped(); return r; }
+        if (segments[i].size() > 256000) return r;
+        const auto tokens = strict && !trusted[i] ? plain_tokens(vocab, segments[i])
+                                                  : tokenize(vocab, segments[i], trusted[i]);
+        if (!trusted[i]) r.source_tokens += static_cast<int>(tokens.size());
+        append(prompt, tokens);
+    }
     r.prompt_tokens = static_cast<int>(prompt.size());
-    if (prompt.size() + static_cast<size_t>(limit) > 4096) { r.status = InputTooLong; return r; }
+    if (prompt.empty()) return r;
+    if (r.source_tokens > source_limit || limit > context_size - r.prompt_tokens) {
+        r.status = InputTooLong;
+        return r;
+    }
+    if (measure_only) { r.status = Complete; return r; }
     if (abort_decode(&abort)) { r.status = stopped(); return r; }
     auto params = llama_context_default_params();
-    params.n_ctx = 4096; params.n_batch = 256; params.n_ubatch = 128;
+    params.n_ctx = context_size; params.n_batch = 256; params.n_ubatch = 128;
     params.n_threads = s.threads; params.n_threads_batch = s.threads;
     params.abort_callback = abort_decode; params.abort_callback_data = &abort;
     params.no_perf = true;
@@ -162,7 +208,12 @@ Result translate(Session & s, const std::string & source, const std::string & pr
     for (int i = 0; i < limit; ++i) {
         if (abort_decode(&abort)) { r.status = stopped(); break; }
         const auto token = llama_sampler_sample(sampler.get(), context.get(), -1);
-        if (llama_vocab_is_eog(vocab, token)) { r.status = Complete; break; }
+        if (llama_vocab_is_eog(vocab, token)) {
+            r.status = stop_tokens.empty() || std::find(stop_tokens.begin(), stop_tokens.end(), token) != stop_tokens.end()
+                ? Complete : Error;
+            break;
+        }
+        if (strict && is_control(vocab, token)) { r.status = Error; break; }
         std::vector<char> piece(256);
         int count = llama_token_to_piece(vocab, token, piece.data(), static_cast<int32_t>(piece.size()), 0, false);
         if (count < 0) { piece.resize(static_cast<size_t>(-count)); count = llama_token_to_piece(vocab, token, piece.data(), static_cast<int32_t>(piece.size()), 0, false); }
@@ -222,20 +273,6 @@ extern "C" JNIEXPORT jlong JNICALL Java_seeyuer_sayin_translation_NativeBindings
 extern "C" JNIEXPORT void JNICALL Java_seeyuer_sayin_translation_NativeBindings_reset(JNIEnv *, jobject, jlong h) { session(h)->cancelled.store(false); }
 extern "C" JNIEXPORT void JNICALL Java_seeyuer_sayin_translation_NativeBindings_cancel(JNIEnv *, jobject, jlong h) { session(h)->cancelled.store(true); }
 extern "C" JNIEXPORT void JNICALL Java_seeyuer_sayin_translation_NativeBindings_destroy(JNIEnv *, jobject, jlong h) { delete session(h); }
-extern "C" JNIEXPORT jint JNICALL Java_seeyuer_sayin_translation_NativeBindings_load(JNIEnv * env, jobject, jlong h, jbyteArray path, jbyteArray architecture, jint threads, jobject callback) {
-    auto & s = *session(h);
-    if (s.model || threads < 1 || threads > 8) return Error;
-    try {
-        Events events(env, callback); Loading loading{&s, &events};
-        auto params = llama_model_default_params();
-        params.n_gpu_layers = 0;
-        params.progress_callback = load_progress; params.progress_callback_user_data = &loading;
-        const auto name = bytes(env, path);
-        if (name.find('\0') != std::string::npos) return Error;
-        s.model = llama_model_load_from_file(name.c_str(), params);
-        return finish_loading(s, bytes(env, architecture), threads);
-    } catch (...) { if (s.model) { llama_model_free(s.model); s.model = nullptr; } return Error; }
-}
 // Load an uncompressed APK asset without extracting a second copy.
 // The FILE* starts at the asset data; llama reads absolute offsets from it.
 // No mmap: the APK also contains unrelated assets, and mapping the whole APK
@@ -270,10 +307,29 @@ extern "C" JNIEXPORT jint JNICALL Java_seeyuer_sayin_translation_NativeBindings_
     } catch (...) { if (s.model) { llama_model_free(s.model); s.model = nullptr; } return Error; }
 }
 extern "C" JNIEXPORT jobject JNICALL Java_seeyuer_sayin_translation_NativeBindings_run(JNIEnv * env, jobject, jlong h,
-    jbyteArray source, jbyteArray prefix, jbyteArray suffix, jint limit, jint timeout_ms, jobject callback) {
+    jobjectArray segments, jbooleanArray trusted, jboolean add_bos, jint source_limit,
+    jint context_limit, jint limit, jint timeout_ms, jboolean strict, jboolean measure_only, jobjectArray stop_markers, jobject callback) {
     try {
         Events events(env, callback);
-        return java_result(env, translate(*session(h), bytes(env, source), bytes(env, prefix), bytes(env, suffix), limit, timeout_ms, events));
+        const auto count = env->GetArrayLength(segments);
+        if (count < 1 || count > 32 || count != env->GetArrayLength(trusted)) return java_result(env, Result{});
+        std::vector<std::string> parts;
+        std::vector<jboolean> flags(count);
+        env->GetBooleanArrayRegion(trusted, 0, count, flags.data());
+        for (int i = 0; i < count; ++i) {
+            auto part = static_cast<jbyteArray>(env->GetObjectArrayElement(segments, i));
+            parts.push_back(bytes(env, part));
+            env->DeleteLocalRef(part);
+        }
+        std::vector<std::string> stops;
+        const auto stop_count = env->GetArrayLength(stop_markers);
+        for (int i = 0; i < stop_count; ++i) {
+            auto marker = static_cast<jbyteArray>(env->GetObjectArrayElement(stop_markers, i));
+            stops.push_back(bytes(env, marker));
+            env->DeleteLocalRef(marker);
+        }
+        return java_result(env, generate(*session(h), parts, flags, add_bos, source_limit, context_limit,
+            limit, timeout_ms, strict, measure_only, stops, events));
     }
     catch (...) { return java_result(env, Result{}); }
 }
