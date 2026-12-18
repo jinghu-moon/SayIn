@@ -1764,6 +1764,10 @@
     <string name="configuration_keyboard">键盘</string>
     <string name="configuration_recognition_change">输入方式 · %1$s</string>
     <string name="configuration_translation_change">翻译引擎 · %1$s</string>
+    <string name="configuration_refinement_change">文本整理 · %1$s</string>
+    <string name="settings_refinement">文本整理</string>
+    <string name="refinement_source_local">离线整理</string>
+    <string name="refinement_source_cloud">云端整理</string>
     <plurals name="configuration_key_count">
         <item quantity="other">%1$d 个账号已配置密钥</item>
     </plurals>

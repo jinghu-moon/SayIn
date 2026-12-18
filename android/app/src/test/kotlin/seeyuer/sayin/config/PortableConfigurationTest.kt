@@ -121,6 +121,21 @@ class PortableConfigurationTest {
         assertFalse(imported.config.core.translation.cloud)
     }
 
+    @Test fun offlineRefinementRestoresItsModelAndTurnsOffAutomaticProcessing() {
+        val preferences = PolishPreferences(processingOverride = RefinementProcessing.Local,
+            localModelId = "qwen35-08b", auto = true, streaming = true, customRewrite = "保持原意")
+        val source = base.copy(core = base.core.copy(polish = preferences))
+        val file = PortableConfiguration.from(source, "", false, false, 1)
+        val decoded = PortableConfigCodec.decrypt(PortableConfigCodec.encrypt(file, password), password)
+        val imported = plan(decoded, ConfigEnvelope(ConfigVersion(id(), 0), base))
+        assertEquals(setOf("qwen35-08b"), imported.unavailableModels)
+        assertEquals(preferences.copy(auto = false), imported.config.core.polish)
+        assertTrue(imported.config.core.translation.cloud)
+        assertThrows(IllegalArgumentException::class.java) {
+            source.copy(core = source.core.copy(polish = preferences.copy(localModelId = null))).validatedSnapshot()
+        }
+    }
+
     private fun plan(file: PortableConfiguration, target: ConfigEnvelope) =
         ConfigurationImportPlan.build(file, target, "", emptySet(), "x-asr", "hy-mt3")
 

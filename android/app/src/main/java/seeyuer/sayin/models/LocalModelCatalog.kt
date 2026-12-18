@@ -2,9 +2,10 @@ package seeyuer.sayin.models
 
 import android.content.Context
 import org.json.JSONArray
+import seeyuer.sayin.translation.RefinementCatalog
 import seeyuer.sayin.translation.TranslationCatalog
 
-internal enum class ModelCategory { Recognition, Translation }
+internal enum class ModelCategory { Recognition, Translation, Refinement }
 
 internal data class ModelFile(val path: String, val bytes: Long, val sha256: String)
 
@@ -23,7 +24,7 @@ internal data class LocalModel(
     val label = "$name · $precision"
 }
 
-internal class LocalModelCatalog(context: Context, translations: TranslationCatalog) {
+internal class LocalModelCatalog(context: Context, translations: TranslationCatalog, includeRefinement: Boolean = false) {
     val defaultRecognitionId = "x-asr"
     val defaultTranslationId = translations.defaultModel.id
     val recognition: List<LocalModel> = context.assets.open("local-asr-catalog.json")
@@ -51,15 +52,26 @@ internal class LocalModelCatalog(context: Context, translations: TranslationCata
             listOf(ModelFile(model.fileName, model.bytes, model.sha256)),
             "/${model.repository}/resolve/${model.revision}/${model.fileName}", model.modelScope)
     }
-    val all = recognition + translation
+    val refinementModels = if (includeRefinement) RefinementCatalog.read(context) else emptyList()
+    val refinement = refinementModels.map { model ->
+        LocalModel(model.id, ModelCategory.Refinement, model.displayName, model.quantization,
+            listOf(ModelFile(model.fileName, model.artifact.bytes, model.artifact.sha256)),
+            "/${model.repository}/resolve/${model.revision}/${model.downloadFile}", null)
+    }
+    val all = recognition + translation + refinement
+    val categories = ModelCategory.entries.filter { entries(it).isNotEmpty() }
+
+    init { require(all.map(LocalModel::id).toSet().size == all.size) }
 
     fun entries(category: ModelCategory) = when (category) {
         ModelCategory.Recognition -> recognition
         ModelCategory.Translation -> translation
+        ModelCategory.Refinement -> refinement
     }
 
     fun recommendedId(category: ModelCategory) = when (category) {
         ModelCategory.Recognition -> defaultRecognitionId
         ModelCategory.Translation -> defaultTranslationId
+        ModelCategory.Refinement -> null
     }
 }

@@ -1,8 +1,10 @@
 package seeyuer.sayin.ui
 
 import android.graphics.Bitmap
+import android.net.Uri
 import kotlinx.coroutines.runBlocking
 import seeyuer.sayin.config.userConfiguration
+import seeyuer.sayin.config.RefinementProcessing
 
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,10 +37,14 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
 import seeyuer.sayin.designsystem.SayInTheme
+import seeyuer.sayin.models.LocalModelCatalog
+import seeyuer.sayin.models.LocalModelStorage
+import seeyuer.sayin.models.ModelCandidate
 import seeyuer.sayin.polish.PolishAuth
 import seeyuer.sayin.polish.PolishClient
 import seeyuer.sayin.polish.PolishConfig
@@ -50,6 +56,7 @@ import seeyuer.sayin.polish.PolishThinking
 import seeyuer.sayin.ui.settings.PolishSettingsPage
 import seeyuer.sayin.ui.settings.PolishServicesPage
 import seeyuer.sayin.ui.settings.PolishUsagePage
+import seeyuer.sayin.translation.TranslationCatalog
 import top.yukonga.miuix.kmp.basic.Scaffold
 
 class PolishUiInstrumentedTest {
@@ -67,9 +74,12 @@ class PolishUiInstrumentedTest {
     @Test fun settingsExposeServiceAndAutomaticControls() {
         val session = SpeakSession(compose.activity)
         try {
+            compose.waitUntil(5_000) { session.canChangeModels && !session.polish.saving }
+            compose.runOnIdle { assertTrue(session.selectRefinementProcessing(RefinementProcessing.Cloud)) }
+            compose.waitUntil(5_000) { session.refinementProcessing == RefinementProcessing.Cloud }
             compose.setContent {
                 SayInTheme {
-                    PolishSettingsPage(session, Modifier.fillMaxSize(), rememberScrollState(), {}, {})
+                    PolishSettingsPage(session, Modifier.fillMaxSize(), rememberScrollState(), {}, {}, {})
                 }
             }
             compose.onNodeWithTag("polish-services").assertExists()
@@ -79,6 +89,82 @@ class PolishUiInstrumentedTest {
             captureBaseline("cloud-settings")
         } finally {
             session.close()
+        }
+    }
+
+    @Test fun switchingRefinementSourcePreservesIndependentSelectionsAndSharedPreferences() {
+        val session = SpeakSession(compose.activity)
+        val repository = compose.activity.userConfiguration
+        val original = repository.committed?.config
+        try {
+            resetIsolatedConfiguration()
+            compose.waitUntil(5_000) { session.canChangeModels && !session.polish.saving }
+            val fixture = PolishConfig.preset(PolishProvider.DeepSeek).copy(key = "fixture-key")
+            compose.runOnIdle { session.polish.save(fixture) }
+            compose.waitUntil(5_000) { session.polish.ready && !session.polish.saving }
+            compose.runOnIdle {
+                session.polish.updateHotwords("说印=SayIn")
+                session.polish.updateStreamingPreview(true)
+                assertTrue(session.selectRefinementProcessing(RefinementProcessing.Local))
+            }
+            compose.waitUntil(5_000) { session.refinementProcessing == RefinementProcessing.Local && !session.changingModel }
+            compose.runOnIdle {
+                assertEquals(fixture.id, session.polish.activeId)
+                assertFalse(session.polish.ready)
+                assertEquals("说印=SayIn", session.polish.hotwords)
+                assertTrue(session.polish.streamingPreview)
+                assertTrue(session.selectRefinementProcessing(RefinementProcessing.Cloud))
+            }
+            compose.waitUntil(5_000) { session.polish.ready && session.refinementProcessing == RefinementProcessing.Cloud }
+            assertEquals(fixture.id, session.polish.activeId)
+        } finally {
+            original?.let { runBlocking { repository.update { _ -> it }.await().getOrThrow() } }
+            session.close()
+        }
+    }
+
+    @Test fun realRefinementModelCanBeCopiedReferencedSelectedAndDeletedWithoutACloudKey() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        assumeTrue(InstrumentationRegistry.getArguments().getString("refinementStorage") == "true")
+        val context = instrumentation.targetContext
+        check(context.packageName == "seeyuer.sayin.imagetest")
+        val catalog = LocalModelCatalog(context, TranslationCatalog.read(context), true)
+        val model = catalog.refinement.single { it.id == "qwen35-08b" }
+        val fileName = model.files.single().path
+        val source = File(checkNotNull(context.getExternalFilesDir(null)), "p3-model-source")
+        val originalFile = File(source, fileName)
+        assertTrue(originalFile.isFile)
+        val storage = LocalModelStorage(context, catalog)
+        val repository = context.userConfiguration
+        val original = runBlocking { repository.readCommittedSnapshot().await().getOrThrow().config }
+        val candidate = ModelCandidate(model, mapOf(fileName to Uri.fromFile(originalFile)), sourceDirectory = source)
+        check(!storage.directory(model).exists() && !storage.isReference(model))
+        try {
+            resetIsolatedConfiguration()
+            runBlocking { storage.install(candidate, {}, {}) }
+            assertEquals(model.bytes, storage.installed()[model.id])
+            storage.delete(model)
+            assertTrue(originalFile.isFile)
+            runBlocking { storage.reference(candidate, {}, {}) }
+            assertEquals(0L, storage.installed()[model.id])
+            val session = SpeakSession(context)
+            try {
+                compose.waitUntil(5_000) { session.canChangeModels && !session.polish.saving }
+                compose.runOnIdle { assertTrue(session.selectRefinementModel(model.id)) }
+                compose.waitUntil(5_000) { session.selectedRefinementModel == model && !session.changingModel }
+                compose.runOnIdle {
+                    assertTrue(session.polish.configurations.isEmpty())
+                    session.deleteLocalModel(model)
+                }
+                compose.waitUntil(5_000) {
+                    !session.localModels.busy && session.selectedRefinementModelId == null && model.id !in session.localModels.installed
+                }
+                assertFalse(storage.isReference(model))
+                assertEquals(model.bytes, originalFile.length())
+            } finally { session.close() }
+        } finally {
+            storage.delete(model)
+            runBlocking { repository.update { original }.await().getOrThrow() }
         }
     }
 

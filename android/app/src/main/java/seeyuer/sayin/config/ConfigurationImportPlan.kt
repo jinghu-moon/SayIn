@@ -66,12 +66,14 @@ internal data class ConfigurationImportPlan(
                 val next = imported.lexicon.phrases.phrases
                 imported.lexicon.copy(phrases = if (old.phrases == next) old else PhraseLibraryState(Math.addExact(old.revision, 1), next))
             }
-            val config = imported.copy(accounts = accounts, lexicon = lexicon).validatedSnapshot()
+            val core = imported.core.copy(polish = imported.core.polish.copy(auto = false))
+            val config = imported.copy(core = core, accounts = accounts, lexicon = lexicon).validatedSnapshot()
             val selected = config.core
             val modelIds = setOfNotNull(
                 (selected.asr.modelId ?: defaultRecognitionId)
                     .takeIf { selected.asr.source == SpeakInputSource.Local || selected.asr.lastVoiceSource == SpeakInputSource.Local },
                 (selected.translation.modelId ?: defaultTranslationId).takeIf { !selected.translation.cloud },
+                selected.polish.localModelId,
             )
             return ConfigurationImportPlan(current.version, appLanguage, file.coreSettings.appLanguage, before.core, config,
                 changes, file.lexicon != null, file.credentials != null, modelIds - models, models.toSet(), file.exportedAtEpochMs,

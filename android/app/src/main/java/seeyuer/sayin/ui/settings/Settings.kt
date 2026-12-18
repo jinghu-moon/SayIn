@@ -433,6 +433,7 @@ internal fun SettingsHost(
                         )
                     }
                     SettingsRoute.Polish -> PolishSettingsPage(session, pageModifier, scrollFor(SettingsRoute.Polish),
+                        openModels = { openModels(SettingsRoute.Polish) },
                         openServices = { route = SettingsRoute.PolishServices },
                         openUsage = { route = SettingsRoute.PolishUsage },
                         openApps = { route = SettingsRoute.PolishApps },
@@ -480,6 +481,7 @@ internal fun SettingsHost(
                         focusCategory = when (modelBack) {
                             SettingsRoute.Recognition -> ModelCategory.Recognition
                             SettingsRoute.Translation -> ModelCategory.Translation
+                            SettingsRoute.Polish -> ModelCategory.Refinement
                             else -> null
                         })
                     SettingsRoute.About -> AboutPage(

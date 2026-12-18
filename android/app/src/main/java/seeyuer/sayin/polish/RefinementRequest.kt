@@ -3,13 +3,19 @@ package seeyuer.sayin.polish
 import java.util.Locale
 import seeyuer.sayin.config.AppConfig
 import seeyuer.sayin.config.PolishPreferences
+import seeyuer.sayin.config.RefinementProcessing
 
 internal fun AppConfig.activeRefinementAccount(): PolishConfig? {
+    if (core.polish.processing != RefinementProcessing.Cloud) return null
     val profile = core.polish.profiles.firstOrNull { it.accountId == core.polish.activeId } ?: return null
     return account(profile.accountId)?.polishConfig(profile)?.takeIf { it.key.isNotBlank() }
 }
 
-internal fun PolishPreferences.refinementParameters(): PolishPreferences = copy(profiles = emptyList(), auto = false)
+internal fun PolishPreferences.refinementParameters(): PolishPreferences =
+    copy(profiles = emptyList(), auto = false,
+        processingOverride = processing,
+        activeId = activeId.takeIf { processing == RefinementProcessing.Cloud },
+        localModelId = localModelId.takeIf { processing == RefinementProcessing.Local })
 
 internal fun PolishPreferences.refinementPreferenceProblem(terms: String): PolishFailure? = when {
     !PolishPreferenceRules.validTerms(terms) -> PolishFailure.InvalidTerms

@@ -16,6 +16,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import seeyuer.sayin.config.AppConfig
 import seeyuer.sayin.config.ConfigStoreState
+import seeyuer.sayin.config.PolishPreferences
+import seeyuer.sayin.config.RefinementProcessing
 import seeyuer.sayin.config.updateCore
 import seeyuer.sayin.config.userConfiguration
 import seeyuer.sayin.asr.*
@@ -69,7 +71,7 @@ internal class SpeakSession(
     private var recordingStartedEmpty = false
     // A single completed local utterance can be corrected before sending. Never infer a pair from timestamps.
     private var captureSession: Long? = null
-    private val localCatalog = LocalModelCatalog(context, catalog)
+    private val localCatalog = LocalModelCatalog(context, catalog, includeRefinement = BuildConfig.LOCAL_MODEL_FIXTURES)
     private val storage = LocalModelStorage(context, localCatalog)
     private val cloudTranslator by lazy { CloudTranslationClient() }
     private val translationApiSettings = CloudTranslationProvider.entries.filter { it.usesDedicatedKey }
@@ -146,7 +148,13 @@ internal class SpeakSession(
     private val batchRecognition get() = source == SpeakInputSource.Local && currentRecognitionModel.id != localCatalog.defaultRecognitionId
     val recordingCanFinish get() = recordingHasText || batchRecognition
     val canChangeModels get() = configurationAvailable && !busy && !requestLocked && !translation.running && !translationStopping &&
-        !changingModel && !localModels.busy
+        !polishState.running && !changingModel && !localModels.busy
+    val refinementProcessing get() = settings.core.polish.processing
+    val refinementSelectionAvailable get() = ModelCategory.Refinement in localCatalog.categories
+    val selectedRefinementModelId get() = settings.core.polish.localModelId
+    val selectedRefinementModel get() = localCatalog.refinement.firstOrNull {
+        it.id == selectedRefinementModelId && it.id in localModels.installed
+    }
 
     var draft by mutableStateOf(initialDraft); private set
     var draftId by mutableStateOf(UUID.randomUUID().toString()); private set
@@ -1375,13 +1383,52 @@ internal class SpeakSession(
     private fun setRecognitionModel(model: LocalModel) =
         configuration.updateCore { it.copy(asr = it.asr.copy(modelId = model.id)) }
 
+    fun selectRefinementProcessing(value: RefinementProcessing): Boolean {
+        if (value == settings.core.polish.processingOverride) return true
+        if (value == RefinementProcessing.Local && !refinementSelectionAvailable) return false
+        return updateRefinementSelection { current ->
+            current.copy(processingOverride = value, auto = current.auto && current.processing == value)
+        }
+    }
+
+    fun selectRefinementModel(id: String): Boolean {
+        if (id !in localModels.installed || localCatalog.refinement.none { it.id == id }) return false
+        if (id == selectedRefinementModelId) return true
+        return updateRefinementSelection { current ->
+            if (current.localModelId == id) current else current.copy(localModelId = id,
+                auto = current.auto && current.processing == RefinementProcessing.Cloud)
+        }
+    }
+
+    private fun updateRefinementSelection(change: (PolishPreferences) -> PolishPreferences): Boolean {
+        if (!canChangeModels || polish.saving) return false
+        cancelAutoSend()
+        changingModel = true
+        scope.launch {
+            try {
+                configuration.updateCore { it.copy(polish = change(it.polish)) }
+                    .await().getOrNull()?.config?.let(::applyCommittedSettings)
+            } finally { changingModel = false }
+        }
+        return true
+    }
+
     fun deleteLocalModel(model: LocalModel) {
         if (!canChangeModels) return
         cancelAutoSend()
-        localModels.delete(model) {
-            when (model.id) {
-                currentRecognitionModel.id -> recognition.releaseLocal()
-                currentTranslationModel.id -> translator.release()
+        localModels.delete(model, afterDelete = {
+            if (model.category == ModelCategory.Refinement && selectedRefinementModelId == model.id) {
+                configuration.updateCore { core ->
+                    val preferences = core.polish
+                    if (preferences.localModelId != model.id) core else core.copy(polish = preferences.copy(localModelId = null,
+                        auto = preferences.auto && preferences.processing == RefinementProcessing.Cloud))
+                }.await().getOrThrow()
+            }
+        }) {
+            when (model.category) {
+                ModelCategory.Recognition -> if (model.id == currentRecognitionModel.id) recognition.releaseLocal()
+                ModelCategory.Translation -> if (model.id == currentTranslationModel.id) translator.release()
+                ModelCategory.Refinement -> Unit
             }
         }
     }

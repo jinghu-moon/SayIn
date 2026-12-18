@@ -28,8 +28,11 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import seeyuer.sayin.R
+import seeyuer.miuix.component.SegmentedControl
 import seeyuer.miuix.theme.YuePalette
+import seeyuer.sayin.config.RefinementProcessing
 import seeyuer.sayin.designsystem.icon.SayInIcon
+import seeyuer.sayin.models.ModelCategory
 import seeyuer.sayin.polish.*
 import seeyuer.sayin.ui.AppSheetInsideMargin
 import seeyuer.sayin.ui.SpeakSession
@@ -106,8 +109,48 @@ internal class PolishEditorState(config: PolishConfig?, creating: Boolean = fals
 
 @Composable
 internal fun PolishSettingsPage(session: SpeakSession, modifier: Modifier, scroll: androidx.compose.foundation.ScrollState,
+                                openModels: () -> Unit,
                                 openServices: () -> Unit, openUsage: () -> Unit,
                                 openApps: () -> Unit = {}, openTerms: () -> Unit = {}, openPrompt: () -> Unit = {}) {
+    if (!session.refinementSelectionAvailable) {
+        CloudPolishSettings(session, modifier, scroll, openServices, openUsage, openApps, openTerms, openPrompt)
+        return
+    }
+    val localScroll = rememberScrollState()
+    SegmentedControl(
+        first = RefinementProcessing.Local, second = RefinementProcessing.Cloud,
+        selected = session.refinementProcessing,
+        onSelect = { session.selectRefinementProcessing(it) },
+        label = { stringResource(it.labelRes()) },
+        icon = { (if (it == RefinementProcessing.Local) SayInIcon.Phone else SayInIcon.Cloud).vector },
+        enabled = session.canChangeModels && !session.polish.saving,
+        modifier = modifier,
+        selectorModifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp).testTag("refinement-source"),
+    ) { source ->
+        when (source) {
+            RefinementProcessing.Local -> Column(
+                Modifier.fillMaxSize().verticalScroll(localScroll).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                OfflineModelList(session, ModelCategory.Refinement, openModels)
+                RefinementPreferences(session, false, {}, openApps, openTerms, openPrompt)
+            }
+            RefinementProcessing.Cloud -> CloudPolishSettings(
+                session, Modifier.fillMaxSize(), scroll, openServices, openUsage, openApps, openTerms, openPrompt,
+            )
+        }
+    }
+}
+
+internal fun RefinementProcessing.labelRes() = when (this) {
+    RefinementProcessing.Local -> R.string.refinement_source_local
+    RefinementProcessing.Cloud -> R.string.refinement_source_cloud
+}
+
+@Composable
+private fun CloudPolishSettings(session: SpeakSession, modifier: Modifier, scroll: androidx.compose.foundation.ScrollState,
+                                openServices: () -> Unit, openUsage: () -> Unit,
+                                openApps: () -> Unit, openTerms: () -> Unit, openPrompt: () -> Unit) {
     val manager = session.polish
     val config = manager.config
     val configs = manager.configurations
@@ -208,22 +251,9 @@ internal fun PolishSettingsPage(session: SpeakSession, modifier: Modifier, scrol
             TextButton(stringResource(R.string.polish_reload_config), { manager.reload() },
                 minHeight = 44.dp, colors = plainTextButtonColors())
         }
-        PolishSection(R.string.polish_behavior_section) {
-            SwitchPreference(title = stringResource(R.string.polish_auto),
-                summary = stringResource(R.string.polish_auto_summary),
-                checked = manager.autoPolishBound, enabled = config != null && !manager.saving,
-                modifier = Modifier.testTag("polish-auto"), onCheckedChange = { enabled ->
-                    if (enabled && !manager.autoPolishBound) confirmAuto = true else manager.updateAutoPolish(enabled)
-                })
-            PolishDivider()
-            SwitchPreference(title = stringResource(R.string.polish_streaming),
-                summary = stringResource(R.string.polish_streaming_summary), checked = manager.streamingPreview,
-                modifier = Modifier.testTag("polish-streaming"), onCheckedChange = manager::updateStreamingPreview)
-            PolishDivider()
-            BasicComponent(title = stringResource(R.string.polish_app_rules),
-                summary = stringResource(R.string.polish_app_rules_summary), onClick = openApps,
-                modifier = Modifier.testTag("polish-app-rules"), endActions = { PolishChevron() })
-        }
+        RefinementPreferences(session, config != null && !manager.saving, { enabled ->
+            if (enabled && !manager.autoPolishBound) confirmAuto = true else manager.updateAutoPolish(enabled)
+        }, openApps, openTerms, openPrompt)
         val usageVersion by manager.usageVersion.collectAsState()
         val summary by produceState<PolishUsageReport?>(null, usageVersion) {
             try { value = manager.usageReport(30, includeDetails = false) }
@@ -244,15 +274,6 @@ internal fun PolishSettingsPage(session: SpeakSession, modifier: Modifier, scrol
                 } }
                 Spacer(Modifier.height(12.dp))
             }
-        }
-        PolishSection(R.string.polish_personalization_section) {
-            BasicComponent(title = stringResource(R.string.polish_terms_title),
-                summary = stringResource(R.string.polish_terms_format), onClick = openTerms,
-                modifier = Modifier.testTag("polish-terms"), endActions = { PolishChevron() })
-            PolishDivider()
-            BasicComponent(title = stringResource(R.string.polish_prompt_title),
-                summary = stringResource(R.string.polish_prompt_summary), onClick = openPrompt,
-                modifier = Modifier.testTag("polish-prompt"), endActions = { PolishChevron() })
         }
         Notice(stringResource(R.string.polish_upload_note))
     }
@@ -334,6 +355,41 @@ internal fun PolishSettingsPage(session: SpeakSession, modifier: Modifier, scrol
             }, Modifier.weight(1f).testTag("polish-auto-confirm"), minHeight = 48.dp,
                 colors = plainTextButtonColors())
         }
+    }
+}
+
+@Composable
+private fun RefinementPreferences(
+    session: SpeakSession,
+    canEnableAuto: Boolean,
+    onAutoChange: (Boolean) -> Unit,
+    openApps: () -> Unit,
+    openTerms: () -> Unit,
+    openPrompt: () -> Unit,
+) {
+    val manager = session.polish
+    PolishSection(R.string.polish_behavior_section) {
+        SwitchPreference(title = stringResource(R.string.polish_auto),
+            summary = stringResource(R.string.polish_auto_summary),
+            checked = canEnableAuto && manager.autoPolishBound, enabled = canEnableAuto,
+            modifier = Modifier.testTag("polish-auto"), onCheckedChange = onAutoChange)
+        PolishDivider()
+        SwitchPreference(title = stringResource(R.string.polish_streaming),
+            summary = stringResource(R.string.polish_streaming_summary), checked = manager.streamingPreview,
+            modifier = Modifier.testTag("polish-streaming"), onCheckedChange = manager::updateStreamingPreview)
+        PolishDivider()
+        BasicComponent(title = stringResource(R.string.polish_app_rules),
+            summary = stringResource(R.string.polish_app_rules_summary), onClick = openApps,
+            modifier = Modifier.testTag("polish-app-rules"), endActions = { PolishChevron() })
+    }
+    PolishSection(R.string.polish_personalization_section) {
+        BasicComponent(title = stringResource(R.string.polish_terms_title),
+            summary = stringResource(R.string.polish_terms_format), onClick = openTerms,
+            modifier = Modifier.testTag("polish-terms"), endActions = { PolishChevron() })
+        PolishDivider()
+        BasicComponent(title = stringResource(R.string.polish_prompt_title),
+            summary = stringResource(R.string.polish_prompt_summary), onClick = openPrompt,
+            modifier = Modifier.testTag("polish-prompt"), endActions = { PolishChevron() })
     }
 }
 

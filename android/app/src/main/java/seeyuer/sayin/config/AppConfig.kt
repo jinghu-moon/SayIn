@@ -2,6 +2,7 @@ package seeyuer.sayin.config
 
 import java.util.Collections
 import kotlinx.serialization.Required
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import seeyuer.sayin.asr.CloudProvider
@@ -105,7 +106,11 @@ internal data class AppConfig(
             require(account(profile.accountId)?.scope is AuthScope.Polish)
         }
         require(polish.activeId == null || polish.profiles.any { it.accountId == polish.activeId })
-        require(!polish.auto || polish.activeId != null)
+        require(polish.localModelId == null || modelIdPattern.matches(polish.localModelId))
+        require(!polish.auto || when (polish.processing) {
+            RefinementProcessing.Local -> polish.localModelId != null
+            RefinementProcessing.Cloud -> polish.activeId != null
+        })
 
         val ball = core.ui.ball
         require(ball.size in 44..72 && ball.alpha in 0.35f..1f && ball.peek in 0.30f..0.70f && ball.iconSize in 0.40f..0.70f)
@@ -214,6 +219,9 @@ internal data class TranslationConfig(
 )
 
 @Serializable
+internal enum class RefinementProcessing { Local, Cloud }
+
+@Serializable
 internal data class PolishPreferences(
     @Required val profiles: List<PolishProfile> = emptyList(),
     @Required val activeId: String? = null,
@@ -223,7 +231,11 @@ internal data class PolishPreferences(
     @Required val customRewrite: String = "",
     @Required val streaming: Boolean = false,
     @Required val auto: Boolean = false,
+    @SerialName("processing") val processingOverride: RefinementProcessing? = null,
+    val localModelId: String? = null,
 ) {
+    val processing get() = processingOverride ?: if (activeId == null) RefinementProcessing.Local else RefinementProcessing.Cloud
+
     override fun toString() = "PolishPreferences(profiles=${profiles.size})"
 }
 

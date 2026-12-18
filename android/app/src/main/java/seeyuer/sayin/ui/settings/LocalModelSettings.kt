@@ -261,7 +261,7 @@ internal fun LocalModelStoragePage(
     var placed by remember(focusCategory) { mutableStateOf(false) }
     LaunchedEffect(focusCategory, placed) {
         if (focusCategory == ModelCategory.Recognition) scroll.scrollTo(0)
-        if (focusCategory == ModelCategory.Translation && placed) requester.bringIntoView()
+        else if (focusCategory != null && placed) requester.bringIntoView()
     }
 
     Column(
@@ -269,7 +269,7 @@ internal fun LocalModelStoragePage(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         ModelStorageSummary(models)
-        for (category in ModelCategory.entries) {
+        for (category in models.catalog.categories) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val heading = if (category == focusCategory) {
                     Modifier.bringIntoViewRequester(requester).onGloballyPositioned { placed = true }
@@ -358,12 +358,16 @@ internal fun LocalModelStoragePage(
 @Composable
 private fun ModelStorageSummary(models: LocalModelManager) {
     val context = LocalContext.current
-    val bytes = ModelCategory.entries.associateWith { category ->
+    val bytes = models.catalog.categories.associateWith { category ->
         models.catalog.entries(category).sumOf { models.installed[it.id] ?: 0L }
     }
     val total = bytes.values.sum()
     val scheme = MiuixTheme.colorScheme
-    val translationColor = scheme.primary.copy(alpha = .38f)
+    val colors = mapOf(
+        ModelCategory.Recognition to scheme.primary,
+        ModelCategory.Translation to scheme.primary.copy(alpha = .38f),
+        ModelCategory.Refinement to scheme.primary.copy(alpha = .68f),
+    )
     Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(horizontal = 18.dp, vertical = 18.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -388,8 +392,7 @@ private fun ModelStorageSummary(models: LocalModelManager) {
                         .background(scheme.surfaceContainerHigh),
                 ) {
                     for ((category, size) in bytes) if (size > 0) {
-                        val color = if (category == ModelCategory.Recognition) scheme.primary else translationColor
-                        Box(Modifier.weight(size.toFloat()).fillMaxHeight().background(color))
+                        Box(Modifier.weight(size.toFloat()).fillMaxHeight().background(colors.getValue(category)))
                     }
                 }
                 FlowRow(
@@ -398,7 +401,7 @@ private fun ModelStorageSummary(models: LocalModelManager) {
                 ) {
                     for ((category, size) in bytes) {
                         ModelLegend(
-                            if (category == ModelCategory.Recognition) scheme.primary else translationColor,
+                            colors.getValue(category),
                             stringResource(category.title),
                             Formatter.formatFileSize(context, size),
                         )
@@ -794,6 +797,7 @@ internal fun SpeakSession.selectedLocalModel(category: ModelCategory): LocalMode
     ModelCategory.Translation -> currentTranslationModel.takeIf { translationModelReady }?.let { current ->
         localModels.catalog.translation.firstOrNull { it.id == current.id }
     }
+    ModelCategory.Refinement -> selectedRefinementModel
 }
 
 private fun SpeakSession.modelStatus(model: LocalModel): ModelStatus = when {
@@ -807,16 +811,24 @@ private fun SpeakSession.modelStatus(model: LocalModel): ModelStatus = when {
 internal fun SpeakSession.activateLocalModel(model: LocalModel): Boolean = when (model.category) {
     ModelCategory.Recognition -> selectRecognitionModel(model)
     ModelCategory.Translation -> selectTranslationModel(model.id)
+    ModelCategory.Refinement -> selectRefinementModel(model.id)
 }
 
-private val ModelCategory.title get() = if (this == ModelCategory.Recognition)
-    R.string.settings_voice_recognition else R.string.settings_translation
+private val ModelCategory.title get() = when (this) {
+    ModelCategory.Recognition -> R.string.settings_voice_recognition
+    ModelCategory.Translation -> R.string.settings_translation
+    ModelCategory.Refinement -> R.string.settings_refinement
+}
 
-internal val ModelCategory.icon get() = if (this == ModelCategory.Recognition)
-    SayInIcon.Microphone else SayInIcon.Translate
+internal val ModelCategory.icon get() = when (this) {
+    ModelCategory.Recognition -> SayInIcon.Microphone
+    ModelCategory.Translation -> SayInIcon.Translate
+    ModelCategory.Refinement -> SayInIcon.Ai
+}
 
 internal val LocalModel.mode get() = when {
     category == ModelCategory.Translation -> R.string.local_model_mode_translation
+    category == ModelCategory.Refinement -> R.string.settings_refinement
     id == "x-asr" -> R.string.local_model_mode_live
     id == "r2t2" -> R.string.local_model_mode_preview
     else -> R.string.local_model_mode_batch

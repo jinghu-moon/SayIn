@@ -1035,6 +1035,9 @@
     <string name="speak_finish_auto_send">Finish and auto-send</string>
 
     <string name="settings_polish">AI polish</string>
+    <string name="settings_refinement">Text refinement</string>
+    <string name="refinement_source_local">Offline refinement</string>
+    <string name="refinement_source_cloud">Cloud refinement</string>
     <string name="settings_polish_summary_missing">Not configured</string>
     <string name="settings_polish_summary_ready">%1$s configured</string>
     <string name="settings_polish_summary_corrupt">Can\'t read settings</string>
@@ -1782,6 +1785,7 @@
     <string name="configuration_keyboard">Keyboard</string>
     <string name="configuration_recognition_change">Input selection · %1$s</string>
     <string name="configuration_translation_change">Translation engine · %1$s</string>
+    <string name="configuration_refinement_change">Text refinement · %1$s</string>
     <plurals name="configuration_key_count">
         <item quantity="one">%1$d account has a key</item>
         <item quantity="other">%1$d accounts have keys</item>

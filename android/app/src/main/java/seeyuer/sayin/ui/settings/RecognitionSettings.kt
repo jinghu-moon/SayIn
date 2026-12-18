@@ -149,10 +149,7 @@ internal fun OfflineModelList(
                     startAction = { RecognitionListIcon(icon) },
                     endActions = {
                         RecognitionUseButton(Modifier.testTag("local-model-use-${model.id}"), session.canChangeModels) {
-                            when (category) {
-                                ModelCategory.Recognition -> session.selectRecognitionModel(model)
-                                ModelCategory.Translation -> session.selectTranslationModel(model.id)
-                            }
+                            session.activateLocalModel(model)
                         }
                     },
                 )
@@ -162,7 +159,11 @@ internal fun OfflineModelList(
                 title = stringResource(R.string.recognition_manage_models),
                 summary = stringResource(R.string.recognition_manage_models_summary),
                 modifier = Modifier.testTag(
-                    if (category == ModelCategory.Recognition) "recognition-manage-models" else "translation-manage-models",
+                    when (category) {
+                        ModelCategory.Recognition -> "recognition-manage-models"
+                        ModelCategory.Translation -> "translation-manage-models"
+                        ModelCategory.Refinement -> "refinement-manage-models"
+                    },
                 ),
                 startAction = { RecognitionListIcon(SayInIcon.Folder, accent = true) },
                 endActions = {

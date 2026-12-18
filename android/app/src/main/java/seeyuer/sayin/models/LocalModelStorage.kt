@@ -35,7 +35,7 @@ internal class ModelSpaceException : IOException()
 
 internal fun localModelDirectory(context: Context) = File(context.noBackupFilesDir, "local-models")
 
-/** Only complete, verified directories are visible to either inference engine. */
+/** Publishes imported copies and references only after verifying every model file. */
 internal class LocalModelStorage(context: Context, private val catalog: LocalModelCatalog) {
     private val resolver = context.contentResolver
     private val root = localModelDirectory(context)
@@ -56,9 +56,7 @@ internal class LocalModelStorage(context: Context, private val catalog: LocalMod
         catalog.all.forEach { model ->
             if (isReference(model)) {
                 val source = referenceSource(model)
-                if (source != null && model.files.all {
-                        File(source, it.path).isFile && File(source, it.path).length() == it.bytes
-                    }) {
+                if (source != null && model.files.all { hasReadableFile(source, it) }) {
                     put(model.id, 0L)
                 }
                 return@forEach
@@ -68,6 +66,11 @@ internal class LocalModelStorage(context: Context, private val catalog: LocalMod
                 put(model.id, model.bytes)
             }
         }
+    }
+
+    private fun hasReadableFile(directory: File, entry: ModelFile): Boolean {
+        val file = File(directory, entry.path)
+        return file.exists() && file.canRead() && file.length() == entry.bytes && file.isFile
     }
 
     fun cleanStaging() {
@@ -133,7 +136,7 @@ internal class LocalModelStorage(context: Context, private val catalog: LocalMod
 
     suspend fun install(candidate: ModelCandidate, onPublishing: () -> Unit, progress: (Long) -> Unit) {
         val model = candidate.model
-        val destination = directory(model)
+        val destination = File(root, model.id)
         if (model.id in installed()) return
         if (!root.isDirectory && !root.mkdirs()) throw IOException()
         if (root.usableSpace < model.bytes + 16L * 1024 * 1024) throw ModelSpaceException()
@@ -152,8 +155,12 @@ internal class LocalModelStorage(context: Context, private val catalog: LocalMod
             coroutineContext.ensureActive()
             onPublishing()
             // An incomplete installation is never opened by a decoder. Move it out of the way before publication.
-            if (destination.exists()) delete(model)
+            removePrivateCopy(destination, model.id)
             Os.rename(pending.path, destination.path)
+            if (isReference(model) && !referenceManifest(model).delete()) {
+                removePrivateCopy(destination, model.id)
+                throw IOException()
+            }
         } finally {
             pending.deleteRecursively()
         }
@@ -176,6 +183,7 @@ internal class LocalModelStorage(context: Context, private val catalog: LocalMod
                 val buffer = ByteArray(1024 * 1024)
                 var read = 0L
                 while (true) {
+                    coroutineContext.ensureActive()
                     val count = input.read(buffer)
                     if (count <= 0) break
                     digest.update(buffer, 0, count)
@@ -190,21 +198,27 @@ internal class LocalModelStorage(context: Context, private val catalog: LocalMod
         }
         val manifest = referenceManifest(model)
         val pending = File(root, ".ref-pending-${model.id}")
-        pending.delete()
-        pending.writeText(source.absolutePath)
-        onPublishing()
-        manifest.delete()
-        Os.rename(pending.path, manifest.path)
+        try {
+            pending.writeText(source.absolutePath)
+            coroutineContext.ensureActive()
+            onPublishing()
+            Os.rename(pending.path, manifest.path)
+        } finally {
+            pending.delete()
+        }
     }
 
     fun delete(model: LocalModel) {
         if (isReference(model)) {
-            referenceManifest(model).delete()
+            if (!referenceManifest(model).delete()) throw IOException()
             return
         }
-        val source = directory(model)
+        removePrivateCopy(File(root, model.id), model.id)
+    }
+
+    private fun removePrivateCopy(source: File, modelId: String) {
         if (!source.exists()) return
-        val removed = File(root, ".removed-${model.id}")
+        val removed = File(root, ".removed-$modelId")
         if (removed.exists() && !removed.deleteRecursively()) throw IOException()
         Os.rename(source.path, removed.path)
         if (!removed.deleteRecursively()) throw IOException()

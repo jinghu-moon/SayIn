@@ -260,6 +260,10 @@ private fun PreviewConfiguration(
             if (before.send.rules != after.send.rules) BackupNote(R.string.configuration_send_rules_change)
             if (before.polish.auto != after.polish.auto) BackupNote(
                 if (after.polish.auto) R.string.configuration_auto_polish_on else R.string.configuration_auto_polish_off)
+            if (before.polish.processing != after.polish.processing || before.polish.localModelId != after.polish.localModelId ||
+                before.polish.activeId != after.polish.activeId) {
+                Text(stringResource(R.string.configuration_refinement_change, stringResource(after.polish.processing.labelRes())))
+            }
             if (before.asr.source != after.asr.source || before.asr.provider != after.asr.provider || before.asr.modelId != after.asr.modelId) {
                 val recognition = if (after.asr.source == seeyuer.sayin.ui.SpeakInputSource.Cloud) stringResource(when (after.asr.provider) {
                     CloudProvider.Doubao -> R.string.settings_cloud_provider_doubao

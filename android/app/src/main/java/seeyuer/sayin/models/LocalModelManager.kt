@@ -156,7 +156,7 @@ internal class LocalModelManager(
         if (scanning || progress?.publishing == false) operation?.cancel()
     }
 
-    fun delete(model: LocalModel, beforeDelete: suspend () -> Unit) {
+    fun delete(model: LocalModel, afterDelete: suspend () -> Unit = {}, beforeDelete: suspend () -> Unit) {
         if (busy || !canStart() || model.id !in installed) return
         deleting = model
         problems = emptyList()
@@ -164,6 +164,7 @@ internal class LocalModelManager(
             try {
                 beforeDelete()
                 withContext(Dispatchers.IO) { storage.delete(model) }
+                afterDelete()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

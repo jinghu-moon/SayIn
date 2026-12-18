@@ -17,6 +17,7 @@ import seeyuer.sayin.config.AuthScope
 import seeyuer.sayin.config.ConfigStoreState
 import seeyuer.sayin.config.PolishPreferences
 import seeyuer.sayin.config.PolishProfile
+import seeyuer.sayin.config.RefinementProcessing
 import seeyuer.sayin.config.ServiceAccount
 import seeyuer.sayin.config.ServiceSecret
 import seeyuer.sayin.config.allowsDeepSeekAsr
@@ -79,6 +80,8 @@ internal class PolishManager(context: Context, private val scope: CoroutineScope
         private set
     val streamingPreview get() = selectedPreferences.streaming
     val autoPolish get() = selectedPreferences.auto
+    val processing get() = selectedPreferences.processing
+    val localModelId get() = selectedPreferences.localModelId
     private var customModelsGeneration = 0
     private var modelListConfig by mutableStateOf<PolishConfig?>(null)
 
@@ -91,7 +94,7 @@ internal class PolishManager(context: Context, private val scope: CoroutineScope
     }
 
     val config: PolishConfig? get() = configurations.firstOrNull { it.id == activeId && it.key.isNotBlank() }
-    val ready: Boolean get() = config != null
+    val ready: Boolean get() = processing == RefinementProcessing.Cloud && config != null
     val autoPolishBound: Boolean get() = autoPolish && ready
 
     init {
@@ -194,7 +197,8 @@ internal class PolishManager(context: Context, private val scope: CoroutineScope
         persistConfiguration { current ->
             val preferences = current.core.polish
             if (preferences.profiles.none { it.accountId == id }) current
-            else current.copy(core = current.core.copy(polish = preferences.copy(activeId = id, auto = false)))
+            else current.copy(core = current.core.copy(polish = preferences.copy(activeId = id,
+                auto = preferences.auto && preferences.processing == RefinementProcessing.Local)))
         }
     }
 
@@ -256,8 +260,12 @@ internal class PolishManager(context: Context, private val scope: CoroutineScope
             val profiles = if (previousProfile == null) before.profiles + profile
                 else before.profiles.map { if (it.accountId == config.id) profile else it }
             val active = before.activeId ?: config.id.takeIf { activateIfUnselected }
-            val preferences = before.copy(profiles = profiles, activeId = active,
-                auto = before.auto && before.activeId == active && active != config.id)
+            val requestChanged = previousProfile?.copy(revision = profile.revision) != profile ||
+                previous?.copy(name = account.name) != account
+            val selection = before.copy(profiles = profiles, activeId = active)
+            val preferences = selection.copy(auto = before.auto && selection.processing == before.processing &&
+                (selection.processing == RefinementProcessing.Local ||
+                    before.activeId == active && (active != config.id || !requestChanged)))
             val translation = current.core.translation
             val compatible = translation.accounts.filter { (provider, id) ->
                 id != account.id || provider.endpoint(account.polishConfig(profile, eligibilityOnly = true)) != null
@@ -278,7 +286,7 @@ internal class PolishManager(context: Context, private val scope: CoroutineScope
             val before = current.core.polish
             val active = before.activeId.takeUnless { it == id }
             val preferences = before.copy(profiles = before.profiles.filterNot { it.accountId == id },
-                activeId = active, auto = before.auto && active != null)
+                activeId = active, auto = before.auto && (before.processing == RefinementProcessing.Local || active != null))
             val translation = current.core.translation
             val asr = current.core.asr
             current.copy(
