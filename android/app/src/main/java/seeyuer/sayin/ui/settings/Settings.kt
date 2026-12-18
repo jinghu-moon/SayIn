@@ -112,7 +112,6 @@ import seeyuer.sayin.quick.QuickActivity
 import seeyuer.sayin.quick.BallGeometry
 import seeyuer.sayin.quick.QuickEntryService
 import seeyuer.sayin.quick.SpeakTileService
-import seeyuer.sayin.polish.PolishConfigState
 import seeyuer.sayin.polish.PolishConfig
 import seeyuer.sayin.translation.CloudTranslationProvider
 import seeyuer.sayin.ui.shortTitleRes
@@ -158,6 +157,7 @@ internal enum class SettingsRoute(val parent: SettingsRoute?) {
     Translation(Root),
     TranslationService(Translation),
     Polish(Root),
+    RefinementModelDetails(Polish),
     PolishServices(Polish),
     PolishUsage(Polish),
     PolishApps(Polish),
@@ -202,6 +202,8 @@ internal fun SettingsHost(
     var route by rememberSaveable { mutableStateOf(initialRoute) }
     var modelOrigin by rememberSaveable(initialRoute) { mutableStateOf<SettingsRoute?>(null) }
     var recognitionDetailId by rememberSaveable { mutableStateOf<String?>(null) }
+    var refinementDetailId by rememberSaveable { mutableStateOf<String?>(null) }
+    var refinementAccountId by rememberSaveable { mutableStateOf<String?>(null) }
     var editedTranslationProvider by rememberSaveable { mutableStateOf(CloudTranslationProvider.Qwen) }
     var editedTranslationAccountId by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(initialRoute) { route = initialRoute }
@@ -253,6 +255,7 @@ internal fun SettingsHost(
     }
     val rootList = rememberLazyListState()
     val cloudRecognitionScroll = rememberScrollState()
+    val refinementOfflineScroll = rememberScrollState()
     val scrollStates = remember { mutableMapOf<SettingsRoute, androidx.compose.foundation.ScrollState>() }
     fun scrollFor(value: SettingsRoute) = scrollStates.getOrPut(value) { androidx.compose.foundation.ScrollState(0) }
     val configuration = LocalConfiguration.current
@@ -403,8 +406,8 @@ internal fun SettingsHost(
                         offlineScroll = scrollFor(SettingsRoute.Recognition),
                         cloudScroll = cloudRecognitionScroll,
                     )
-                    SettingsRoute.LocalModelDetails -> LocalRecognitionModelDetailsPage(
-                        session, recognitionDetailId, pageModifier, scrollFor(currentRoute),
+                    SettingsRoute.LocalModelDetails -> LocalModelDetailsPage(
+                        session, ModelCategory.Recognition, recognitionDetailId, pageModifier, scrollFor(currentRoute),
                     )
                     SettingsRoute.Cloud -> CloudPage(cloudEditor, cloudSettings, cloudState,
                         onOpenHotwords = { route = SettingsRoute.Hotwords },
@@ -434,12 +437,22 @@ internal fun SettingsHost(
                     }
                     SettingsRoute.Polish -> PolishSettingsPage(session, pageModifier, scrollFor(SettingsRoute.Polish),
                         openModels = { openModels(SettingsRoute.Polish) },
-                        openServices = { route = SettingsRoute.PolishServices },
+                        openServices = { refinementAccountId = null; route = SettingsRoute.PolishServices },
                         openUsage = { route = SettingsRoute.PolishUsage },
                         openApps = { route = SettingsRoute.PolishApps },
                         openTerms = { route = SettingsRoute.PolishTerms },
-                        openPrompt = { route = SettingsRoute.PolishPrompt })
-                    SettingsRoute.PolishServices -> PolishServicesPage(session, pageModifier, scrollFor(SettingsRoute.PolishServices))
+                        openPrompt = { route = SettingsRoute.PolishPrompt },
+                        openModelDetails = { model ->
+                            refinementDetailId = model.id
+                            scrollStates.remove(SettingsRoute.RefinementModelDetails)
+                            route = SettingsRoute.RefinementModelDetails
+                        },
+                        openAccount = { id -> refinementAccountId = id; route = SettingsRoute.PolishServices },
+                        localScroll = refinementOfflineScroll)
+                    SettingsRoute.RefinementModelDetails -> LocalModelDetailsPage(session, ModelCategory.Refinement,
+                        refinementDetailId, pageModifier, scrollFor(currentRoute))
+                    SettingsRoute.PolishServices -> PolishServicesPage(session, pageModifier,
+                        scrollFor(SettingsRoute.PolishServices), refinementAccountId)
                     SettingsRoute.PolishUsage -> PolishUsagePage(session, pageModifier, scrollFor(SettingsRoute.PolishUsage))
                     SettingsRoute.PolishApps -> PolishAppRulesPage(session, pageModifier, scrollFor(SettingsRoute.PolishApps))
                     SettingsRoute.PolishTerms -> PolishTermsPage(session, pageModifier, scrollFor(SettingsRoute.PolishTerms))
@@ -543,12 +556,12 @@ private fun SettingsRoute.titleRes(): Int = when (this) {
     SettingsRoute.SendPolicy -> R.string.settings_send_policy
     SettingsRoute.Draft -> R.string.settings_draft
     SettingsRoute.Recognition -> R.string.settings_voice_recognition
-    SettingsRoute.LocalModelDetails -> R.string.local_model_details
+    SettingsRoute.LocalModelDetails, SettingsRoute.RefinementModelDetails -> R.string.local_model_details
     SettingsRoute.Cloud -> R.string.settings_cloud_title
     SettingsRoute.Hotwords -> R.string.settings_hotwords_title
     SettingsRoute.Translation -> R.string.settings_translation
     SettingsRoute.TranslationService -> R.string.settings_cloud_service
-    SettingsRoute.Polish -> R.string.settings_polish
+    SettingsRoute.Polish -> R.string.settings_refinement
     SettingsRoute.PolishServices -> R.string.polish_services
     SettingsRoute.PolishUsage -> R.string.polish_stats
     SettingsRoute.PolishApps -> R.string.polish_app_rules_title
@@ -865,19 +878,9 @@ private fun RootPage(
                 ArrowPreference(title = stringResource(R.string.settings_translation),
                     summary = translationSummary,
                     startAction = startIcon(SayInIcon.Translate), onClick = { onOpen(SettingsRoute.Translation) })
-                val polishState = session.polish.state
-                val polishSummary = when (polishState) {
-                    PolishConfigState.Missing -> stringResource(R.string.settings_polish_summary_missing)
-                    PolishConfigState.Corrupt, PolishConfigState.Unauthorized ->
-                        stringResource(R.string.settings_polish_summary_corrupt)
-                    is PolishConfigState.Ready -> stringResource(
-                        R.string.settings_polish_summary_ready,
-                        stringResource(providerLabel(polishState.config.provider)),
-                    )
-                }
                 ArrowPreference(
-                    title = stringResource(R.string.settings_polish),
-                    summary = polishSummary,
+                    title = stringResource(R.string.settings_refinement),
+                    summary = refinementTargetLabel(session),
                     startAction = startIcon(SayInIcon.Ai),
                     onClick = { onOpen(SettingsRoute.Polish) },
                 )

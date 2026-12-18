@@ -702,7 +702,7 @@
     <string name="settings_privacy_cross_title">跨设备</string>
     <string name="settings_privacy_cross_body">文字和图片通过已配对电脑的固定证书通道发送；发现只找地址，不建立新的信任。SayIn 不能保证目标输入框一定接受输入。</string>
     <string name="settings_privacy_cloud_title">云端处理</string>
-    <string name="settings_privacy_cloud_body">云端识别会把音频和受支持的热词发送到已配置的服务。使用云端翻译时，点按翻译会把当前草稿发送到所选服务商。可选服务商包括阿里云百炼、腾讯云 TokenHub、哔哩哔哩 Index Translate、微软 Azure 翻译和谷歌云翻译。本地识别与本地翻译在本机运行，下载模型需要网络。</string>
+    <string name="settings_privacy_cloud_body">云端识别会将音频和支持的热词发送到配置的服务。云端翻译会将草稿发送到所选服务。云端文本整理会将所选文本和整理要求发送到当前服务。离线识别、翻译和文本整理在本机运行。下载模型需要联网。</string>
     <string name="settings_about_title">关于</string>
     <string name="settings_about_tagline">掌中声过　屏上字落</string>
     <string name="settings_about_description">手机上的文字，经局域网直达电脑光标处。</string>
@@ -812,8 +812,8 @@
     <string name="settings_storage_draft">当前草稿</string>
     <string name="settings_storage_drafts_summary">草稿内容与已保存的短语</string>
     <string name="settings_storage_services">服务用量</string>
-    <string name="settings_storage_services_summary">云端识别与润色</string>
-    <string name="settings_storage_polish_usage">润色用量</string>
+    <string name="settings_storage_services_summary">云端识别与文本整理</string>
+    <string name="settings_storage_polish_usage">整理用量</string>
     <string name="settings_storage_settings">设置与配对</string>
     <string name="settings_storage_settings_summary">应用偏好与已配对电脑</string>
     <plurals name="settings_storage_image_count">
@@ -1025,27 +1025,21 @@
 
     <string name="speak_finish_auto_send">结束并自动发送</string>
 
-    <string name="settings_polish">AI 润色</string>
-    <string name="settings_polish_summary_missing">未配置</string>
-    <string name="settings_polish_summary_ready">%1$s 已配置</string>
-    <string name="settings_polish_summary_corrupt">配置无法读取</string>
 
-    <string name="polish_title">AI 润色</string>
-    <string name="polish_sheet_description">整理、校对、翻译或按明确选择改写当前草稿。结果不会自动发送</string>
-    <string name="polish_not_configured">请先配置 AI 服务</string>
-    <string name="polish_open_settings">打开 AI 润色设置</string>
+    <string name="polish_not_configured">请选择云端服务</string>
+    <string name="polish_open_settings">打开文本整理设置</string>
     <string name="polish_scope">将处理 %1$d 个字符</string>
     <string name="polish_mode_voice">语音整理</string>
     <string name="polish_mode_voice_summary">去口癖、修断句、纠明确听写错误</string>
     <string name="polish_mode_text">文本校对</string>
     <string name="polish_mode_text_summary">只改明确错误，保护代码和格式</string>
-    <string name="polish_run">开始 AI 润色</string>
-    <string name="polish_run_again">再次 AI 润色</string>
-    <string name="polish_cancel">取消 AI 润色</string>
-    <string name="polish_done">已润色 · 可撤销</string>
+    <string name="polish_run">开始整理</string>
+    <string name="polish_run_again">再次整理</string>
+    <string name="polish_cancel">停止整理</string>
+    <string name="polish_done">已整理 · 可撤销</string>
     <string name="polish_no_change">无需修改</string>
-    <string name="polish_cancelled">已取消 AI 润色</string>
-    <string name="polish_send_note">润色后的草稿必须显式点发送，不会重新进入自动倒计时</string>
+    <string name="polish_cancelled">已取消整理</string>
+    <string name="polish_send_note">请核对整理结果，确认后点发送。</string>
 
     <string name="polish_service">服务</string>
     <string name="polish_provider">服务商</string>
@@ -1061,7 +1055,7 @@
     <string name="polish_confirm_clear">移除已保存的 AI 配置和 Key？</string>
     <string name="polish_cancel_action">取消</string>
     <string name="polish_remove">移除</string>
-    <string name="polish_upload_note">AI 润色和 AI 翻译会把当前文本发送到配置的云端模型。本地翻译仍离线运行，不上传</string>
+    <string name="polish_upload_note">云端整理会将所选文本和整理要求发送到当前服务。</string>
     <string name="polish_key_binding_note">Key 绑定到当前地址、协议和鉴权方式；修改任意一项都需要重新输入 Key，仅修改模型可沿用</string>
     <string name="polish_saved">已保存</string>
     <string name="polish_saving">正在保存…</string>
@@ -1096,7 +1090,7 @@
     <string name="refinement_input_too_long">输入超过模型上限，请缩小选区后重试。</string>
     <string name="refinement_local_quality">离线整理可能改动细节，发送前请核对草稿。</string>
     <string name="polish_current_service">当前服务</string>
-    <string name="polish_behavior_section">润色行为</string>
+    <string name="polish_behavior_section">整理行为</string>
     <string name="polish_usage_section">用量</string>
     <string name="polish_personalization_section">个性化</string>
     <string name="polish_gateway_address">网关 HTTPS 地址（含接口前缀，通常为 /v1）</string>
@@ -1126,10 +1120,10 @@
     <string name="polish_protocol_messages">Anthropic Messages</string>
     <string name="polish_stats_success">成功</string>
     <string name="polish_stats_failure">失败</string>
-    <string name="polish_running">正在润色…</string>
-    <string name="polish_confirm_send">已润色 · 需确认发送</string>
-    <string name="polish_failed">润色失败：%1$s</string>
-    <string name="polish_cancelled_short">已取消润色</string>
+    <string name="polish_running">正在整理…</string>
+    <string name="polish_confirm_send">已整理 · 需确认发送</string>
+    <string name="polish_failed">整理失败：%1$s</string>
+    <string name="polish_cancelled_short">已取消整理</string>
     <string name="polish_api_version">API 版本</string>
     <string name="polish_stats_entry_title">%1$s · %2$s</string>
     <string name="polish_mode_translate">AI 翻译</string>
@@ -1144,10 +1138,10 @@
     <string name="polish_mode_custom_summary">使用设置中保存的自定义指令</string>
     <string name="polish_target_language">目标语言</string>
     <string name="polish_target_invalid">请输入合法 BCP-47 标签，例如 ja、pt-BR</string>
-    <string name="polish_auto">自动润色</string>
-    <string name="polish_auto_summary">从空草稿开始的新语音片段结束后自动润色一次，结果保留在草稿中等待确认</string>
+    <string name="polish_auto">自动整理</string>
+    <string name="polish_auto_summary">从空草稿开始的新语音定稿后自动整理一次，结果留在草稿中待确认。</string>
     <string name="polish_auto_bound">已对当前服务启用。地址、协议、鉴权或模型变化会自动关闭</string>
-    <string name="polish_auto_unbound">请先配置服务，再开启自动润色</string>
+    <string name="polish_auto_unbound">请先选择云端服务，再开启自动整理。</string>
     <string name="polish_app_rules">按应用调整写法</string>
     <string name="polish_app_rules_summary">按前台应用名选择聊天、邮件、代码、文档或搜索场景模块；同名应用共享规则</string>
     <string name="polish_custom_rewrite">自定义改写指令</string>
@@ -1192,7 +1186,7 @@
     <string name="polish_usage_summary">%1$d 次调用 · %2$s Token · 中位耗时 %3$d ms</string>
     <string name="polish_usage_unknown_cost">未知费用：%1$d</string>
     <string name="polish_usage_unknown_tokens">?</string>
-    <string name="polish_usage_purpose_polish">润色</string>
+    <string name="polish_usage_purpose_polish">文本整理</string>
     <string name="polish_usage_purpose_translation">翻译</string>
     <string name="polish_usage_purpose_test">连接测试</string>
     <string name="polish_usage_all">全部</string>
@@ -1216,8 +1210,8 @@
     <string name="polish_catalog_refresh_failed">无法刷新模型目录，仍可使用当前模型</string>
     <string name="polish_models_refresh_failed">无法获取该服务的模型列表</string>
     <string name="polish_use_model_id">使用 %1$s</string>
-    <string name="polish_auto_confirm_title">开启自动润色？</string>
-    <string name="polish_auto_confirm_summary">即使语音识别在本机运行，符合条件的新语音片段文本也会上传到所选 AI 服务进行润色。</string>
+    <string name="polish_auto_confirm_title">开启自动整理？</string>
+    <string name="polish_auto_confirm_summary">符合条件的语音定稿会发送到所选云端服务进行整理。</string>
     <string name="polish_reload_config">重新载入已保存的服务</string>
     <string name="polish_test_last_success">上次测试成功 · %1$d ms</string>
     <string name="polish_test_last_failure">上次测试失败 · %1$s</string>
@@ -1304,9 +1298,9 @@
     <string name="cloud_deepseek">DeepSeek 语音识别</string>
     <string name="cloud_deepseek_key">DeepSeek API Key</string>
     <string name="cloud_deepseek_separate_key">使用独立 API Key</string>
-    <string name="cloud_deepseek_use_polish_key">使用润色密钥 · %1$s</string>
-    <string name="cloud_deepseek_shared">正在使用 AI 润色的 DeepSeek 密钥</string>
-    <string name="cloud_deepseek_unlink">要解除语音识别的密钥关联吗？AI 润色仍可使用该密钥。</string>
+    <string name="cloud_deepseek_use_polish_key">使用文本整理密钥 · %1$s</string>
+    <string name="cloud_deepseek_shared">正在使用文本整理的 DeepSeek 密钥</string>
+    <string name="cloud_deepseek_unlink">要解除语音识别的密钥关联吗？文本整理仍可使用该密钥。</string>
     <string name="cloud_deepseek_upload">录音结束后将音频上传至 DeepSeek，每次最多录制 2 分钟。</string>
     <string name="cloud_deepseek_promo">官方限时价 ¥0.39／小时。费用按刊例价估算。</string>
     <string name="cloud_error_deepseek_access_denied">访问被拒绝，请检查 DeepSeek 账号是否可以使用语音识别。</string>
@@ -1739,8 +1733,8 @@
     <string name="configuration_core_replacement">此备份会替换应用设置和云服务账号信息。</string>
     <string name="configuration_send_change">发送方式将设为%1$s · 等待 %2$d 秒</string>
     <string name="configuration_send_rules_change">应用专属发送规则将更新。</string>
-    <string name="configuration_auto_polish_on">润色账号就绪后将启用自动润色。</string>
-    <string name="configuration_auto_polish_off">将关闭自动润色。</string>
+    <string name="configuration_auto_polish_on">整理目标就绪后将启用自动整理。</string>
+    <string name="configuration_auto_polish_off">将关闭自动整理。</string>
     <string name="configuration_language_change">应用语言 · %1$s → %2$s</string>
     <string name="configuration_lexicon_change">替换热词和常用语 · %1$d 条 → %2$d 条常用语</string>
     <string name="configuration_lexicon_retained">保留本机热词和常用语。</string>
@@ -1770,6 +1764,13 @@
     <string name="configuration_translation_change">翻译引擎 · %1$s</string>
     <string name="configuration_refinement_change">文本整理 · %1$s</string>
     <string name="settings_refinement">文本整理</string>
+    <string name="refinement_action">整理</string>
+    <string name="refinement_target">%1$s · %2$s</string>
+    <string name="refinement_local_notice">本次整理在手机离线完成。</string>
+    <string name="refinement_model_missing">模型文件不可用</string>
+    <string name="refinement_other_services">其他已保存服务</string>
+    <string name="refinement_edit_service">编辑服务</string>
+    <string name="refinement_qwen_description">0.8B 参数 Qwen 模型，在手机上运行。发送前请核对日期、人名等细节。</string>
     <string name="refinement_source_local">离线整理</string>
     <string name="refinement_source_cloud">云端整理</string>
     <plurals name="configuration_key_count">

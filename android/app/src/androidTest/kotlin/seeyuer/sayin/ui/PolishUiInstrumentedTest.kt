@@ -10,13 +10,17 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
@@ -42,12 +46,14 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
 import seeyuer.sayin.designsystem.SayInTheme
+import seeyuer.sayin.data.ClientState
 import seeyuer.sayin.models.LocalModelCatalog
 import seeyuer.sayin.models.LocalModelStorage
 import seeyuer.sayin.models.ModelCandidate
 import seeyuer.sayin.polish.PolishAuth
 import seeyuer.sayin.polish.PolishClient
 import seeyuer.sayin.polish.PolishConfig
+import seeyuer.sayin.polish.PolishFailure
 import seeyuer.sayin.polish.PolishMaxTokensField
 import seeyuer.sayin.polish.PolishMode
 import seeyuer.sayin.polish.PolishProtocol
@@ -123,6 +129,55 @@ class PolishUiInstrumentedTest {
         }
     }
 
+    @Test fun settingsShowSourceEmptyStateAndSeparateAccountsFromOneProvider() {
+        val repository = compose.activity.userConfiguration
+        val original = runBlocking { repository.readCommittedSnapshot().await().getOrThrow().config }
+        resetIsolatedConfiguration()
+        val session = SpeakSession(compose.activity)
+        try {
+            val first = PolishConfig.custom(PolishProtocol.Chat).copy(baseUrl = "https://fixture.invalid/v1",
+                model = "fixture-model", key = "fixture-key", name = "Fixture One")
+            val second = first.copy(id = java.util.UUID.randomUUID().toString(), name = "Fixture Two")
+            var edited: String? = null
+            var openedModels = 0
+            val dark = mutableStateOf(false)
+            compose.setContent {
+                SayInTheme(dark = dark.value) {
+                    PolishSettingsPage(session, Modifier.fillMaxSize(), rememberScrollState(),
+                        { openedModels++ }, {}, {}, openAccount = { edited = it })
+                }
+            }
+            compose.waitUntil(5_000) { session.canChangeModels && !session.polish.saving }
+            compose.onNodeWithText(compose.activity.getString(seeyuer.sayin.R.string.refinement_source_local)).assertIsSelected()
+            compose.onNodeWithTag("polish-auto").assertIsNotEnabled()
+            compose.onNodeWithTag("refinement-manage-models").performClick()
+            assertEquals(1, openedModels)
+            captureBaseline("offline-empty-light")
+            compose.runOnIdle {
+                dark.value = true
+                session.polish.save(first, activateIfUnselected = false)
+            }
+            captureBaseline("offline-empty-dark")
+            compose.waitUntil(5_000) { !session.polish.saving && session.polish.configurations.any { it.id == first.id } }
+            compose.runOnIdle { session.polish.save(second, activateIfUnselected = false) }
+            compose.waitUntil(5_000) { !session.polish.saving && session.polish.configurations.any { it.id == second.id } }
+            compose.onNodeWithText(compose.activity.getString(seeyuer.sayin.R.string.refinement_source_cloud)).performClick()
+            compose.waitUntil(5_000) { session.refinementProcessing == RefinementProcessing.Cloud }
+            compose.onNodeWithTag("refinement-account-${first.id}").assertExists()
+            compose.onNodeWithTag("refinement-account-${second.id}").assertExists()
+            compose.onNodeWithTag("refinement-use-${second.id}").performScrollTo().performClick()
+            compose.waitUntil(5_000) { session.polish.activeId == second.id }
+            compose.onNodeWithTag("refinement-edit-${second.id}").performScrollTo().performClick()
+            assertEquals(second.id, edited)
+            captureBaseline("cloud-configured-dark")
+            compose.runOnIdle { dark.value = false }
+            captureBaseline("cloud-configured-light")
+        } finally {
+            session.close()
+            runBlocking { repository.update { original }.await().getOrThrow() }
+        }
+    }
+
     @Test fun realRefinementModelCanBeCopiedReferencedSelectedAndDeletedWithoutACloudKey() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         assumeTrue(InstrumentationRegistry.getArguments().getString("refinementStorage") == "true")
@@ -152,6 +207,32 @@ class PolishUiInstrumentedTest {
                 compose.waitUntil(5_000) { session.canChangeModels && !session.polish.saving }
                 compose.runOnIdle { assertTrue(session.selectRefinementModel(model.id)) }
                 compose.waitUntil(5_000) { session.selectedRefinementModel == model && !session.changingModel }
+                if (InstrumentationRegistry.getArguments().getString("refinementBaseline") == "true") {
+                    val showStatus = mutableStateOf(false)
+                    compose.setContent {
+                        SayInTheme {
+                            Scaffold {
+                                if (showStatus.value) PolishStatus(session) else {
+                                    PolishSettingsPage(session, Modifier.fillMaxSize(), rememberScrollState(),
+                                        {}, {}, {}, openModelDetails = {})
+                                }
+                            }
+                        }
+                    }
+                    compose.onNodeWithTag("local-model-details-${model.id}").assertExists()
+                    captureBaseline("offline-configured")
+                    compose.runOnIdle {
+                        showStatus.value = true
+                        session.setVisible(this, true)
+                        session.changeDraft(TextFieldValue("请保留每条事实。".repeat(2_000)))
+                        session.startPolish(PolishMode.Text)
+                    }
+                    compose.onNodeWithTag("polish-stop").assertExists()
+                    captureBaseline("offline-busy")
+                    compose.waitUntil(20_000) { session.polishState.outcome == PolishOutcome.Failure(PolishFailure.InputTooLong) }
+                    compose.onNodeWithTag("polish-status").assertExists()
+                    captureBaseline("offline-failure")
+                }
                 compose.runOnIdle {
                     assertTrue(session.polish.configurations.isEmpty())
                     session.deleteLocalModel(model)
@@ -186,10 +267,35 @@ class PolishUiInstrumentedTest {
             compose.runOnIdle { show.value = true }
             compose.waitUntil(5_000) { compose.onAllNodesWithTag("polish-open-settings").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("polish-open-settings").assertExists()
+            compose.onNodeWithTag("refinement-target").assertExists()
             captureBaseline("missing-account-sheet", wholeWindow = true)
         } finally {
             session.close()
         }
+    }
+
+    @Test fun fullPageAndQuickCardOpenRefinementForTheSameDraft() {
+        val session = SpeakSession(compose.activity, TextFieldValue("Keep this draft"))
+        val quick = mutableStateOf(false)
+        try {
+            resetIsolatedConfiguration()
+            compose.setContent {
+                val phrases = rememberTestPhraseLibrary()
+                DisposableEffect(session) { onDispose { session.close() } }
+                SayInTheme {
+                    SayInContent(ClientState(), session, phrases, {}, { _, _ -> }, { _, _ -> }, quick = quick.value)
+                }
+            }
+            for (compact in listOf(false, true)) {
+                compose.runOnIdle { quick.value = compact }
+                compose.onNodeWithTag("polish-draft").performClick()
+                compose.onNodeWithTag("refinement-target").assertExists()
+                captureBaseline(if (compact) "quick-refinement-sheet" else "full-refinement-sheet", wholeWindow = true)
+                compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                compose.waitUntil(5_000) { compose.onAllNodesWithTag("refinement-target").fetchSemanticsNodes().isEmpty() }
+                compose.runOnIdle { assertEquals("Keep this draft", session.draft.text) }
+            }
+        } finally { session.close() }
     }
 
     @Test fun consecutiveAddsKeepBothServicesAndRestoreAfterReload() {

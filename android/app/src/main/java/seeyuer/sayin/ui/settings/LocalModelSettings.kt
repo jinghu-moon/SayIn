@@ -81,15 +81,16 @@ internal fun TranslationModelSettingsContent(session: SpeakSession, openManageme
 }
 
 @Composable
-internal fun LocalRecognitionModelDetailsPage(
+internal fun LocalModelDetailsPage(
     session: SpeakSession,
+    category: ModelCategory,
     modelId: String?,
     modifier: Modifier,
     scroll: ScrollState,
 ) {
     val models = session.localModels
-    val model = if (modelId == null) session.selectedLocalModel(ModelCategory.Recognition)
-        else models.catalog.recognition.firstOrNull { it.id == modelId }
+    val model = if (modelId == null) session.selectedLocalModel(category)
+        else models.catalog.entries(category).firstOrNull { it.id == modelId }
     Column(
         modifier.verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -98,14 +99,16 @@ internal fun LocalRecognitionModelDetailsPage(
             ModelNote(stringResource(R.string.local_model_unselected))
         } else {
             val context = LocalContext.current
-            ActiveEngineCard(model.name, SayInIcon.Waveform, Modifier,
+            ActiveEngineCard(model.name, category.icon, Modifier,
                 description = stringResource(model.description))
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ModelSectionLabel(R.string.local_model_detail_specs, Modifier.padding(start = 8.dp))
                 Card(Modifier.fillMaxWidth(), cornerRadius = 24.dp, insideMargin = PaddingValues(0.dp)) {
                     Column {
-                        ModelSpecRow(R.string.local_model_detail_recognition, stringResource(model.mode))
-                        HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                        if (category == ModelCategory.Recognition) {
+                            ModelSpecRow(R.string.local_model_detail_recognition, stringResource(model.mode))
+                            HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                        }
                         ModelSpecRow(R.string.local_model_detail_precision, model.precision)
                         HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                         ModelSpecRow(R.string.local_model_detail_size, Formatter.formatFileSize(context, model.bytes))
@@ -918,6 +921,7 @@ internal fun ModelFootnote(icon: SayInIcon, text: String) {
 }
 
 internal val LocalModel.description get() = when (id) {
+    "qwen35-08b" -> R.string.refinement_qwen_description
     "x-asr" -> R.string.local_model_xasr
     "r2t2" -> R.string.local_model_r2t2
     "qwen-06", "qwen-17" -> R.string.local_model_qwen

@@ -1,9 +1,10 @@
 package seeyuer.sayin.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
@@ -12,6 +13,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -21,6 +26,8 @@ import seeyuer.sayin.polish.PolishFailure
 import seeyuer.sayin.polish.PolishMode
 import seeyuer.sayin.polish.PolishPrompts
 import seeyuer.sayin.polish.PolishTranslateStyle
+import seeyuer.sayin.translation.GgufStage
+import seeyuer.sayin.ui.settings.refinementTargetLabel
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
@@ -41,15 +48,10 @@ internal fun PolishSheet(
     OverlayBottomSheet(insideMargin = AppSheetInsideMargin, show = show, onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
             .navigationBarsPadding().padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(stringResource(R.string.polish_title), style = MiuixTheme.textStyles.title2)
-            Text(stringResource(R.string.polish_sheet_description), fontSize = 13.sp,
+            Text(stringResource(R.string.settings_refinement), style = MiuixTheme.textStyles.title2)
+            Text(refinementTargetLabel(session), Modifier.testTag("refinement-target"), fontSize = 13.sp,
                 color = MiuixTheme.colorScheme.onSurfaceSecondary)
             if (!session.refinementReady) {
-                val message = if (session.refinementProcessing == seeyuer.sayin.config.RefinementProcessing.Local) {
-                    R.string.refinement_model_required
-                } else R.string.polish_not_configured
-                Text(stringResource(message), fontSize = 13.sp,
-                    color = MiuixTheme.colorScheme.error)
                 Button({ onDismiss(); onConfigure() }, Modifier.fillMaxWidth().testTag("polish-open-settings")) {
                     Text(stringResource(R.string.polish_open_settings))
                 }
@@ -59,15 +61,13 @@ internal fun PolishSheet(
             val selectedChars = if (selection.min != selection.max) selection.max - selection.min else session.draft.text.length
             Text(stringResource(R.string.polish_scope, selectedChars), fontSize = 12.sp,
                 color = MiuixTheme.colorScheme.onSurfaceSecondary)
-            PolishModeRow(PolishMode.Voice, selected, enabled = !state.running) { selected = it }
-            PolishModeRow(PolishMode.Text, selected, enabled = !state.running) { selected = it }
-            PolishModeRow(PolishMode.List, selected, enabled = !state.running) { selected = it }
-            PolishModeRow(PolishMode.Formal, selected, enabled = !state.running) { selected = it }
-            PolishModeRow(PolishMode.Concise, selected, enabled = !state.running) { selected = it }
-            if (session.polish.customRewrite.isNotBlank()) {
-                PolishModeRow(PolishMode.Custom, selected, enabled = !state.running) { selected = it }
+            Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (mode in listOf(PolishMode.Voice, PolishMode.Text, PolishMode.List, PolishMode.Formal,
+                    PolishMode.Concise, PolishMode.Custom, PolishMode.Translate)) {
+                    if (mode == PolishMode.Custom && session.polish.customRewrite.isBlank()) continue
+                    PolishModeRow(mode, selected, enabled = !state.running) { selected = it }
+                }
             }
-            PolishModeRow(PolishMode.Translate, selected, enabled = !state.running) { selected = it }
             if (selected == PolishMode.Translate) {
                 Text(stringResource(R.string.polish_target_language), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 TextField(targetLanguage, { targetLanguage = it.take(35); targetError = false },
@@ -118,7 +118,7 @@ internal fun PolishSheet(
                     session.startPolish(selected, targetLanguage.takeIf { selected == PolishMode.Translate },
                         translateStyle.takeIf { selected == PolishMode.Translate })
                     onDismiss()
-                }, Modifier.fillMaxWidth().testTag("polish-run")) {
+                }, Modifier.fillMaxWidth().testTag("polish-run"), enabled = session.canPolish) {
                     Text(stringResource(if (state.confirmationPending) R.string.polish_run_again else R.string.polish_run))
                 }
             }
@@ -135,9 +135,9 @@ internal fun PolishStatus(session: SpeakSession) {
     val failure = state.outcome as? PolishOutcome.Failure
     val text = when {
         state.running -> when (state.progress?.stage) {
-            seeyuer.sayin.translation.GgufStage.Verifying -> stringResource(R.string.translation_verifying,
+            GgufStage.Verifying -> stringResource(R.string.translation_verifying,
                 (state.progress.fraction * 100).toInt())
-            seeyuer.sayin.translation.GgufStage.Loading -> stringResource(R.string.translation_loading,
+            GgufStage.Loading -> stringResource(R.string.translation_loading,
                 (state.progress.fraction * 100).toInt())
             else -> stringResource(R.string.polish_running)
         }
@@ -150,7 +150,9 @@ internal fun PolishStatus(session: SpeakSession) {
     if (text == null && state.originalText == null) return
     Column(Modifier.fillMaxWidth()) {
         text?.let {
-            Text(it, Modifier.fillMaxWidth().testTag("polish-status"), fontSize = 12.sp,
+            Text(it, Modifier.fillMaxWidth().testTag("polish-status").semantics {
+                if (state.progress == null) liveRegion = LiveRegionMode.Polite
+            }, fontSize = 12.sp,
                 color = if (failure != null) MiuixTheme.colorScheme.error
                 else MiuixTheme.colorScheme.onSurfaceSecondary)
         }
@@ -212,7 +214,7 @@ private fun PolishModeRow(mode: PolishMode, selectedMode: PolishMode, enabled: B
     val selected = mode == selectedMode
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
         .background(if (selected) MiuixTheme.colorScheme.primary.copy(alpha = .10f) else MiuixTheme.colorScheme.surfaceContainerHigh)
-        .clickable(enabled = enabled) { onSelect(mode) }
+        .selectable(selected, enabled = enabled, role = Role.RadioButton) { onSelect(mode) }
         .padding(horizontal = 14.dp, vertical = 12.dp).testTag("polish-mode-${mode.id}"),
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {

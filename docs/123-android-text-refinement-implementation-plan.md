@@ -9,6 +9,7 @@
 | P2 | [公共请求、校验和回写真机回归](research/123-text-refinement-p2.md) |
 | P3 | [来源选择、模型管理与配置备份](research/123-text-refinement-p3.md) |
 | P4 | [离线执行与联网、断网真机检查](research/123-text-refinement-p4.md) |
+| P5 | [文本整理界面、无障碍与双语截图](research/123-text-refinement-p5.md) |
 
 **目标是让用户在说话页和快捷卡上，用同一套操作整理当前草稿。** 用户决定文本交给手机还是云端，决定本次如何改写。无论选择哪种处理方式，选区、模式、应用写法、术语、预览、取消、对比、撤销和发送规则都相同。
 

@@ -233,8 +233,14 @@ internal class PolishManager(context: Context, private val scope: CoroutineScope
 
     fun updateStreamingPreview(value: Boolean) { updatePreferences { it.copy(streaming = value) } }
 
-    fun updateAutoPolish(value: Boolean) {
-        if (!value || ready) updatePreferences { it.copy(auto = value && it.activeId != null) }
+    fun updateAutoPolish(value: Boolean, confirmed: PolishConfig? = config) {
+        repository.update { current ->
+            val preferences = current.core.polish
+            val target = current.activeRefinementAccount()
+            if (preferences.processing != RefinementProcessing.Cloud ||
+                value && (confirmed == null || confirmed.copy(name = "") != target?.copy(name = ""))
+            ) current else current.copy(core = current.core.copy(polish = preferences.copy(auto = value)))
+        }
     }
 
     private fun updatePreferences(change: (PolishPreferences) -> PolishPreferences) =
@@ -255,13 +261,15 @@ internal class PolishManager(context: Context, private val scope: CoroutineScope
             val previousProfile = before.profiles.firstOrNull { it.accountId == config.id }
             val account = ServiceAccount(config.id, config.name.ifBlank { config.model }, scope, ServiceSecret.Key(config.key))
                 .forEditedScope(previous)
-            val profile = PolishProfile(config.id, config.model.trim(), config.apiVersion, config.maxTokensField, config.thinking,
-                (previousProfile?.revision ?: 0L) + 1)
+            val editedProfile = PolishProfile(config.id, config.model.trim(), config.apiVersion, config.maxTokensField,
+                config.thinking, previousProfile?.revision ?: 1L)
+            val requestChanged = previousProfile != editedProfile || previous?.copy(name = account.name) != account
+            val profile = if (previousProfile != null && requestChanged) {
+                editedProfile.copy(revision = previousProfile.revision + 1)
+            } else editedProfile
             val profiles = if (previousProfile == null) before.profiles + profile
                 else before.profiles.map { if (it.accountId == config.id) profile else it }
             val active = before.activeId ?: config.id.takeIf { activateIfUnselected }
-            val requestChanged = previousProfile?.copy(revision = profile.revision) != profile ||
-                previous?.copy(name = account.name) != account
             val selection = before.copy(profiles = profiles, activeId = active)
             val preferences = selection.copy(auto = before.auto && selection.processing == before.processing &&
                 (selection.processing == RefinementProcessing.Local ||

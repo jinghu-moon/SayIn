@@ -708,7 +708,7 @@
     <string name="settings_privacy_cross_title">Across devices</string>
     <string name="settings_privacy_cross_body">Text and images are sent to a paired computer over its pinned certificate channel. Discovery only finds addresses; it does not create new trust. SayIn cannot guarantee that the target input field accepts input.</string>
     <string name="settings_privacy_cloud_title">Cloud processing</string>
-    <string name="settings_privacy_cloud_body">Cloud recognition sends audio and supported hotwords to the configured service. Cloud translation sends the current draft to the selected provider when you tap Translate. Providers include Alibaba Cloud Model Studio, Tencent Cloud TokenHub, Bilibili Index Translate, Microsoft Azure Translator, and Google Cloud Translation. Local recognition and local translation run on this phone. Downloading models uses the network.</string>
+    <string name="settings_privacy_cloud_body">Cloud recognition sends audio and supported hotwords to the configured service. Cloud translation sends the draft to the selected provider. Cloud text refinement sends the selected text and editing instructions to the active service. Offline recognition, translation, and text refinement run on this phone. Downloading models uses the network.</string>
     <string name="settings_about_title">About</string>
     <string name="settings_about_tagline">Voice in hand, words on screen.</string>
     <string name="settings_about_description">Speak, type, or paste on a phone. Text goes straight to the computer cursor over the local network.</string>
@@ -819,8 +819,8 @@
     <string name="settings_storage_draft">Current draft</string>
     <string name="settings_storage_drafts_summary">Draft content and saved phrases</string>
     <string name="settings_storage_services">Service usage</string>
-    <string name="settings_storage_services_summary">Cloud recognition and polishing</string>
-    <string name="settings_storage_polish_usage">Polishing usage</string>
+    <string name="settings_storage_services_summary">Cloud recognition and text refinement</string>
+    <string name="settings_storage_polish_usage">Refinement usage</string>
     <string name="settings_storage_settings">Settings and pairings</string>
     <string name="settings_storage_settings_summary">Preferences and paired computers</string>
     <plurals name="settings_storage_image_count">
@@ -1034,30 +1034,31 @@
 
     <string name="speak_finish_auto_send">Finish and auto-send</string>
 
-    <string name="settings_polish">AI polish</string>
-    <string name="settings_refinement">Text refinement</string>
+    <string name="settings_refinement">Text Refinement</string>
+    <string name="refinement_action">Refine</string>
+    <string name="refinement_target">%1$s · %2$s</string>
+    <string name="refinement_local_notice">This phone processes your text offline.</string>
+    <string name="refinement_model_missing">Model file unavailable</string>
+    <string name="refinement_other_services">Other saved services</string>
+    <string name="refinement_edit_service">Edit service</string>
+    <string name="refinement_qwen_description">0.8B-parameter Qwen model for on-device editing. Review dates, names, and other details before sending.</string>
     <string name="refinement_source_local">Offline refinement</string>
     <string name="refinement_source_cloud">Cloud refinement</string>
-    <string name="settings_polish_summary_missing">Not configured</string>
-    <string name="settings_polish_summary_ready">%1$s configured</string>
-    <string name="settings_polish_summary_corrupt">Can\'t read settings</string>
 
-    <string name="polish_title">AI polish</string>
-    <string name="polish_sheet_description">Clean, proofread, translate or explicitly rewrite the current draft. The result never sends automatically</string>
-    <string name="polish_not_configured">Configure a service before using AI polish</string>
-    <string name="polish_open_settings">Open AI polish settings</string>
+    <string name="polish_not_configured">Choose a service</string>
+    <string name="polish_open_settings">Open refinement settings</string>
     <string name="polish_scope">Will process %1$d characters</string>
     <string name="polish_mode_voice">Voice cleanup</string>
     <string name="polish_mode_voice_summary">Remove fillers and fix obvious recognition errors</string>
     <string name="polish_mode_text">Text proofread</string>
     <string name="polish_mode_text_summary">Fix only clear errors; preserve code and formatting</string>
-    <string name="polish_run">Run AI polish</string>
-    <string name="polish_run_again">Run AI polish again</string>
-    <string name="polish_cancel">Cancel AI polish</string>
-    <string name="polish_done">Polished · undo is available</string>
+    <string name="polish_run">Refine</string>
+    <string name="polish_run_again">Refine again</string>
+    <string name="polish_cancel">Stop refining</string>
+    <string name="polish_done">Refined · undo is available</string>
     <string name="polish_no_change">No changes needed</string>
-    <string name="polish_cancelled">AI polish cancelled</string>
-    <string name="polish_send_note">The polished draft waits for an explicit Send; it never enters the automatic countdown</string>
+    <string name="polish_cancelled">Refinement cancelled</string>
+    <string name="polish_send_note">Review the result and tap Send when ready.</string>
 
     <string name="polish_service">Service</string>
     <string name="polish_provider">Provider</string>
@@ -1073,7 +1074,7 @@
     <string name="polish_confirm_clear">Remove the saved AI configuration and key?</string>
     <string name="polish_cancel_action">Cancel</string>
     <string name="polish_remove">Remove</string>
-    <string name="polish_upload_note">AI polish and AI translation send the current text to the configured cloud model. Local translation stays offline and never uploads</string>
+    <string name="polish_upload_note">Cloud refinement sends the selected text and editing instructions to the active service.</string>
     <string name="polish_key_binding_note">The key is bound to the endpoint, protocol and authentication method. Changing any of them requires entering the key again; changing only the model keeps it</string>
     <string name="polish_saved">Saved</string>
     <string name="polish_saving">Saving…</string>
@@ -1108,7 +1109,7 @@
     <string name="refinement_input_too_long">input exceeds the model limit. Select a shorter passage.</string>
     <string name="refinement_local_quality">Offline results may change details. Review the draft before sending.</string>
     <string name="polish_current_service">Current service</string>
-    <string name="polish_behavior_section">Polishing behavior</string>
+    <string name="polish_behavior_section">Refinement behavior</string>
     <string name="polish_usage_section">Usage</string>
     <string name="polish_personalization_section">Personalization</string>
     <string name="polish_gateway_address">Gateway HTTPS URL (include the API prefix, usually /v1)</string>
@@ -1138,10 +1139,10 @@
     <string name="polish_protocol_messages">Anthropic Messages</string>
     <string name="polish_stats_success">success</string>
     <string name="polish_stats_failure">failure</string>
-    <string name="polish_running">Polishing…</string>
-    <string name="polish_confirm_send">Polished · confirm before sending</string>
-    <string name="polish_failed">AI polish failed: %1$s</string>
-    <string name="polish_cancelled_short">AI polish cancelled</string>
+    <string name="polish_running">Refining…</string>
+    <string name="polish_confirm_send">Refined · review before sending</string>
+    <string name="polish_failed">Refinement failed: %1$s</string>
+    <string name="polish_cancelled_short">Refinement cancelled</string>
     <string name="polish_api_version">API version</string>
     <string name="polish_stats_entry_title">%1$s · %2$s</string>
     <string name="polish_mode_translate">AI translation</string>
@@ -1156,10 +1157,10 @@
     <string name="polish_mode_custom_summary">Use the custom instruction saved in settings</string>
     <string name="polish_target_language">Target language</string>
     <string name="polish_target_invalid">Enter a valid BCP-47 tag, for example ja or pt-BR</string>
-    <string name="polish_auto">Automatic polish</string>
-    <string name="polish_auto_summary">After a new voice segment that started from an empty draft, polish once and keep the draft for confirmation</string>
+    <string name="polish_auto">Automatic refinement</string>
+    <string name="polish_auto_summary">Refine a new recording that started with an empty draft. Review the result before sending.</string>
     <string name="polish_auto_bound">Enabled for the current service. Changing endpoint, protocol, authentication or model disables it</string>
-    <string name="polish_auto_unbound">Configure a service before enabling automatic polish</string>
+    <string name="polish_auto_unbound">Choose a cloud service to enable automatic refinement.</string>
     <string name="polish_app_rules">App-aware style</string>
     <string name="polish_app_rules_summary">Choose chat, email, code, document or search guidance from the foreground app name. Same-name apps share the rule</string>
     <string name="polish_custom_rewrite">Custom rewrite instruction</string>
@@ -1204,7 +1205,7 @@
     <string name="polish_usage_summary">%1$d calls · %2$s tokens · median %3$d ms</string>
     <string name="polish_usage_unknown_cost">Unknown cost: %1$d</string>
     <string name="polish_usage_unknown_tokens">?</string>
-    <string name="polish_usage_purpose_polish">Polish</string>
+    <string name="polish_usage_purpose_polish">Text refinement</string>
     <string name="polish_usage_purpose_translation">Translation</string>
     <string name="polish_usage_purpose_test">Connection test</string>
     <string name="polish_usage_all">All</string>
@@ -1228,8 +1229,8 @@
     <string name="polish_catalog_refresh_failed">Couldn’t refresh the model catalog. Current models are still available</string>
     <string name="polish_models_refresh_failed">Couldn’t load models from this service</string>
     <string name="polish_use_model_id">Use %1$s</string>
-    <string name="polish_auto_confirm_title">Enable automatic polish?</string>
-    <string name="polish_auto_confirm_summary">Even when speech recognition runs on this phone, text from a qualifying voice segment will be uploaded to the selected AI service for polishing.</string>
+    <string name="polish_auto_confirm_title">Enable automatic refinement?</string>
+    <string name="polish_auto_confirm_summary">Eligible voice transcripts will be sent to the selected cloud service for refinement.</string>
     <string name="polish_reload_config">Reload saved services</string>
     <string name="polish_test_last_success">Last test succeeded · %1$d ms</string>
     <string name="polish_test_last_failure">Last test failed · %1$s</string>
@@ -1316,9 +1317,9 @@
     <string name="cloud_deepseek">DeepSeek Speech Recognition</string>
     <string name="cloud_deepseek_key">DeepSeek API Key</string>
     <string name="cloud_deepseek_separate_key">Use a separate API Key</string>
-    <string name="cloud_deepseek_use_polish_key">Use AI polish key · %1$s</string>
-    <string name="cloud_deepseek_shared">Using the DeepSeek key from AI polish</string>
-    <string name="cloud_deepseek_unlink">Disconnect the shared key from speech recognition? AI polish can still use it.</string>
+    <string name="cloud_deepseek_use_polish_key">Use refinement key · %1$s</string>
+    <string name="cloud_deepseek_shared">Using the DeepSeek key from text refinement</string>
+    <string name="cloud_deepseek_unlink">Disconnect the shared key from speech recognition? Text refinement can still use it.</string>
     <string name="cloud_deepseek_upload">DeepSeek receives audio after recording ends. Each recording lasts up to 2 minutes.</string>
     <string name="cloud_deepseek_promo">Limited-time official rate ¥0.39/hour. Estimates use the list price.</string>
     <string name="cloud_error_deepseek_access_denied">Access denied. Check whether your DeepSeek account can use speech recognition.</string>
@@ -1760,8 +1761,8 @@
     <string name="configuration_core_replacement">This backup replaces app settings and cloud account details.</string>
     <string name="configuration_send_change">Send mode will be %1$s · delay %2$d s</string>
     <string name="configuration_send_rules_change">Per-app send rules will change.</string>
-    <string name="configuration_auto_polish_on">Automatic polishing will turn on when its account is ready.</string>
-    <string name="configuration_auto_polish_off">Automatic polishing will turn off.</string>
+    <string name="configuration_auto_polish_on">Automatic refinement will be enabled when the target is ready.</string>
+    <string name="configuration_auto_polish_off">Automatic refinement will be turned off.</string>
     <string name="configuration_language_change">App language · %1$s → %2$s</string>
     <string name="configuration_lexicon_change">Replace hotwords and phrases · %1$d → %2$d phrases</string>
     <string name="configuration_lexicon_retained">Keep this phone’s hotwords and phrases.</string>

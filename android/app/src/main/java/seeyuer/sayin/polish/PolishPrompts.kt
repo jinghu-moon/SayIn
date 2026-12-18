@@ -5,10 +5,9 @@ import kotlinx.serialization.Serializable
 import java.security.MessageDigest
 import java.util.Locale
 
-internal enum class PolishMode(val id: String, val builtin: Boolean = true) {
+internal enum class PolishMode(val id: String) {
     Voice("voice"), Text("text"), Translate("translate"),
-    List("rewrite.list", builtin = false), Formal("rewrite.formal", builtin = false),
-    Concise("rewrite.concise", builtin = false), Custom("rewrite.custom", builtin = false);
+    List("rewrite.list"), Formal("rewrite.formal"), Concise("rewrite.concise"), Custom("rewrite.custom");
 
     val revision: String get() = when (this) {
         Voice -> "voice-2"

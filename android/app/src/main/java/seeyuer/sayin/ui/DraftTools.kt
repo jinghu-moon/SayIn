@@ -27,7 +27,7 @@ internal enum class DraftTool(
     Assist("assist", R.string.assist_open),
     Image("image", R.string.settings_draft_tool_image),
     Translate("translate", R.string.settings_draft_tool_translate),
-    Polish("polish", R.string.polish_title),
+    Polish("polish", R.string.refinement_action),
     Copy("copy", R.string.speak_copy_draft),
     Clear("clear", R.string.speak_clear_draft),
     SendMode("send_mode", R.string.draft_tool_send_mode),

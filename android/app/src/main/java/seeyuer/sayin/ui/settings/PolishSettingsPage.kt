@@ -19,6 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -28,11 +30,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import seeyuer.sayin.R
-import seeyuer.miuix.component.SegmentedControl
+import seeyuer.miuix.component.SegmentSelector
 import seeyuer.miuix.theme.YuePalette
 import seeyuer.sayin.config.RefinementProcessing
 import seeyuer.sayin.designsystem.icon.SayInIcon
 import seeyuer.sayin.models.ModelCategory
+import seeyuer.sayin.models.LocalModel
 import seeyuer.sayin.polish.*
 import seeyuer.sayin.ui.AppSheetInsideMargin
 import seeyuer.sayin.ui.SpeakSession
@@ -111,32 +114,43 @@ internal class PolishEditorState(config: PolishConfig?, creating: Boolean = fals
 internal fun PolishSettingsPage(session: SpeakSession, modifier: Modifier, scroll: androidx.compose.foundation.ScrollState,
                                 openModels: () -> Unit,
                                 openServices: () -> Unit, openUsage: () -> Unit,
-                                openApps: () -> Unit = {}, openTerms: () -> Unit = {}, openPrompt: () -> Unit = {}) {
-    val localScroll = rememberScrollState()
-    SegmentedControl(
-        first = RefinementProcessing.Local, second = RefinementProcessing.Cloud,
-        selected = session.refinementProcessing,
-        onSelect = { session.selectRefinementProcessing(it) },
-        label = { stringResource(it.labelRes()) },
-        icon = { (if (it == RefinementProcessing.Local) SayInIcon.Phone else SayInIcon.Cloud).vector },
-        enabled = session.canChangeModels && !session.polish.saving,
-        modifier = modifier,
-        selectorModifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp).testTag("refinement-source"),
-    ) { source ->
-        when (source) {
+                                openApps: () -> Unit = {}, openTerms: () -> Unit = {}, openPrompt: () -> Unit = {},
+                                openModelDetails: ((LocalModel) -> Unit)? = null, openAccount: ((String) -> Unit)? = null,
+                                localScroll: androidx.compose.foundation.ScrollState = rememberScrollState()) {
+    Column(modifier.fillMaxWidth()) {
+        SegmentSelector(
+            options = RefinementProcessing.entries,
+            selected = session.refinementProcessing,
+            onSelect = { session.selectRefinementProcessing(it) },
+            label = { stringResource(it.labelRes()) },
+            icon = { (if (it == RefinementProcessing.Local) SayInIcon.Phone else SayInIcon.Cloud).vector },
+            enabled = session.canChangeModels && !session.polish.saving,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp).testTag("refinement-source"),
+        )
+        when (session.refinementProcessing) {
             RefinementProcessing.Local -> Column(
                 Modifier.fillMaxSize().verticalScroll(localScroll).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                OfflineModelList(session, ModelCategory.Refinement, openModels)
-                Notice(stringResource(R.string.refinement_local_quality))
+                RefinementSourceNotice(SayInIcon.Shield, R.string.refinement_local_notice)
+                OfflineModelList(session, ModelCategory.Refinement, openModels, openModelDetails)
+                if (session.selectedRefinementModel != null) Notice(stringResource(R.string.refinement_local_quality))
                 RefinementPreferences(session, session.refinementReady, session::setAutoLocalRefinement,
                     openApps, openTerms, openPrompt)
             }
             RefinementProcessing.Cloud -> CloudPolishSettings(
                 session, Modifier.fillMaxSize(), scroll, openServices, openUsage, openApps, openTerms, openPrompt,
+                openAccount ?: { openServices() },
             )
         }
+    }
+}
+
+@Composable
+private fun RefinementSourceNotice(icon: SayInIcon, text: Int) {
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon.vector, null, Modifier.size(20.dp), tint = MiuixTheme.colorScheme.primary)
+        Text(stringResource(text), fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
     }
 }
 
@@ -146,13 +160,32 @@ internal fun RefinementProcessing.labelRes() = when (this) {
 }
 
 @Composable
+internal fun refinementTargetLabel(session: SpeakSession): String {
+    val processing = session.refinementProcessing
+    val manager = session.polish
+    val name = when (processing) {
+        RefinementProcessing.Local -> session.selectedRefinementModel?.name ?: stringResource(when {
+            !session.localModels.initialized -> R.string.settings_storage_calculating
+            session.selectedRefinementModelId != null -> R.string.refinement_model_missing
+            session.localModels.catalog.refinement.none { it.id in session.localModels.installed } -> R.string.local_model_none
+            else -> R.string.local_model_unselected
+        })
+        RefinementProcessing.Cloud -> manager.config?.let { configLabel(it) }
+            ?: stringResource(if (manager.state == PolishConfigState.Corrupt) R.string.polish_config_corrupt
+                else R.string.polish_not_configured)
+    }
+    return stringResource(R.string.refinement_target, stringResource(processing.labelRes()), name)
+}
+
+@Composable
 private fun CloudPolishSettings(session: SpeakSession, modifier: Modifier, scroll: androidx.compose.foundation.ScrollState,
                                 openServices: () -> Unit, openUsage: () -> Unit,
-                                openApps: () -> Unit, openTerms: () -> Unit, openPrompt: () -> Unit) {
+                                openApps: () -> Unit, openTerms: () -> Unit, openPrompt: () -> Unit,
+                                openAccount: (String) -> Unit) {
     val manager = session.polish
     val config = manager.config
     val configs = manager.configurations
-    var confirmAuto by remember { mutableStateOf(false) }
+    var confirmAuto by remember(config) { mutableStateOf(false) }
     var showPrice by remember { mutableStateOf(false) }
     val currentTest = config?.let { manager.testResultFor(it) } ?: PolishTestState.Idle
     val locale = LocalConfiguration.current.locales[0]
@@ -168,6 +201,7 @@ private fun CloudPolishSettings(session: SpeakSession, modifier: Modifier, scrol
     }
     val exchangeRate = manager.exchangeRate
     Column(modifier.verticalScroll(scroll).padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        RefinementSourceNotice(SayInIcon.Upload, R.string.polish_upload_note)
         Card(
             modifier = Modifier.fillMaxWidth(),
             cornerRadius = 24.dp,
@@ -182,15 +216,15 @@ private fun CloudPolishSettings(session: SpeakSession, modifier: Modifier, scrol
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         config?.let { ProviderLogo(it.provider, Modifier.size(46.dp), cornerRadius = 14.dp, inset = 7.dp) }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(stringResource(R.string.polish_current_service), color = PolishServiceSecondary,
+                            Text(stringResource(if (config == null) R.string.polish_current_service else R.string.local_model_selected), color = PolishServiceSecondary,
                                 fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             Text(
                                 if (config == null) stringResource(R.string.polish_not_configured)
-                                else stringResource(R.string.polish_stats_entry_title,
-                                    stringResource(providerLabel(config.provider)), config.model),
+                                else configLabel(config),
                                 color = Color.White, fontSize = 18.sp, lineHeight = 22.sp, letterSpacing = (-0.2).sp,
                                 fontWeight = FontWeight.Bold,
                             )
+                            if (config != null) Text(config.model, color = PolishServiceSecondary, fontSize = 13.sp)
                         }
                     }
                     if (config != null) {
@@ -212,6 +246,11 @@ private fun CloudPolishSettings(session: SpeakSession, modifier: Modifier, scrol
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (config != null) {
+                            Button(onClick = { openAccount(config.id) }, modifier = Modifier.testTag("refinement-edit-${config.id}"),
+                                minHeight = 44.dp, cornerRadius = 24.dp,
+                                colors = ButtonDefaults.buttonColors(color = Color.White, contentColor = PolishServiceBlue)) {
+                                Text(stringResource(R.string.refinement_edit_service))
+                            }
                             Button(onClick = { manager.test(config) }, minHeight = 44.dp, cornerRadius = 24.dp,
                                 insideMargin = PaddingValues(horizontal = 16.dp, vertical = 7.dp),
                                 enabled = !manager.saving && currentTest != PolishTestState.Testing,
@@ -244,6 +283,21 @@ private fun CloudPolishSettings(session: SpeakSession, modifier: Modifier, scrol
                 }
             }
         }
+        val otherAccounts = configs.filter { it.id != config?.id }
+        if (otherAccounts.isNotEmpty()) PolishSection(R.string.refinement_other_services) {
+            otherAccounts.forEachIndexed { index, saved ->
+                if (index > 0) PolishDivider()
+                BasicComponent(title = configLabel(saved), summary = saved.model,
+                    modifier = Modifier.testTag("refinement-account-${saved.id}"),
+                    startAction = { ProviderLogo(saved.provider, Modifier.size(30.dp)) },
+                    onClick = { openAccount(saved.id) }, enabled = !manager.saving && !session.polishState.running,
+                    endActions = {
+                        TextButton(stringResource(R.string.polish_activate_service), { manager.selectConfig(saved.id) },
+                            modifier = Modifier.testTag("refinement-use-${saved.id}"), minHeight = 48.dp,
+                            enabled = !manager.saving && !session.polishState.running, colors = plainTextButtonColors())
+                    })
+            }
+        }
         if (manager.configWriteFailed) {
             Notice(stringResource(R.string.polish_save_failed), error = true)
             TextButton(stringResource(R.string.polish_reload_config), { manager.reload() },
@@ -273,7 +327,6 @@ private fun CloudPolishSettings(session: SpeakSession, modifier: Modifier, scrol
                 Spacer(Modifier.height(12.dp))
             }
         }
-        Notice(stringResource(R.string.polish_upload_note))
     }
     OverlayBottomSheet(insideMargin = AppSheetInsideMargin, show = showPrice, onDismissRequest = { showPrice = false }) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
@@ -349,7 +402,7 @@ private fun CloudPolishSettings(session: SpeakSession, modifier: Modifier, scrol
                 Modifier.weight(1f), minHeight = 48.dp)
             TextButton(stringResource(R.string.polish_auto), {
                 confirmAuto = false
-                manager.updateAutoPolish(true)
+                manager.updateAutoPolish(true, config)
             }, Modifier.weight(1f).testTag("polish-auto-confirm"), minHeight = 48.dp,
                 colors = plainTextButtonColors())
         }
@@ -368,9 +421,14 @@ private fun RefinementPreferences(
     val manager = session.polish
     PolishSection(R.string.polish_behavior_section) {
         SwitchPreference(title = stringResource(R.string.polish_auto),
-            summary = stringResource(R.string.polish_auto_summary),
+            summary = stringResource(when {
+                canEnableAuto -> R.string.polish_auto_summary
+                session.refinementProcessing == RefinementProcessing.Local -> R.string.refinement_model_required
+                else -> R.string.polish_auto_unbound
+            }),
             checked = canEnableAuto && session.autoRefinementEnabled, enabled = canEnableAuto,
-            modifier = Modifier.testTag("polish-auto"), onCheckedChange = onAutoChange)
+            modifier = Modifier.testTag("polish-auto").semantics { if (!canEnableAuto) disabled() },
+            onCheckedChange = onAutoChange)
         PolishDivider()
         SwitchPreference(title = stringResource(R.string.polish_streaming),
             summary = stringResource(R.string.polish_streaming_summary), checked = manager.streamingPreview,
@@ -606,9 +664,10 @@ private fun UsageMetric(label: String, value: String, modifier: Modifier) {
 }
 
 @Composable
-internal fun PolishServicesPage(session: SpeakSession, modifier: Modifier, scroll: androidx.compose.foundation.ScrollState) {
+internal fun PolishServicesPage(session: SpeakSession, modifier: Modifier, scroll: androidx.compose.foundation.ScrollState,
+                                initialAccount: String? = null) {
     val manager = session.polish
-    var editingId by remember { mutableStateOf<String?>(null) }
+    var editingId by remember(initialAccount) { mutableStateOf(initialAccount) }
     var creating by remember { mutableStateOf(false) }
     val config = manager.configurations.firstOrNull { it.id == editingId }
     if (!creating && config == null) {

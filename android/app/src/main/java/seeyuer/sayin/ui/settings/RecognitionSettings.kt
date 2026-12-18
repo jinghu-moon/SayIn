@@ -135,6 +135,7 @@ internal fun OfflineModelList(
                 BasicComponent(
                     title = stringResource(when {
                         !models.initialized -> R.string.settings_storage_calculating
+                        category == ModelCategory.Refinement && session.selectedRefinementModelId != null -> R.string.refinement_model_missing
                         installed.isEmpty() -> R.string.local_model_none
                         else -> R.string.local_model_unselected
                     }),
@@ -156,7 +157,9 @@ internal fun OfflineModelList(
                 RecognitionDivider(start = 62)
             }
             BasicComponent(
-                title = stringResource(R.string.recognition_manage_models),
+                title = stringResource(if (category == ModelCategory.Refinement && installed.isEmpty()) {
+                    R.string.local_model_import
+                } else R.string.recognition_manage_models),
                 summary = stringResource(R.string.recognition_manage_models_summary),
                 modifier = Modifier.testTag(
                     when (category) {
@@ -168,7 +171,9 @@ internal fun OfflineModelList(
                 startAction = { RecognitionListIcon(SayInIcon.Folder, accent = true) },
                 endActions = {
                     if (installed.isNotEmpty()) {
-                        Text(Formatter.formatFileSize(LocalContext.current, installed.sumOf { it.bytes }),
+                        Text(Formatter.formatFileSize(LocalContext.current, installed.sumOf {
+                            if (category == ModelCategory.Refinement) models.installed[it.id] ?: 0L else it.bytes
+                        }),
                             fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
                     }
                     RecognitionChevron()
